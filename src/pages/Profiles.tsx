@@ -8,6 +8,7 @@ import {
   Layers,
   Monitor,
   Network,
+  Pencil,
   Plus,
   Radio,
   Save,
@@ -165,14 +166,18 @@ export function Profiles() {
   const formRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    formRef.current?.scrollTo({ top: 0 });
+    if (!modalOpen) return;
+    const frame = requestAnimationFrame(() => {
+      formRef.current?.scrollTo({ top: 0 });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [selectedId, creating, modalOpen]);
 
   useEffect(() => {
-    if (creating) return;
+    if (creating || !modalOpen) return;
     const found = profiles.find((p) => p.id === selectedId);
     setDraft(found ? { ...found } : null);
-  }, [selectedId, profiles, creating]);
+  }, [selectedId, profiles, creating, modalOpen]);
 
   const patch = (value: Partial<Profile>) =>
     setDraft((prev) => (prev ? { ...prev, ...value } : prev));
@@ -183,12 +188,22 @@ export function Profiles() {
   const startCreate = () => {
     setCreating(true);
     setDraft(emptyProfile());
-    if (isAndroid) setModalOpen(true);
+    setShowSecret(false);
+    setModalOpen(true);
+  };
+
+  const openEditor = (profile: Profile) => {
+    select(profile.id);
+    setCreating(false);
+    setDraft({ ...profile });
+    setShowSecret(false);
+    setModalOpen(true);
   };
 
   const closeEditor = () => {
     setModalOpen(false);
     setCreating(false);
+    setShowSecret(false);
     setDraft(null);
   };
 
@@ -225,83 +240,160 @@ export function Profiles() {
         }
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row md:gap-4">
-        <div
-          className={cn(
-            "flex w-full shrink-0 flex-col gap-2 overflow-y-auto pr-1",
-            isAndroid
-              ? "min-h-0 flex-1 pb-2"
-              : "max-h-[168px] md:max-h-none md:w-[238px]",
-          )}
-        >
-          {profiles.length === 0 && (
-            <Card className="px-4 py-6 text-center text-[12.5px] text-muted">
-              还没有配置
-            </Card>
-          )}
-          {profiles.map((profile) => {
-            const active = profile.id === selectedId && !isNew;
-            const running = profile.id === runningId;
-            return (
-              <button
-                key={profile.id}
-                onClick={() => {
-                  setCreating(false);
-                  select(profile.id);
-                  if (isAndroid) setModalOpen(true);
-                }}
-                className={cn(
-                  "group rounded-xl border px-3.5 py-3 text-left transition-colors",
-                  active
-                    ? "border-brand/40 bg-brand/[0.07]"
-                    : "border-line bg-card hover:border-line hover:bg-card-hover",
-                )}
-              >
-                <div className="flex items-center gap-2">
-                  <Wifi size={13} className={active ? "text-brand" : "text-muted"} />
-                  <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-body">
-                    {profile.name}
-                  </span>
-                  {running && <span className="h-1.5 w-1.5 rounded-full bg-ok pulse-dot" />}
-                </div>
-                <div className="mt-1 flex items-center gap-2 pl-[21px]">
-                  <span className="truncate text-[12px] text-muted">
-                    {profile.networkName || "未命名网络"}
-                  </span>
-                  {settings.lastProfileId === profile.id && (
-                    <span className="shrink-0 text-[11px] text-brand/70">默认</span>
+      <div className="min-h-0 flex-1 overflow-y-auto pb-2">
+        {profiles.length === 0 ? (
+          <Card className="grid h-full min-h-[280px] place-items-center border-dashed bg-card/40">
+            <Empty
+              icon={<Layers size={20} />}
+              title="还没有配置"
+              desc="新建一套配置，填写网络名称和密钥后即可连接。"
+              action={
+                <Button variant="primary" icon={<Plus size={14} />} onClick={startCreate}>
+                  新建配置
+                </Button>
+              }
+            />
+          </Card>
+        ) : (
+          <div
+            className={cn(
+              isAndroid
+                ? "flex flex-col gap-2"
+                : "grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3",
+            )}
+          >
+            {profiles.map((profile) => {
+              const active = profile.id === selectedId;
+              const running = profile.id === runningId;
+              const activate = () => {
+                if (isAndroid) openEditor(profile);
+                else select(profile.id);
+              };
+              return (
+                <div
+                  key={profile.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`配置 ${profile.name || profile.networkName || "未命名"}`}
+                  onClick={activate}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      activate();
+                    }
+                  }}
+                  className={cn(
+                    "group relative cursor-pointer rounded-xl border text-left outline-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-brand/35",
+                    isAndroid ? "px-3.5 py-3" : "px-4 py-3.5",
+                    active
+                      ? "border-brand/40 bg-brand/[0.07] shadow-sm"
+                      : "border-line bg-card hover:-translate-y-0.5 hover:border-line/90 hover:bg-card-hover hover:shadow-lg hover:shadow-black/10",
+                  )}
+                >
+                  {!isAndroid && (
+                    <button
+                      type="button"
+                      aria-label={`编辑 ${profile.name || "配置"}`}
+                      title="编辑配置"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEditor(profile);
+                      }}
+                      className="absolute right-2.5 top-2.5 rounded-md p-1.5 text-muted opacity-0 transition-all hover:bg-hover hover:text-body focus-visible:opacity-100 group-hover:opacity-100"
+                    >
+                      <Pencil size={13} />
+                    </button>
+                  )}
+
+                  <div className={cn("flex items-start gap-2.5", !isAndroid && "pr-6")}>
+                    {!isAndroid && (
+                      <div
+                        className={cn(
+                          "mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg transition-colors",
+                          active ? "bg-brand/10 text-brand" : "bg-hover-weak text-muted",
+                        )}
+                      >
+                        <Wifi size={14} />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        {isAndroid && (
+                          <Wifi
+                            size={13}
+                            className={active ? "shrink-0 text-brand" : "shrink-0 text-muted"}
+                          />
+                        )}
+                        <span className="truncate text-[13.5px] font-medium text-body">
+                          {profile.name || "未命名配置"}
+                        </span>
+                        {running && (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-ok pulse-dot"
+                            title="运行中"
+                          />
+                        )}
+                      </div>
+                      <div
+                        className={cn(
+                          "mt-1 flex min-w-0 items-center gap-1.5 text-[12px] text-muted",
+                          isAndroid && "pl-[21px]",
+                        )}
+                      >
+                        <Network size={11} className="shrink-0 opacity-70" />
+                        <span className="truncate">
+                          {profile.networkName || "未命名网络"}
+                        </span>
+                        {isAndroid && settings.lastProfileId === profile.id && (
+                          <span className="ml-auto shrink-0">
+                            <Badge>默认</Badge>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {!isAndroid && (
+                    <div className="mt-3 flex items-center justify-between gap-3 border-t border-line/60 pt-2.5">
+                      <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted">
+                        <Server size={11} className="shrink-0 opacity-70" />
+                        <span className="shrink-0">Hostname</span>
+                        <span
+                          className="truncate text-dim"
+                          title={profile.hostname.trim() || "未设置，使用 EasyTier 默认主机名"}
+                        >
+                          {profile.hostname.trim() || "自动"}
+                        </span>
+                      </div>
+                      {settings.lastProfileId === profile.id && <Badge>默认</Badge>}
+                    </div>
                   )}
                 </div>
-              </button>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
+      {modalOpen && draft && (
         <div
-          ref={formRef}
           className={cn(
-            "min-w-0 flex-1 overflow-y-auto pb-2",
-            isAndroid &&
-              "fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm sm:items-center sm:p-6",
-            isAndroid && !modalOpen && "hidden",
+            "fixed inset-0 z-50 flex bg-black/55 backdrop-blur-sm",
+            isAndroid
+              ? "items-end justify-center p-0 sm:items-center sm:p-6"
+              : "items-center justify-center p-4 md:p-6",
           )}
         >
           <div
+            ref={formRef}
             className={cn(
-              isAndroid &&
-                "max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-ink/95 p-3 shadow-2xl sm:max-w-2xl sm:rounded-2xl",
+              "w-full overflow-y-auto bg-ink/95 shadow-2xl",
+              isAndroid
+                ? "max-h-[92dvh] rounded-t-2xl p-3 sm:max-w-2xl sm:rounded-2xl"
+                : "max-h-[88vh] max-w-4xl rounded-2xl border border-line/80 p-5",
             )}
           >
-          {!draft ? (
-            <Card className="h-full">
-              <Empty
-                icon={<Layers size={20} />}
-                title="选择或新建一个配置"
-                desc="配置包含网络名称、密钥、虚拟 IP 和初始节点。保存后可在组网页一键连接。"
-              />
-            </Card>
-          ) : (
-            <Card className="animate-rise p-4 md:p-5">
+            <div className="animate-rise">
               <div className="mb-4 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Server size={15} className="text-brand" />
@@ -319,16 +411,14 @@ export function Profiles() {
                       onChange={(next) => next && updateSettings({ lastProfileId: draft.id })}
                     />
                   </label>
-                  {isAndroid && (
-                    <button
-                      type="button"
-                      aria-label="关闭"
-                      onClick={closeEditor}
-                      className="rounded-md p-1 text-muted transition-colors hover:bg-hover hover:text-body"
-                    >
-                      <X size={17} />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    aria-label="关闭"
+                    onClick={closeEditor}
+                    className="rounded-md p-1 text-muted transition-colors hover:bg-hover hover:text-body"
+                  >
+                    <X size={17} />
+                  </button>
                 </div>
               </div>
 
@@ -721,7 +811,7 @@ export function Profiles() {
                 )}
               </div>
 
-              <div className="mt-5 flex items-center justify-between border-t border-line/70 pt-4">
+              <div className="mt-5 flex items-center justify-between gap-2 border-t border-line/70 pt-4">
                 <Button
                   variant="danger"
                   size="sm"
@@ -731,35 +821,36 @@ export function Profiles() {
                     if (!draft.id) return;
                     if (window.confirm(`确定删除「${draft.name}」？`)) {
                       deleteProfile(draft.id);
-                      setCreating(false);
-                      setDraft(null);
-                      if (isAndroid) setModalOpen(false);
+                      closeEditor();
                     }
                   }}
                 >
                   删除
                 </Button>
-                <Button
-                  variant="primary"
-                  icon={<Save size={14} />}
-                  onClick={async () => {
-                    if (!draft.networkName.trim()) {
-                      useApp.getState().notify("err", "网络名称不能为空");
-                      return;
-                    }
-                    await saveProfile(draft);
-                    setCreating(false);
-                    if (isAndroid) setModalOpen(false);
-                  }}
-                >
-                  {isNew ? "创建配置" : "保存修改"}
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button variant="ghost" size="sm" onClick={closeEditor}>
+                    取消
+                  </Button>
+                  <Button
+                    variant="primary"
+                    icon={<Save size={14} />}
+                    onClick={async () => {
+                      if (!draft.networkName.trim()) {
+                        useApp.getState().notify("err", "网络名称不能为空");
+                        return;
+                      }
+                      await saveProfile(draft);
+                      closeEditor();
+                    }}
+                  >
+                    {isNew ? "创建配置" : "保存修改"}
+                  </Button>
+                </div>
               </div>
-            </Card>
-          )}
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
