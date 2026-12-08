@@ -1,0 +1,512 @@
+use std::{
+    process::{Command, Stdio},
+    sync::Mutex,
+};
+
+use tauri::{AppHandle, State};
+
+use crate::{
+    elevate,
+    sync_tray_toggle,
+    engine::{now_ms, Engine},
+    kernel,
+    models::{Bootstrap, EngineStatus, Profile, Settings},
+    monitor::{self, MonitorGroup},
+    probe,
+    store::Store,
+};
+
+const TASK_NAME: &str = "hp2p-autostart";
+
+#[cfg(windows)]
+fn no_window(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn no_window(_cmd: &mut Command) {}
+
+fn autostart_enabled() -> bool {
+    let mut cmd = Command::new("schtasks");
+    cmd.args(["/Query", "/TN", TASK_NAME])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    no_window(&mut cmd);
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+pub struct AppState {
+    pub store: Mutex<Store>,
+    pub engine: Mutex<Engine>,
+    pub http: reqwest::Client,
+    /// 最近一次探测到的外部内核，供 peer 拉取复用其 cli 与 rpc 端口
+    pub external: Mutex<Option<probe::ExternalCore>>,
+}
+
+fn gen_id() -> String {
+    format!("p{}", now_ms())
+}
+
+#[tauri::command]
+pub fn app_bootstrap(app: AppHandle, state: State<'_, AppState>) -> Result<Bootstrap, String> {
+    let (profiles, settings) = {
+        let s = state.store.lock().map_err(|_| "读取配置失败")?;
+        (s.profiles.clone(), s.settings.clone())
+    };
+    let status = {
+        let mut e = state.engine.lock().map_err(|_| "读取内核状态失败")?;
+        e.status(&app)
+    };
+    let autostart = autostart_enabled();
+
+    Ok(Bootstrap {
+        profiles,
+        settings,
+        status,
+        autostart,
+        elevated: elevate::is_elevated(),
+    })
+}
+
+#[tauri::command]
+pub fn profile_save(
+    state: State<'_, AppState>,
+    mut profile: Profile,
+) -> Result<Vec<Profile>, String> {
+    let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
+    if profile.id.is_empty() {
+        profile.id = gen_id();
+    }
+    if profile.created_at == 0 {
+        profile.created_at = now_ms();
+    }
+    if let Some(existing) = s.profiles.iter_mut().find(|p| p.id == profile.id) {
+        *existing = profile;
+    } else {
+        s.profiles.push(profile);
+    }
+    s.save_profiles();
+    Ok(s.profiles.clone())
+}
+
+#[tauri::command]
+pub fn profile_delete(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<Vec<Profile>, String> {
+    let running_id = {
+        let e = state.engine.lock().map_err(|_| "读取内核状态失败")?;
+        if e.is_running(&app) {
+            e.profile_id.clone()
+        } else {
+            None
+        }
+    };
+
+    if running_id.as_deref() == Some(profile_id.as_str()) {
+        let mut e = state.engine.lock().map_err(|_| "读取内核状态失败")?;
+        e.stop(&app, "删除正在使用的配置");
+    }
+
+    let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
+    s.profiles.retain(|p| p.id != profile_id);
+    if s.settings.last_profile_id.as_deref() == Some(profile_id.as_str()) {
+        s.settings.last_profile_id = None;
+        s.save_settings();
+    }
+    s.save_profiles();
+    Ok(s.profiles.clone())
+}
+
+#[tauri::command]
+pub fn settings_save(
+    state: State<'_, AppState>,
+    patch: serde_json::Value,
+) -> Result<Settings, String> {
+    let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
+    let mut current = serde_json::to_value(&s.settings).map_err(|e| e.to_string())?;
+    if let (Some(dst), Some(src)) = (current.as_object_mut(), patch.as_object()) {
+        for (key, value) in src {
+            if dst.contains_key(key) {
+                dst.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    s.settings = serde_json::from_value(current).map_err(|e| e.to_string())?;
+    s.save_settings();
+    Ok(s.settings.clone())
+}
+
+#[tauri::command]
+pub fn engine_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<EngineStatus, String> {
+    let (profile, core_path) = {
+        let s = state.store.lock().map_err(|_| "读取配置失败")?;
+        let profile = s
+            .profiles
+            .iter()
+            .find(|p| p.id == profile_id)
+            .cloned()
+            .ok_or("配置不存在")?;
+        (profile, s.settings.core_path.clone())
+    };
+
+    #[cfg(target_os = "android")]
+    let _ = &core_path;
+
+    #[cfg(target_os = "android")]
+    {
+        crate::engine::start_android(&app, &state.engine, &profile)?;
+        sync_tray_toggle(&app, true);
+        if let Ok(mut s) = state.store.lock() {
+            s.settings.last_profile_id = Some(profile_id);
+            s.save_settings();
+        }
+        let mut e = state.engine.lock().map_err(|_| "读取内核状态失败")?;
+        return Ok(e.status(&app));
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let mut e = state.engine.lock().map_err(|_| "读取内核状态失败")?;
+        e.start(&app, &profile, &core_path)?;
+        sync_tray_toggle(&app, true);
+
+        if let Ok(mut s) = state.store.lock() {
+            s.settings.last_profile_id = Some(profile_id);
+            s.save_settings();
+        }
+
+        Ok(e.status(&app))
+    }
+}
+
+#[tauri::command]
+pub fn engine_stop(app: AppHandle, state: State<'_, AppState>) -> Result<EngineStatus, String> {
+    let mut e = state.engine.lock().map_err(|_| "读取内核状态失败")?;
+    e.stop(&app, "手动断开");
+    sync_tray_toggle(&app, false);
+    Ok(e.status(&app))
+}
+
+#[tauri::command]
+pub fn engine_status(app: AppHandle, state: State<'_, AppState>) -> Result<EngineStatus, String> {
+    let was_running = state
+        .engine
+        .lock()
+        .map(|e| e.is_running(&app))
+        .unwrap_or(false);
+    let mut e = state.engine.lock().map_err(|_| "读取内核状态失败")?;
+    let status = e.status(&app);
+    if was_running && !status.running {
+        drop(e);
+        sync_tray_toggle(&app, false);
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+pub fn engine_clear_logs(state: State<'_, AppState>) -> Result<(), String> {
+    let e = state.engine.lock().map_err(|_| "读取内核状态失败")?;
+    e.clear_logs();
+    Ok(())
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub fn set_autostart(enabled: bool) -> Result<bool, String> {
+    use std::os::windows::process::CommandExt;
+
+    if enabled {
+        if !elevate::is_elevated() {
+            return Err(
+                "创建开机自启需要管理员权限，请先点顶部提示条里的「以管理员身份重启」".into(),
+            );
+        }
+
+        let exe = std::env::current_exe().map_err(|e| format!("获取程序路径失败：{e}"))?;
+        let mut cmd = Command::new("schtasks");
+        cmd.raw_arg(format!(
+            "/Create /TN {TASK_NAME} /TR \"\\\"{}\\\" --autostart\" /SC ONLOGON /RL HIGHEST /F",
+            exe.display()
+        ));
+        no_window(&mut cmd);
+        let output = cmd
+            .output()
+            .map_err(|e| format!("调用 schtasks 失败：{e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "创建计划任务失败：{}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+    } else {
+        let mut cmd = Command::new("schtasks");
+        cmd.args(["/Delete", "/TN", TASK_NAME, "/F"]);
+        no_window(&mut cmd);
+        let output = cmd
+            .output()
+            .map_err(|e| format!("调用 schtasks 失败：{e}"))?;
+        if !output.status.success() && autostart_enabled() {
+            return Err(format!(
+                "删除计划任务失败（需要管理员权限）：{}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+    }
+
+    Ok(autostart_enabled())
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn set_autostart(_enabled: bool) -> Result<bool, String> {
+    Ok(false)
+}
+
+#[tauri::command]
+pub fn relaunch_admin(app: AppHandle) -> Result<(), String> {
+    #[cfg(debug_assertions)]
+    {
+        let _ = &app;
+        return Err(
+            "开发模式（npm run tauri dev）无法自动提权重启：重启后旧进程退出会带走 vite，窗口会白屏。请使用打包后的 hp2p.exe，或手动以管理员身份运行 target/debug/hp2p.exe"
+                .into(),
+        );
+    }
+
+    #[cfg(not(debug_assertions))]
+    {
+        elevate::relaunch_as_admin()?;
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(900));
+            handle.exit(0);
+        });
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub async fn fetch_monitor_nodes(
+    state: State<'_, AppState>,
+) -> Result<Vec<MonitorGroup>, String> {
+    monitor::fetch_nodes(&state.http).await
+}
+
+#[derive(serde::Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerInfo {
+    pub ipv4: String,
+    pub cidr: String,
+    pub hostname: String,
+    pub cost: String,
+    pub lat_ms: String,
+    pub loss_rate: String,
+    pub rx_bytes: String,
+    pub tx_bytes: String,
+    pub tunnel_proto: String,
+    pub nat_type: String,
+    pub version: String,
+}
+
+fn text_field(value: &serde_json::Value, key: &str) -> String {
+    match value.get(key) {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+#[tauri::command]
+pub fn fetch_peers(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<PeerInfo>, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = &state;
+        crate::vpn::peers(&app)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        fetch_peers_desktop(&state)
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn fetch_peers_desktop(state: &AppState) -> Result<Vec<PeerInfo>, String> {
+    let core_path = {
+        let s = state.store.lock().map_err(|_| "读取配置失败")?;
+        s.settings.core_path.clone()
+    };
+    if core_path.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let external = state
+        .external
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .filter(|e| e.found);
+
+    let (cli, rpc) = match external {
+        Some(e) => (
+            std::path::Path::new(&e.core_path).with_file_name("easytier-cli.exe"),
+            e.rpc,
+        ),
+        None => (
+            std::path::Path::new(&core_path).with_file_name("easytier-cli.exe"),
+            "127.0.0.1:15888".to_string(),
+        ),
+    };
+
+    if !cli.exists() {
+        return Err("当前内核目录里没有 easytier-cli.exe，无法读取节点列表".into());
+    }
+
+    let mut cmd = Command::new(&cli);
+    cmd.args(["-o", "json", "--rpc-portal", &rpc, "peer"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    no_window(&mut cmd);
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("调用 easytier-cli 失败：{e}"))?;
+
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        if err.contains("failed to connect") || err.contains("10061") {
+            return Err("内核没有运行，或 RPC 端口不可用".into());
+        }
+        return Err(err
+            .lines()
+            .next()
+            .unwrap_or("查询节点列表失败")
+            .to_string());
+    }
+
+    let text = String::from_utf8_lossy(&output.stdout);
+    let value: serde_json::Value = serde_json::from_str(text.trim())
+        .map_err(|e| format!("解析节点数据失败：{e}"))?;
+    let list = value.as_array().cloned().unwrap_or_default();
+
+    Ok(list
+        .iter()
+        .map(|item| PeerInfo {
+            ipv4: text_field(item, "ipv4"),
+            cidr: text_field(item, "cidr"),
+            hostname: text_field(item, "hostname"),
+            cost: text_field(item, "cost"),
+            lat_ms: text_field(item, "lat_ms"),
+            loss_rate: text_field(item, "loss_rate"),
+            rx_bytes: text_field(item, "rx_bytes"),
+            tx_bytes: text_field(item, "tx_bytes"),
+            tunnel_proto: text_field(item, "tunnel_proto"),
+            nat_type: text_field(item, "nat_type"),
+            version: text_field(item, "version"),
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn kernel_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<kernel::KernelRelease>, String> {
+    let engines = {
+        let s = state.store.lock().map_err(|_| "读取配置失败")?;
+        s.engines_dir()
+    };
+    kernel::list(&state.http, &engines).await
+}
+
+#[tauri::command]
+pub async fn kernel_download(
+    state: State<'_, AppState>,
+    tag: String,
+    url: String,
+) -> Result<String, String> {
+    let engines = {
+        let s = state.store.lock().map_err(|_| "读取配置失败")?;
+        s.engines_dir()
+    };
+    let path = kernel::download(&state.http, &engines, &tag, &url).await?;
+
+    if let Ok(mut s) = state.store.lock() {
+        s.settings.core_path = path.clone();
+        s.save_settings();
+    }
+
+    Ok(path)
+}
+
+#[tauri::command]
+pub async fn probe_external_core(
+    state: State<'_, AppState>,
+) -> Result<probe::ExternalCore, String> {
+    let result = tauri::async_runtime::spawn_blocking(probe::probe)
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Ok(mut slot) = state.external.lock() {
+        *slot = Some(result.clone());
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn kill_external_core(state: State<'_, AppState>, pid: u32) -> Result<(), String> {
+    probe::kill(pid)?;
+    if let Ok(mut slot) = state.external.lock() {
+        *slot = None;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn profiles_export(state: State<'_, AppState>, path: String) -> Result<usize, String> {
+    let profiles = {
+        let s = state.store.lock().map_err(|_| "读取配置失败")?;
+        s.profiles.clone()
+    };
+    let json = serde_json::to_string_pretty(&profiles).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| format!("写入文件失败：{e}"))?;
+    Ok(profiles.len())
+}
+
+#[tauri::command]
+pub fn profiles_import(state: State<'_, AppState>, path: String) -> Result<Vec<Profile>, String> {
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("读取文件失败：{e}"))?;
+    let parsed: Vec<Profile> = match serde_json::from_str::<Vec<Profile>>(&text) {
+        Ok(list) => list,
+        Err(_) => {
+            let wrapped: serde_json::Value =
+                serde_json::from_str(&text).map_err(|_| "文件内容不是有效的配置 JSON")?;
+            let list = wrapped
+                .get("profiles")
+                .ok_or("文件内容不是 hp2p 配置格式")?
+                .clone();
+            serde_json::from_value(list).map_err(|e| format!("配置格式不匹配：{e}"))?
+        }
+    };
+
+    if parsed.is_empty() {
+        return Err("文件里没有可导入的配置".into());
+    }
+
+    let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
+    for mut profile in parsed {
+        profile.id = gen_id();
+        profile.created_at = now_ms();
+        s.profiles.push(profile);
+    }
+    s.save_profiles();
+    Ok(s.profiles.clone())
+}

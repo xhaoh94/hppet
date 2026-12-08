@@ -1,0 +1,719 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  ChevronDown,
+  Download,
+  Eye,
+  EyeOff,
+  Gauge,
+  Layers,
+  Monitor,
+  Network,
+  Plus,
+  Radio,
+  Save,
+  Server,
+  Share2,
+  Upload,
+  Trash2,
+  Waypoints,
+  Wifi,
+} from "lucide-react";
+
+import {
+  Badge,
+  Button,
+  Card,
+  Check,
+  Empty,
+  Field,
+  Input,
+  PageHeader,
+  Switch,
+  Textarea,
+} from "../components/ui";
+import { open, save } from "@tauri-apps/plugin-dialog";
+
+import { api, emptyProfile, type Profile } from "../lib/api";
+import { cn, isAndroid } from "../lib/utils";
+import { useApp } from "../store/useApp";
+
+type BoolKey = {
+  [K in keyof Profile]: Profile[K] extends boolean ? K : never;
+}[keyof Profile];
+
+function Section({
+  title,
+  icon: Icon,
+  children,
+  open: defaultOpen,
+}: {
+  title: string;
+  icon: typeof Monitor;
+  children: ReactNode;
+  open?: boolean;
+}) {
+  const [open, setOpen] = useState(!!defaultOpen);
+  return (
+    <div className="col-span-full overflow-hidden rounded-lg border border-line/70 bg-ink/30">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-2 px-3.5 py-3 text-left transition-colors hover:bg-hover-weak"
+      >
+        <Icon size={14} className="shrink-0 text-brand" />
+        <span className="text-[13px] font-medium text-body">{title}</span>
+        <ChevronDown
+          size={14}
+          className={cn(
+            "ml-auto shrink-0 text-muted transition-transform duration-200",
+            open && "rotate-180",
+          )}
+        />
+      </button>
+      {open && (
+        <div className="border-t border-line/50 px-3.5 pb-4 pt-3.5">{children}</div>
+      )}
+    </div>
+  );
+}
+
+function Grid3({ children }: { children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-2 gap-x-3 gap-y-3 md:grid-cols-3">
+      {children}
+    </div>
+  );
+}
+
+function Select({
+  value,
+  onChange,
+  children,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="h-9 w-full cursor-pointer rounded-lg border border-line bg-ink/60 px-2.5 text-[13px] text-body outline-none transition-colors focus:border-brand/60 focus:ring-2 focus:ring-brand/15"
+    >
+      {children}
+    </select>
+  );
+}
+
+const toLines = (value: string) =>
+  value
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+export function Profiles() {
+  const profiles = useApp((s) => s.profiles);
+  const selectedId = useApp((s) => s.selectedId);
+  const select = useApp((s) => s.select);
+  const saveProfile = useApp((s) => s.saveProfile);
+  const deleteProfile = useApp((s) => s.deleteProfile);
+  const updateSettings = useApp((s) => s.updateSettings);
+  const settings = useApp((s) => s.settings);
+  const runningId = useApp((s) => s.status.profileId);
+  const notify = useApp((s) => s.notify);
+
+  const exportAll = async () => {
+    try {
+      const path = await save({
+        title: "导出配置",
+        defaultPath: "hp2p-profiles.json",
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (!path) return;
+      const count = await api.exportProfiles(path);
+      notify("ok", `已导出 ${count} 个配置`);
+    } catch (err) {
+      notify("err", String(err));
+    }
+  };
+
+  const importAll = async () => {
+    try {
+      const picked = await open({
+        title: "导入配置",
+        multiple: false,
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (!picked || Array.isArray(picked)) return;
+      const before = profiles.length;
+      const list = await api.importProfiles(picked as string);
+      useApp.setState({ profiles: list });
+      const last = list[list.length - 1];
+      if (last) select(last.id);
+      notify("ok", `已导入 ${Math.max(list.length - before, 0)} 个配置`);
+    } catch (err) {
+      notify("err", String(err));
+    }
+  };
+
+
+  const [draft, setDraft] = useState<Profile | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [showSecret, setShowSecret] = useState(false);
+  const formRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    formRef.current?.scrollTo({ top: 0 });
+  }, [selectedId, creating]);
+
+  useEffect(() => {
+    if (creating) return;
+    const found = profiles.find((p) => p.id === selectedId);
+    setDraft(found ? { ...found } : null);
+  }, [selectedId, profiles, creating]);
+
+  const patch = (value: Partial<Profile>) =>
+    setDraft((prev) => (prev ? { ...prev, ...value } : prev));
+
+  const flag = (key: BoolKey) => (next: boolean) =>
+    patch({ [key]: next } as Partial<Profile>);
+
+  const startCreate = () => {
+    setCreating(true);
+    setDraft(emptyProfile());
+  };
+
+  const isNew = draft !== null && draft.id === "";
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <PageHeader
+        title="配置"
+        desc="每套配置对应一个 EasyTier 网络，可保存多套随时切换"
+        right={
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<Download size={14} />}
+              onClick={exportAll}
+              disabled={profiles.length === 0}
+            >
+              导出
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<Upload size={14} />}
+              onClick={importAll}
+            >
+              导入
+            </Button>
+            <Button variant="primary" icon={<Plus size={14} />} onClick={startCreate}>
+              新建配置
+            </Button>
+          </div>
+        }
+      />
+
+      <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row md:gap-4">
+        <div className="flex max-h-[168px] w-full shrink-0 flex-col gap-2 overflow-y-auto pr-1 md:max-h-none md:w-[238px]">
+          {profiles.length === 0 && (
+            <Card className="px-4 py-6 text-center text-[12.5px] text-muted">
+              还没有配置
+            </Card>
+          )}
+          {profiles.map((profile) => {
+            const active = profile.id === selectedId && !isNew;
+            const running = profile.id === runningId;
+            return (
+              <button
+                key={profile.id}
+                onClick={() => {
+                  setCreating(false);
+                  select(profile.id);
+                }}
+                className={cn(
+                  "group rounded-xl border px-3.5 py-3 text-left transition-colors",
+                  active
+                    ? "border-brand/40 bg-brand/[0.07]"
+                    : "border-line bg-card hover:border-line hover:bg-card-hover",
+                )}
+              >
+                <div className="flex items-center gap-2">
+                  <Wifi size={13} className={active ? "text-brand" : "text-muted"} />
+                  <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-body">
+                    {profile.name}
+                  </span>
+                  {running && <span className="h-1.5 w-1.5 rounded-full bg-ok pulse-dot" />}
+                </div>
+                <div className="mt-1 flex items-center gap-2 pl-[21px]">
+                  <span className="truncate text-[12px] text-muted">
+                    {profile.networkName || "未命名网络"}
+                  </span>
+                  {settings.lastProfileId === profile.id && (
+                    <span className="shrink-0 text-[11px] text-brand/70">默认</span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div ref={formRef} className="min-w-0 flex-1 overflow-y-auto pb-2">
+          {!draft ? (
+            <Card className="h-full">
+              <Empty
+                icon={<Layers size={20} />}
+                title="选择或新建一个配置"
+                desc="配置包含网络名称、密钥、虚拟 IP 和初始节点。保存后可在组网页一键连接。"
+              />
+            </Card>
+          ) : (
+            <Card className="animate-rise p-4 md:p-5">
+              <div className="mb-4 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Server size={15} className="text-brand" />
+                  <span className="text-[14px] font-medium text-body">
+                    {isNew ? "新建配置" : draft.name || "未命名配置"}
+                  </span>
+                  {!isNew && <Badge>ID {draft.id.slice(-6)}</Badge>}
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-muted">
+                  设为默认
+                  <Switch
+                    checked={settings.lastProfileId === draft.id && !!draft.id}
+                    disabled={!draft.id}
+                    onChange={(next) => next && updateSettings({ lastProfileId: draft.id })}
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 md:grid-cols-2">
+                <Field label="配置名称">
+                  <Input
+                    value={draft.name}
+                    placeholder="例如：家里、公司"
+                    onChange={(e) => patch({ name: e.target.value })}
+                  />
+                </Field>
+                <Field label="网络名称" hint="支持中文">
+                  <Input
+                    value={draft.networkName}
+                    placeholder="与其它节点保持一致"
+                    onChange={(e) => patch({ networkName: e.target.value })}
+                  />
+                </Field>
+
+                <Field label="网络密钥">
+                  <div className="relative">
+                    <Input
+                      type={showSecret ? "text" : "password"}
+                      value={draft.networkSecret}
+                      placeholder="网络密码"
+                      className="pr-9"
+                      onChange={(e) => patch({ networkSecret: e.target.value })}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowSecret((v) => !v)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted hover:text-dim"
+                    >
+                      {showSecret ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                  </div>
+                </Field>
+
+                <Field label="Hostname" hint="可选">
+                  <Input
+                    value={draft.hostname}
+                    placeholder="在虚拟网中显示的名字"
+                    onChange={(e) => patch({ hostname: e.target.value })}
+                  />
+                </Field>
+
+                <div className="col-span-full rounded-lg border border-line/70 bg-ink/30 p-3.5">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="text-[13px] font-medium text-body">自动分配虚拟 IP</div>
+                      <div className="mt-0.5 text-[12px] text-muted">
+                        {isAndroid
+                          ? "首次分配可能需要 20-30 秒；填写固定 IP 可更快连接"
+                          : "使用 DHCP 时由 EasyTier 自动分配，冲突会自动变更"}
+                      </div>
+                    </div>
+                    <Switch
+                      checked={draft.useDhcp}
+                      onChange={(next) => patch({ useDhcp: next })}
+                    />
+                  </div>
+                  {!isAndroid && draft.noTun && (
+                    <div className="mt-2.5 rounded-md border border-warn/25 bg-warn/10 px-2.5 py-2 text-[11.5px] leading-relaxed text-warn">
+                      已开启无 TUN 模式，本机不会创建虚拟网卡，虚拟 IP 也不会生效；此时只能通过子网代理访问其他节点。
+                    </div>
+                  )}
+                  {!draft.useDhcp && (
+                    <div className="mt-3">
+                      <Field label="虚拟 IPv4">
+                        <Input
+                          value={draft.ipv4}
+                          placeholder="例如 10.144.144.1/24"
+                          onChange={(e) => patch({ ipv4: e.target.value })}
+                        />
+                      </Field>
+                    </div>
+                  )}
+                </div>
+
+                <Field label="初始节点 peers" hint="每行一个" className="col-span-full">
+                  <Textarea
+                    rows={3}
+                    value={draft.peers.join("\n")}
+                    placeholder={"tcp://1.2.3.4:11010\nwss://example.com"}
+                    onChange={(e) => patch({ peers: toLines(e.target.value) })}
+                  />
+                </Field>
+
+                <Section title="本机信息" icon={Monitor} open>
+                  <Grid3>
+                    <Check
+                      checked={draft.enableIpv6}
+                      onChange={flag("enableIpv6")}
+                      label="启用 IPv6"
+                      hint="关闭后添加 --disable-ipv6，只使用 IPv4 建立连接"
+                    />
+                    {!isAndroid && (
+                      <Check
+                        checked={draft.noTun}
+                        onChange={flag("noTun")}
+                        label="无 TUN 模式"
+                        hint="不创建虚拟网卡，仅参与转发和子网代理；不需要管理员权限"
+                      />
+                    )}
+                    {!isAndroid && (
+                      <Check
+                        checked={draft.bindDevice}
+                        onChange={flag("bindDevice")}
+                        label="仅使用物理网卡"
+                        hint="把连接套接字绑定到物理网卡，避免与 Clash 等 TUN 的路由冲突"
+                      />
+                    )}
+                    <Check
+                      checked={draft.acceptDns}
+                      onChange={flag("acceptDns")}
+                      label="启用魔法 DNS"
+                      hint="可以用 hostname.et.net 访问其他节点，会修改系统 DNS 设置"
+                    />
+                    {!isAndroid && (
+                      <Check
+                        checked={draft.udpBroadcastRelay}
+                        onChange={flag("udpBroadcastRelay")}
+                        label="UDP 广播中继"
+                        hint="仅 Windows：捕获物理网卡上的 UDP 广播并转发，帮助局域网游戏发现房间"
+                      />
+                    )}
+                    {!isAndroid && (
+                      <Check
+                        checked={draft.ipv6PublicAddrAuto}
+                        onChange={flag("ipv6PublicAddrAuto")}
+                        label="自动获取公网 IPv6"
+                        hint="从共享了公网 IPv6 子网的对等节点获取一个地址"
+                      />
+                    )}
+                  </Grid3>
+                </Section>
+
+                <Section title="连接方式" icon={Network}>
+                  <Grid3>
+                    <Check
+                      checked={draft.p2pOnly}
+                      onChange={flag("p2pOnly")}
+                      label="仅 P2P"
+                      hint="只与已经建立 P2P 连接的对等节点通信"
+                    />
+                    <Check
+                      checked={draft.disableP2p}
+                      onChange={flag("disableP2p")}
+                      label="禁用 P2P"
+                      hint="禁用普通自动 P2P，强制走中继转发"
+                    />
+                    <Check
+                      checked={draft.lazyP2p}
+                      onChange={flag("lazyP2p")}
+                      label="延迟 P2P"
+                      hint="只有实际流量需要某节点时才尝试建立 P2P"
+                    />
+                    <Check
+                      checked={draft.needP2p}
+                      onChange={flag("needP2p")}
+                      label="需要 P2P"
+                      hint="声明其他节点应主动与本节点建立 P2P"
+                    />
+                    <Check
+                      checked={draft.disableTcpHolePunching}
+                      onChange={flag("disableTcpHolePunching")}
+                      label="禁用 TCP 打洞"
+                      hint="关闭 TCP 打洞，仅保留 UDP 打洞"
+                    />
+                    <Check
+                      checked={draft.disableUdpHolePunching}
+                      onChange={flag("disableUdpHolePunching")}
+                      label="禁用 UDP 打洞"
+                      hint="关闭 UDP 打洞；UDP 被代理接管时可以试试"
+                    />
+                    <Check
+                      checked={draft.disableSymHolePunching}
+                      onChange={flag("disableSymHolePunching")}
+                      label="禁用对称 NAT 打洞"
+                      hint="对称 NAT 打洞可能被运营商封锁，禁用后更稳但可能连不上 NAT4 对端"
+                    />
+                    <Check
+                      checked={draft.disableUpnp}
+                      onChange={flag("disableUpnp")}
+                      label="禁用 UPnP"
+                      hint="关闭运行时 UPnP/NAT-PMP 自动端口映射"
+                    />
+                  </Grid3>
+                </Section>
+
+                <Section title="连接代理" icon={Waypoints}>
+                  <Grid3>
+                    <Check
+                      checked={draft.enableKcpProxy}
+                      onChange={flag("enableKcpProxy")}
+                      label="启用 KCP 代理"
+                      hint="用 KCP 代理 TCP 流，改善丢包网络下的延迟与吞吐"
+                    />
+                    <Check
+                      checked={draft.disableKcpInput}
+                      onChange={flag("disableKcpInput")}
+                      label="禁用 KCP 输入"
+                      hint="不允许其他节点用 KCP 代理访问本节点"
+                    />
+                    <Check
+                      checked={draft.enableQuicProxy}
+                      onChange={flag("enableQuicProxy")}
+                      label="启用 QUIC 代理"
+                      hint="用 QUIC 代理 TCP 流，改善丢包网络下的延迟与吞吐"
+                    />
+                    <Check
+                      checked={draft.disableQuicInput}
+                      onChange={flag("disableQuicInput")}
+                      label="禁用 QUIC 输入"
+                      hint="不允许其他节点用 QUIC 代理访问本节点"
+                    />
+                    <Check
+                      checked={draft.useSmoltcp}
+                      onChange={flag("useSmoltcp")}
+                      label="使用用户态协议栈"
+                      hint="为子网代理和 KCP 代理启用 smoltcp，配合无 TUN 模式使用"
+                    />
+                  </Grid3>
+                </Section>
+
+                <Section title="性能与安全" icon={Gauge}>
+                  <Grid3>
+                    <Check
+                      checked={draft.latencyFirst}
+                      onChange={flag("latencyFirst")}
+                      label="延迟优先"
+                      hint="优先使用最低延迟路径，而不是最短跳数"
+                    />
+                    <Check
+                      checked={draft.multiThread}
+                      onChange={flag("multiThread")}
+                      label="启用多线程"
+                      hint="默认单线程运行，多线程可提高吞吐"
+                    />
+                    <Check
+                      checked={draft.privateMode}
+                      onChange={flag("privateMode")}
+                      label="启用私有模式"
+                      hint="只允许能验证相同 network secret 的节点接入"
+                    />
+                    <Check
+                      checked={draft.disableEncryption}
+                      onChange={flag("disableEncryption")}
+                      label="禁用加密"
+                      hint="关闭对等节点通信加密，必须与对端设置一致；能省 CPU 但不安全"
+                    />
+                  </Grid3>
+
+                  <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <Field label="线程数">
+                      <Input
+                        value={draft.multiThreadCount}
+                        inputMode="numeric"
+                        placeholder="留空默认为 2"
+                        onChange={(e) => patch({ multiThreadCount: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="加密算法">
+                      <Select
+                        value={draft.encryptionAlgorithm}
+                        onChange={(value) => patch({ encryptionAlgorithm: value })}
+                      >
+                        <option value="">默认 aes-gcm</option>
+                        <option value="aes-gcm">aes-gcm</option>
+                        <option value="aes-256-gcm">aes-256-gcm</option>
+                        <option value="chacha20">chacha20</option>
+                        <option value="xor">xor</option>
+                      </Select>
+                    </Field>
+                    {!isAndroid && (
+                      <Field label="压缩算法">
+                        <Select
+                          value={draft.compressionAlgo}
+                          onChange={(value) => patch({ compressionAlgo: value })}
+                        >
+                          <option value="">无压缩</option>
+                          <option value="zstd">zstd</option>
+                        </Select>
+                      </Field>
+                    )}
+                  </div>
+                </Section>
+
+                <Section title="代理与转发" icon={Share2}>
+                  <Grid3>
+                    <Check
+                      checked={draft.enableExitNode}
+                      onChange={flag("enableExitNode")}
+                      label="启用出口节点"
+                      hint="允许本节点转发其他节点的全部流量"
+                    />
+                    <Check
+                      checked={draft.relayAllPeerRpc}
+                      onChange={flag("relayAllPeerRpc")}
+                      label="转发 RPC 包"
+                      hint="即使不在转发白名单中，也转发对等节点的 RPC，帮助其建立 P2P"
+                    />
+                    <Check
+                      checked={draft.proxyForwardBySystem}
+                      onChange={flag("proxyForwardBySystem")}
+                      label="系统转发"
+                      hint="通过系统内核转发子网代理数据包，禁用内置 NAT"
+                    />
+                  </Grid3>
+
+                  <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Field label="Socks5 端口">
+                      <Input
+                        value={draft.socks5}
+                        inputMode="numeric"
+                        placeholder="留空不开启，例如 1080"
+                        onChange={(e) => patch({ socks5: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="转发白名单网络">
+                      <Input
+                        value={draft.relayNetworkWhitelist}
+                        placeholder="支持 *，例如 net1 net2"
+                        onChange={(e) => patch({ relayNetworkWhitelist: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="出口节点">
+                      <Textarea
+                        rows={2}
+                        value={draft.exitNodes.join("\n")}
+                        placeholder={"每行一个虚拟 IP，例如\n10.126.126.1"}
+                        onChange={(e) => patch({ exitNodes: toLines(e.target.value) })}
+                      />
+                    </Field>
+                    <Field label="自定义路由">
+                      <Textarea
+                        rows={2}
+                        value={draft.manualRoutes.join("\n")}
+                        placeholder={"每行一个网段，例如\n192.168.0.0/16"}
+                        onChange={(e) => patch({ manualRoutes: toLines(e.target.value) })}
+                      />
+                    </Field>
+                    <Field
+                      label="子网代理"
+                      hint="每行一个，支持 A->B 映射"
+                      className="col-span-full"
+                    >
+                      <Textarea
+                        rows={2}
+                        value={draft.proxyNetworks.join("\n")}
+                        placeholder={"192.168.1.0/24\n10.0.0.0/24->192.168.0.0/24"}
+                        onChange={(e) => patch({ proxyNetworks: toLines(e.target.value) })}
+                      />
+                    </Field>
+                    <Field label="端口转发" hint="每行一条规则" className="col-span-full">
+                      <Textarea
+                        rows={2}
+                        value={draft.portForwards.join("\n")}
+                        placeholder="udp://0.0.0.0:12345/10.126.126.1:23456"
+                        onChange={(e) => patch({ portForwards: toLines(e.target.value) })}
+                      />
+                    </Field>
+                  </div>
+                </Section>
+
+                <Section title="监听地址" icon={Radio}>
+                  <div className="mb-3 flex items-center justify-between rounded-md bg-hover-weak px-3 py-2">
+                    <span className="text-[12.5px] text-dim">不监听任何端口</span>
+                    <Switch checked={draft.noListener} onChange={flag("noListener")} />
+                  </div>
+                  <Field label="监听地址" hint="每行一个，留空用默认 11010">
+                    <Textarea
+                      rows={2}
+                      disabled={draft.noListener}
+                      value={draft.listeners.join("\n")}
+                      placeholder={"tcp://0.0.0.0:11010\nwss://0.0.0.0:11011"}
+                      onChange={(e) => patch({ listeners: toLines(e.target.value) })}
+                    />
+                  </Field>
+                </Section>
+
+                {!isAndroid && (
+                  <Field label="额外参数" hint="高级，会追加到命令末尾" className="col-span-full">
+                    <Input
+                      value={draft.extraArgs}
+                      placeholder="--instance-name my-node"
+                      onChange={(e) => patch({ extraArgs: e.target.value })}
+                    />
+                  </Field>
+                )}
+              </div>
+
+              <div className="mt-5 flex items-center justify-between border-t border-line/70 pt-4">
+                <Button
+                  variant="danger"
+                  size="sm"
+                  icon={<Trash2 size={13} />}
+                  disabled={isNew}
+                  onClick={() => {
+                    if (!draft.id) return;
+                    if (window.confirm(`确定删除「${draft.name}」？`)) {
+                      deleteProfile(draft.id);
+                      setCreating(false);
+                      setDraft(null);
+                    }
+                  }}
+                >
+                  删除
+                </Button>
+                <Button
+                  variant="primary"
+                  icon={<Save size={14} />}
+                  onClick={async () => {
+                    if (!draft.networkName.trim()) {
+                      useApp.getState().notify("err", "网络名称不能为空");
+                      return;
+                    }
+                    await saveProfile(draft);
+                    setCreating(false);
+                  }}
+                >
+                  {isNew ? "创建配置" : "保存修改"}
+                </Button>
+              </div>
+            </Card>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

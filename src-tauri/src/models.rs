@@ -1,0 +1,174 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    pub network_name: String,
+    pub network_secret: String,
+    pub ipv4: String,
+    pub use_dhcp: bool,
+    pub hostname: String,
+    pub peers: Vec<String>,
+    pub proxy_networks: Vec<String>,
+    pub port_forwards: Vec<String>,
+    pub listeners: Vec<String>,
+    pub exit_nodes: Vec<String>,
+    pub manual_routes: Vec<String>,
+    pub relay_network_whitelist: String,
+    pub socks5: String,
+    pub multi_thread_count: String,
+    pub encryption_algorithm: String,
+    pub compression_algo: String,
+    pub extra_args: String,
+
+    // 本机信息
+    pub enable_ipv6: bool,
+    pub no_tun: bool,
+    pub bind_device: bool,
+    pub accept_dns: bool,
+    pub udp_broadcast_relay: bool,
+    pub ipv6_public_addr_auto: bool,
+
+    // 连接方式
+    pub p2p_only: bool,
+    pub disable_p2p: bool,
+    pub lazy_p2p: bool,
+    pub need_p2p: bool,
+    pub disable_tcp_hole_punching: bool,
+    pub disable_udp_hole_punching: bool,
+    pub disable_sym_hole_punching: bool,
+    pub disable_upnp: bool,
+
+    // 连接代理
+    pub enable_kcp_proxy: bool,
+    pub disable_kcp_input: bool,
+    pub enable_quic_proxy: bool,
+    pub disable_quic_input: bool,
+    pub use_smoltcp: bool,
+
+    // 性能与安全
+    pub latency_first: bool,
+    pub multi_thread: bool,
+    pub private_mode: bool,
+    pub disable_encryption: bool,
+
+    // 代理与转发
+    pub enable_exit_node: bool,
+    pub relay_all_peer_rpc: bool,
+    pub proxy_forward_by_system: bool,
+    pub no_listener: bool,
+
+    // 兼容旧配置
+    pub compression: bool,
+    pub created_at: u64,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: "新配置".into(),
+            network_name: String::new(),
+            network_secret: String::new(),
+            ipv4: String::new(),
+            use_dhcp: true,
+            hostname: String::new(),
+            peers: Vec::new(),
+            proxy_networks: Vec::new(),
+            port_forwards: Vec::new(),
+            listeners: Vec::new(),
+            exit_nodes: Vec::new(),
+            manual_routes: Vec::new(),
+            relay_network_whitelist: String::new(),
+            socks5: String::new(),
+            multi_thread_count: String::new(),
+            encryption_algorithm: String::new(),
+            compression_algo: String::new(),
+            extra_args: String::new(),
+            enable_ipv6: true,
+            no_tun: false,
+            bind_device: false,
+            accept_dns: false,
+            udp_broadcast_relay: false,
+            ipv6_public_addr_auto: false,
+            p2p_only: false,
+            disable_p2p: false,
+            lazy_p2p: false,
+            need_p2p: false,
+            disable_tcp_hole_punching: false,
+            disable_udp_hole_punching: false,
+            disable_sym_hole_punching: false,
+            disable_upnp: false,
+            enable_kcp_proxy: false,
+            disable_kcp_input: false,
+            enable_quic_proxy: false,
+            disable_quic_input: false,
+            use_smoltcp: false,
+            latency_first: false,
+            multi_thread: false,
+            private_mode: false,
+            disable_encryption: false,
+            enable_exit_node: false,
+            relay_all_peer_rpc: false,
+            proxy_forward_by_system: false,
+            no_listener: false,
+            compression: false,
+            created_at: 0,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub core_path: String,
+    pub auto_start: bool,
+    pub auto_connect: bool,
+    pub minimize_to_tray: bool,
+    pub last_profile_id: Option<String>,
+    pub peer_refresh_ms: u64,
+    pub peer_columns: Vec<String>,
+    pub hide_server_peers: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            core_path: String::new(),
+            auto_start: false,
+            auto_connect: false,
+            minimize_to_tray: true,
+            last_profile_id: None,
+            peer_refresh_ms: 2000,
+            peer_columns: ["ipv4", "hostname", "tunnelProto", "lossRate", "latMs", "version"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            hide_server_peers: false,
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatus {
+    pub running: bool,
+    pub starting: bool,
+    pub pid: Option<u32>,
+    pub started_at: Option<u64>,
+    pub profile_id: Option<String>,
+    pub core_path: String,
+    pub logs: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bootstrap {
+    pub profiles: Vec<Profile>,
+    pub settings: Settings,
+    pub status: EngineStatus,
+    pub autostart: bool,
+    pub elevated: bool,
+}

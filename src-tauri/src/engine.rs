@@ -1,0 +1,432 @@
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[cfg(not(target_os = "android"))]
+use std::{
+    io::{BufRead, BufReader},
+    process::{Child, Command, Stdio},
+    thread,
+};
+
+use tauri::{AppHandle, Emitter};
+
+use crate::models::{EngineStatus, Profile};
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn build_args(profile: &Profile) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+
+    if !profile.network_name.trim().is_empty() {
+        args.push("--network-name".into());
+        args.push(profile.network_name.trim().into());
+    }
+    if !profile.network_secret.trim().is_empty() {
+        args.push("--network-secret".into());
+        args.push(profile.network_secret.trim().into());
+    }
+
+    if profile.use_dhcp {
+        args.push("-d".into());
+    } else if !profile.ipv4.trim().is_empty() {
+        args.push("-i".into());
+        args.push(profile.ipv4.trim().into());
+    }
+
+    if !profile.hostname.trim().is_empty() {
+        args.push("--hostname".into());
+        args.push(profile.hostname.trim().into());
+    }
+
+    for peer in &profile.peers {
+        let peer = peer.trim();
+        if !peer.is_empty() {
+            args.push("-p".into());
+            args.push(peer.into());
+        }
+    }
+
+    for net in &profile.proxy_networks {
+        let net = net.trim();
+        if !net.is_empty() {
+            args.push("-n".into());
+            args.push(net.into());
+        }
+    }
+
+    push_bool(&mut args, "--disable-ipv6", !profile.enable_ipv6);
+    push_bool(&mut args, "--no-tun", profile.no_tun);
+    push_bool(&mut args, "--bind-device", profile.bind_device);
+    push_bool(&mut args, "--accept-dns", profile.accept_dns);
+    push_bool(
+        &mut args,
+        "--enable-udp-broadcast-relay",
+        profile.udp_broadcast_relay,
+    );
+    push_bool(
+        &mut args,
+        "--ipv6-public-addr-auto",
+        profile.ipv6_public_addr_auto,
+    );
+
+    push_bool(&mut args, "--p2p-only", profile.p2p_only);
+    push_bool(&mut args, "--disable-p2p", profile.disable_p2p);
+    push_bool(&mut args, "--lazy-p2p", profile.lazy_p2p);
+    push_bool(&mut args, "--need-p2p", profile.need_p2p);
+    push_bool(
+        &mut args,
+        "--disable-tcp-hole-punching",
+        profile.disable_tcp_hole_punching,
+    );
+    push_bool(
+        &mut args,
+        "--disable-udp-hole-punching",
+        profile.disable_udp_hole_punching,
+    );
+    push_bool(
+        &mut args,
+        "--disable-sym-hole-punching",
+        profile.disable_sym_hole_punching,
+    );
+    push_bool(&mut args, "--disable-upnp", profile.disable_upnp);
+
+    push_bool(&mut args, "--enable-kcp-proxy", profile.enable_kcp_proxy);
+    push_bool(&mut args, "--disable-kcp-input", profile.disable_kcp_input);
+    push_bool(&mut args, "--enable-quic-proxy", profile.enable_quic_proxy);
+    push_bool(&mut args, "--disable-quic-input", profile.disable_quic_input);
+    push_bool(&mut args, "--use-smoltcp", profile.use_smoltcp);
+
+    push_bool(&mut args, "--latency-first", profile.latency_first);
+    push_bool(&mut args, "--multi-thread", profile.multi_thread);
+    push_bool(&mut args, "--private-mode", profile.private_mode);
+    push_bool(
+        &mut args,
+        "--disable-encryption",
+        profile.disable_encryption,
+    );
+    if !profile.multi_thread_count.trim().is_empty() {
+        args.push("--multi-thread-count".into());
+        args.push(profile.multi_thread_count.trim().into());
+    }
+    if !profile.encryption_algorithm.trim().is_empty() {
+        args.push("--encryption-algorithm".into());
+        args.push(profile.encryption_algorithm.trim().into());
+    }
+    let compression = profile.compression_algo.trim();
+    if !compression.is_empty() && compression != "none" {
+        args.push("--compression".into());
+        args.push(compression.into());
+    } else if profile.compression {
+        args.push("--compression".into());
+        args.push("zstd".into());
+    }
+
+    push_bool(&mut args, "--enable-exit-node", profile.enable_exit_node);
+    push_bool(
+        &mut args,
+        "--relay-all-peer-rpc",
+        profile.relay_all_peer_rpc,
+    );
+    push_bool(
+        &mut args,
+        "--proxy-forward-by-system",
+        profile.proxy_forward_by_system,
+    );
+    if !profile.socks5.trim().is_empty() {
+        args.push("--socks5".into());
+        args.push(profile.socks5.trim().into());
+    }
+    if !profile.relay_network_whitelist.trim().is_empty() {
+        args.push("--relay-network-whitelist".into());
+        for item in profile.relay_network_whitelist.split_whitespace() {
+            args.push(item.into());
+        }
+    }
+    push_multi(&mut args, "--exit-nodes", &profile.exit_nodes);
+    push_multi(&mut args, "--manual-routes", &profile.manual_routes);
+    push_multi(&mut args, "--port-forward", &profile.port_forwards);
+
+    if profile.no_listener {
+        args.push("--no-listener".into());
+    } else {
+        push_multi(&mut args, "--listeners", &profile.listeners);
+    }
+
+    for extra in profile.extra_args.split_whitespace() {
+        if !extra.is_empty() {
+            args.push(extra.into());
+        }
+    }
+
+    args.push("--rpc-portal".into());
+    args.push("127.0.0.1:15888".into());
+
+    args
+}
+
+#[cfg(not(target_os = "android"))]
+fn push_bool(args: &mut Vec<String>, flag: &str, enabled: bool) {
+    if enabled {
+        args.push(flag.into());
+        args.push("true".into());
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn push_multi(args: &mut Vec<String>, flag: &str, values: &[String]) {
+    let items: Vec<&str> = values
+        .iter()
+        .map(|v| v.trim())
+        .filter(|v| !v.is_empty())
+        .collect();
+    if items.is_empty() {
+        return;
+    }
+    args.push(flag.into());
+    args.extend(items.into_iter().map(|v| v.to_string()));
+}
+
+
+#[cfg(target_os = "android")]
+pub fn start_android(
+    app: &AppHandle,
+    engine: &std::sync::Mutex<Engine>,
+    profile: &Profile,
+) -> Result<(), String> {
+    {
+        let mut guard = engine.lock().map_err(|_| "读取内核状态失败")?;
+        guard.stop(app, "重新启动内核");
+        guard.android_starting = true;
+        guard.profile_id = Some(profile.id.clone());
+        guard.started_at = Some(now_ms());
+    }
+
+    match crate::vpn::start(app, profile) {
+        Ok(()) => {
+            if let Ok(mut guard) = engine.lock() {
+                guard.core_path = "builtin".into();
+                guard.android_starting = false;
+                guard.profile_id = Some(profile.id.clone());
+                guard.started_at = Some(now_ms());
+                push_log(
+                    &guard.logs,
+                    app,
+                    format!("[hp2p] 已启动内置 EasyTier：{}", profile.network_name),
+                );
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if let Ok(mut guard) = engine.lock() {
+                guard.android_starting = false;
+                guard.profile_id = None;
+                guard.started_at = None;
+            }
+            Err(error)
+        }
+    }
+}
+
+pub struct Engine {
+    #[cfg(target_os = "android")]
+    pub android_starting: bool,
+    #[cfg(not(target_os = "android"))]
+    pub child: Option<Child>,
+    pub profile_id: Option<String>,
+    pub started_at: Option<u64>,
+    pub core_path: String,
+    pub logs: Arc<Mutex<VecDeque<String>>>,
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self {
+            #[cfg(target_os = "android")]
+            android_starting: false,
+            #[cfg(not(target_os = "android"))]
+            child: None,
+            profile_id: None,
+            started_at: None,
+            core_path: String::new(),
+            logs: Arc::new(Mutex::new(VecDeque::new())),
+        }
+    }
+}
+
+fn push_log(logs: &Arc<Mutex<VecDeque<String>>>, app: &AppHandle, line: String) {
+    if line.trim().is_empty() {
+        return;
+    }
+    if let Ok(mut buf) = logs.lock() {
+        if buf.len() >= 600 {
+            buf.pop_front();
+        }
+        buf.push_back(line.clone());
+    }
+    let _ = app.emit("engine-log", line);
+}
+
+#[cfg(not(target_os = "android"))]
+fn spawn_reader(logs: Arc<Mutex<VecDeque<String>>>, app: AppHandle, reader: impl std::io::Read + Send + 'static) {
+    thread::spawn(move || {
+        for line in BufReader::new(reader).lines().map_while(Result::ok) {
+            push_log(&logs, &app, line);
+        }
+    });
+}
+
+impl Engine {
+    #[cfg(not(target_os = "android"))]
+    pub fn start(&mut self, app: &AppHandle, profile: &Profile, core_path: &str) -> Result<(), String> {
+        self.stop(app, "重新启动内核");
+
+        if core_path.trim().is_empty() {
+            return Err("还没有选择 Easytier 内核，请先到「设置」里选择或下载一个版本".into());
+        }
+        let path = std::path::Path::new(core_path);
+        if !path.exists() {
+            return Err(format!("内核文件不存在：{core_path}"));
+        }
+
+        let args = build_args(profile);
+        let mut cmd = Command::new(core_path);
+        cmd.args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        push_log(&self.logs, app, format!("[hp2p] 启动内核：{core_path} {}", args.join(" ")));
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("启动内核失败：{e}（Windows 下需要以管理员身份运行）"))?;
+
+        if let Some(stdout) = child.stdout.take() {
+            spawn_reader(self.logs.clone(), app.clone(), stdout);
+        }
+        if let Some(stderr) = child.stderr.take() {
+            spawn_reader(self.logs.clone(), app.clone(), stderr);
+        }
+
+        self.child = Some(child);
+        self.profile_id = Some(profile.id.clone());
+        self.started_at = Some(now_ms());
+        self.core_path = core_path.to_string();
+
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn stop(&mut self, app: &AppHandle, reason: &str) {
+        if let Some(mut child) = self.child.take() {
+            let pid = child.id();
+            let _ = child.kill();
+            let _ = child.wait();
+            push_log(&self.logs, app, format!("[hp2p] 已停止内核（PID {pid}）：{reason}"));
+        }
+        self.profile_id = None;
+        self.started_at = None;
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn status(&mut self, app: &AppHandle) -> EngineStatus {
+        if let Some(child) = self.child.as_mut() {
+            match child.try_wait() {
+                Ok(Some(code)) => {
+                    let code = code.code().unwrap_or(-1);
+                    self.child = None;
+                    self.profile_id = None;
+                    self.started_at = None;
+                    push_log(&self.logs, app, format!("[hp2p] 内核进程已退出（code {code}）"));
+                }
+                Ok(None) => {}
+                Err(err) => push_log(&self.logs, app, format!("[hp2p] 查询进程状态失败：{err}")),
+            }
+        }
+
+        EngineStatus {
+            running: self.child.is_some(),
+            starting: false,
+            pid: self.child.as_ref().map(|c| c.id()),
+            started_at: self.started_at,
+            profile_id: self.profile_id.clone(),
+            core_path: self.core_path.clone(),
+            logs: self
+                .logs
+                .lock()
+                .map(|buf| buf.iter().cloned().collect())
+                .unwrap_or_default(),
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn stop(&mut self, app: &AppHandle, reason: &str) {
+        if self.profile_id.is_some() || crate::vpn::is_running(app) {
+            if let Err(error) = crate::vpn::stop(app) {
+                push_log(&self.logs, app, format!("[hp2p] 停止内置 EasyTier 失败：{error}"));
+            } else {
+                push_log(&self.logs, app, format!("[hp2p] 已停止内置 EasyTier：{reason}"));
+            }
+        }
+        self.android_starting = false;
+        self.profile_id = None;
+        self.started_at = None;
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn status(&mut self, app: &AppHandle) -> EngineStatus {
+        let running = crate::vpn::is_running(app);
+        if !running && !self.android_starting {
+            self.profile_id = None;
+            self.started_at = None;
+        }
+        EngineStatus {
+            running,
+            starting: self.android_starting,
+            pid: None,
+            started_at: self.started_at,
+            profile_id: self.profile_id.clone(),
+            core_path: self.core_path.clone(),
+            logs: self
+                .logs
+                .lock()
+                .map(|buf| buf.iter().cloned().collect())
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn is_running(&self, app: &AppHandle) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            let _ = self;
+            crate::vpn::is_running(app)
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = app;
+            self.child.is_some()
+        }
+    }
+
+    pub fn clear_logs(&self) {
+        if let Ok(mut buf) = self.logs.lock() {
+            buf.clear();
+        }
+    }
+}

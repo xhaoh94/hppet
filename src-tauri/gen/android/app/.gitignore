@@ -1,0 +1,8 @@
+/src/main/**/generated
+/src/main/jniLibs/**/*.so
+/src/main/assets/tauri.conf.json
+/tauri.build.gradle.kts
+/proguard-tauri.pro
+/tauri.properties
+# EasyTier JNI 预编译库需要随项目保存
+!/src/main/jniLibs/**/libeasytier_android_jni.so

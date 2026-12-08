@@ -1,0 +1,300 @@
+package com.ylk.hp2p.vpn
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import com.easytier.jni.EasyTierJNI
+import com.ylk.hp2p.MainActivity
+import com.ylk.hp2p.R
+import org.json.JSONObject
+
+/**
+ * 使用 Android VpnService 创建 TUN，并把 fd 交给内置 EasyTier 实例。
+ * EasyTier 内核在 VpnPlugin 中先启动，这里只负责网卡生命周期。
+ */
+class EasyTierVpnService : VpnService() {
+    companion object {
+        private const val TAG = "hp2p-vpn"
+        const val CHANNEL_ID = "hp2p_vpn"
+        const val NOTIFICATION_ID = 6
+        const val ACTION_START = "com.ylk.hp2p.vpn.START"
+        const val ACTION_STOP = "com.ylk.hp2p.vpn.STOP"
+        private const val EXTRA_PARAMS = "params"
+
+        @Volatile
+        var instance: EasyTierVpnService? = null
+            private set
+
+        @Volatile
+        var lastError: String? = null
+            private set
+
+        @Volatile
+        var startCallback: ((Boolean, String?) -> Unit)? = null
+
+        fun start(context: Context, params: VpnParams) {
+            val intent = Intent(context, EasyTierVpnService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_PARAMS, params.toJson().toString())
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, EasyTierVpnService::class.java).apply {
+                action = ACTION_STOP
+            }
+            try {
+                context.startService(intent)
+            } catch (_: Throwable) {
+            }
+        }
+
+        fun ensureChannel(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(CHANNEL_ID) != null) return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "组网服务",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "hp2p 组网运行状态"
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(channel)
+        }
+
+        private val DISALLOWED_APPS = listOf(
+            "com.android.phone",
+            "com.android.ims",
+            "com.android.captiveportallogin",
+            "com.android.settings",
+            "com.huawei.android.pushagent",
+            "com.xiaomi.xmsf",
+            "com.heytap.mcs",
+            "com.vivo.push",
+        )
+    }
+
+    private var vpnInterface: ParcelFileDescriptor? = null
+    private var running = false
+    private var instanceName = ""
+    private var keepAlive: Thread? = null
+
+    fun isRunning(): Boolean = running
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        ensureChannel(this)
+        startForeground(NOTIFICATION_ID, buildNotification("hp2p", "正在准备组网…"))
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Log.d(TAG, "onStartCommand action=${intent?.action}")
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopVpn(deleteInstance = false)
+                return Service.START_NOT_STICKY
+            }
+            ACTION_START -> {
+                val raw = intent.getStringExtra(EXTRA_PARAMS)
+                if (raw.isNullOrBlank()) {
+                    stopVpn(deleteInstance = false)
+                    return Service.START_NOT_STICKY
+                }
+                try {
+                    startVpn(VpnParams.fromJson(JSONObject(raw)))
+                } catch (t: Throwable) {
+                    fail("解析 VPN 参数失败: ${t.message}")
+                }
+            }
+            else -> {
+                if (!running) stopSelf()
+            }
+        }
+        return Service.START_STICKY
+    }
+
+    private fun startVpn(params: VpnParams) {
+        synchronized(this) {
+            if (running) {
+                stopVpnLocked(deleteInstance = false)
+            }
+            instanceName = params.instanceName
+            try {
+                val builder = Builder()
+                builder.setSession("hp2p - ${params.instanceName}")
+                builder.setMtu(params.mtu)
+
+                params.ipv4s.forEach { addAddress(builder, it) }
+                params.ipv6s.forEach { addAddress(builder, it) }
+                params.routes.forEach { addRoute(builder, it) }
+                params.dnsServers.forEach { dns ->
+                    runCatching { builder.addDnsServer(dns) }
+                }
+
+                runCatching { builder.addDisallowedApplication(packageName) }
+                for (app in DISALLOWED_APPS) {
+                    runCatching { builder.addDisallowedApplication(app) }
+                }
+
+                Log.d(TAG, "establishing TUN ipv4=${params.ipv4s} routes=${params.routes}")
+                val pfd = builder.establish()
+                    ?: throw IllegalStateException("建立 TUN 网卡失败，可能 VPN 权限未授权")
+
+                vpnInterface = pfd
+                Log.d(TAG, "TUN established fd=${pfd.fd}")
+                val ret = EasyTierJNI.setTunFd(params.instanceName, pfd.fd)
+                if (ret != 0) {
+                    val error = EasyTierJNI.getLastError() ?: "未知错误"
+                    throw IllegalStateException("绑定 TUN 到 EasyTier 失败: $error")
+                }
+
+                running = true
+                lastError = null
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification(params.title, params.text),
+                )
+                startKeepAlive()
+                notifyStart(true, null)
+            } catch (t: Throwable) {
+                fail("${t.message ?: t.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private fun startKeepAlive() {
+        keepAlive?.interrupt()
+        keepAlive = Thread {
+            try {
+                while (running && vpnInterface != null) {
+                    Thread.sleep(1000)
+                }
+            } catch (_: InterruptedException) {
+            }
+        }.also { it.isDaemon = true; it.start() }
+    }
+
+    private fun stopVpn(deleteInstance: Boolean) {
+        synchronized(this) {
+            stopVpnLocked(deleteInstance)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun stopVpnLocked(deleteInstance: Boolean) {
+        running = false
+        keepAlive?.interrupt()
+        keepAlive = null
+
+        if (instanceName.isNotEmpty()) {
+            runCatching { EasyTierJNI.setTunFd(instanceName, 0) }
+            if (deleteInstance) {
+                runCatching { EasyTierJNI.deleteNetworkInstance(instanceName) }
+            }
+        }
+        runCatching { vpnInterface?.close() }
+        vpnInterface = null
+        instanceName = ""
+    }
+
+    private fun notifyStart(ok: Boolean, message: String?) {
+        val callback = startCallback
+        startCallback = null
+        callback?.invoke(ok, message)
+    }
+
+    private fun fail(message: String) {
+        lastError = message
+        notifyStart(false, message)
+        running = false
+        runCatching { vpnInterface?.close() }
+        vpnInterface = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun addAddress(builder: Builder, cidr: String) {
+        val (ip, prefix) = parseCidr(cidr)
+        builder.addAddress(ip, prefix)
+    }
+
+    private fun addRoute(builder: Builder, cidr: String) {
+        val (ip, prefix) = parseCidr(cidr)
+        builder.addRoute(ip, prefix)
+    }
+
+    private fun parseCidr(cidr: String): Pair<String, Int> {
+        val text = cidr.trim()
+        if (text.isEmpty()) throw IllegalArgumentException("空的 CIDR")
+        val parts = text.split("/")
+        val ip = parts[0].trim()
+        val defaultPrefix = if (ip.contains(':')) 128 else 32
+        val prefix = parts.getOrNull(1)?.toIntOrNull() ?: defaultPrefix
+        return ip to prefix
+    }
+
+    private fun buildNotification(title: String, text: String): Notification {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            this,
+            0,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentIntent(pending)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
+    }
+
+    override fun onRevoke() {
+        super.onRevoke()
+        synchronized(this) {
+            val name = instanceName
+            running = false
+            runCatching { vpnInterface?.close() }
+            vpnInterface = null
+            if (name.isNotEmpty()) {
+                runCatching { EasyTierJNI.deleteNetworkInstance(name) }
+            }
+            instanceName = ""
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        synchronized(this) {
+            stopVpnLocked(deleteInstance = false)
+            instance = null
+        }
+        super.onDestroy()
+    }
+}

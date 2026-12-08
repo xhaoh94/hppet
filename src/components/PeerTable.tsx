@@ -1,0 +1,413 @@
+import { useMemo, useState } from "react";
+import { Check, Columns3, RefreshCw, RotateCcw, Users } from "lucide-react";
+
+import type { PeerInfo } from "../lib/api";
+import { cn, formatBytes } from "../lib/utils";
+import { Card } from "./ui";
+
+const SERVER_RE = /(^|[-_])(server|publicserver)([-_]|$)/;
+
+export function isServerPeer(peer: PeerInfo) {
+  const name = (peer.hostname || "").trim().toLowerCase();
+  return name.length > 0 && SERVER_RE.test(name);
+}
+
+interface ColumnMeta {
+  key: keyof PeerInfo;
+  label: string;
+}
+
+export const PEER_COLUMNS: ColumnMeta[] = [
+  { key: "ipv4", label: "地址" },
+  { key: "hostname", label: "主机名" },
+  { key: "tunnelProto", label: "协议" },
+  { key: "lossRate", label: "丢包率" },
+  { key: "latMs", label: "延迟" },
+  { key: "version", label: "内核版本" },
+  { key: "natType", label: "NAT 类型" },
+  { key: "cost", label: "链路" },
+  { key: "rxBytes", label: "接收" },
+  { key: "txBytes", label: "发送" },
+];
+
+/** 主机名是卡片的固定标题，不参与字段开关 */
+const MENU_COLUMNS = PEER_COLUMNS.filter((c) => c.key !== "hostname");
+
+export const DEFAULT_PEER_COLUMNS = [
+  "ipv4",
+  "hostname",
+  "tunnelProto",
+  "lossRate",
+  "latMs",
+  "version",
+];
+
+const REFRESH_OPTIONS = [
+  { value: 1000, label: "1 秒" },
+  { value: 2000, label: "2 秒" },
+  { value: 3000, label: "3 秒" },
+  { value: 5000, label: "5 秒" },
+  { value: 10000, label: "10 秒" },
+  { value: 0, label: "手动" },
+];
+
+function isBlank(value: string) {
+  return !value || value === "-";
+}
+
+function latencyClass(value: string) {
+  const ms = Number.parseFloat(value);
+  if (!Number.isFinite(ms)) return "text-muted";
+  if (ms < 120) return "text-ok";
+  if (ms < 300) return "text-warn";
+  return "text-danger";
+}
+
+function Dash() {
+  return <span className="text-muted/60">—</span>;
+}
+
+function renderCell(peer: PeerInfo, key: keyof PeerInfo) {
+  switch (key) {
+    case "ipv4":
+      return isBlank(peer.ipv4) ? (
+        <Dash />
+      ) : (
+        <span className="font-mono tabular-nums">{peer.ipv4}</span>
+      );
+    case "tunnelProto":
+      return isBlank(peer.tunnelProto) ? (
+        <Dash />
+      ) : (
+        <span className="uppercase tracking-wide text-dim">
+          {peer.tunnelProto}
+        </span>
+      );
+    case "latMs":
+      return isBlank(peer.latMs) ? (
+        <Dash />
+      ) : (
+        <span
+          className={cn(
+            "font-mono font-medium tabular-nums",
+            latencyClass(peer.latMs),
+          )}
+        >
+          {peer.latMs}
+          <span className="ml-0.5 text-[10.5px] font-normal opacity-70">ms</span>
+        </span>
+      );
+    case "lossRate": {
+      if (isBlank(peer.lossRate)) return <Dash />;
+      const loss = Number.parseFloat(peer.lossRate);
+      return (
+        <span
+          className={cn(
+            "font-mono tabular-nums",
+            loss > 0 ? "text-warn" : "text-dim",
+          )}
+        >
+          {peer.lossRate}
+        </span>
+      );
+    }
+    case "version":
+      return peer.version ? (
+        <span className="font-mono text-dim tabular-nums">
+          {peer.version.split("-")[0]}
+        </span>
+      ) : (
+        <Dash />
+      );
+    case "cost":
+      if (peer.cost === "Local") return <span className="text-dim">本机</span>;
+      if (isBlank(peer.cost)) return <Dash />;
+      return (
+        <span
+          className={cn(
+            peer.cost === "p2p" ? "text-ok" : "text-warn",
+          )}
+        >
+          {peer.cost}
+        </span>
+      );
+    case "rxBytes":
+    case "txBytes": {
+      const raw = key === "rxBytes" ? peer.rxBytes : peer.txBytes;
+      const num = Number.parseInt(raw, 10);
+      return (
+        <span className="font-mono text-dim tabular-nums">
+          {Number.isFinite(num) ? formatBytes(num) : "—"}
+        </span>
+      );
+    }
+    default:
+      return isBlank(peer[key] as string) ? <Dash /> : String(peer[key]);
+  }
+}
+
+interface Props {
+  peers: PeerInfo[];
+  running: boolean;
+  updatedAt: number | null;
+  error: string | null;
+  columns: string[];
+  refreshMs: number;
+  hideServers: boolean;
+  onChangeRefresh: (ms: number) => void;
+  onToggleColumn: (key: string) => void;
+  onResetColumns: () => void;
+  onToggleHideServers: (next: boolean) => void;
+  onRefresh: () => void;
+}
+
+export function PeerTable({
+  peers,
+  running,
+  updatedAt,
+  error,
+  columns,
+  refreshMs,
+  hideServers,
+  onChangeRefresh,
+  onToggleColumn,
+  onResetColumns,
+  onToggleHideServers,
+  onRefresh,
+}: Props) {
+  const [open, setOpen] = useState(false);
+
+  const showAddress = columns.includes("ipv4");
+
+  const fields = useMemo(
+    () =>
+      PEER_COLUMNS.filter(
+        (c) => c.key !== "hostname" && c.key !== "ipv4" && columns.includes(c.key),
+      ),
+    [columns],
+  );
+
+  const listed = useMemo(
+    () => (hideServers ? peers.filter((p) => !isServerPeer(p)) : peers),
+    [peers, hideServers],
+  );
+
+  const hiddenCount = peers.length - listed.length;
+
+  const sorted = useMemo(
+    () =>
+      [...listed].sort(
+        (a, b) =>
+          Number(b.cost === "Local") - Number(a.cost === "Local") ||
+          a.hostname.localeCompare(b.hostname),
+      ),
+    [listed],
+  );
+
+  return (
+    <Card className="relative">
+      <div className="flex items-center justify-between gap-3 border-b border-line/70 px-4 py-2">
+        <div className="flex min-w-0 items-center gap-2 text-[13px] text-dim">
+          <Users size={14} className="shrink-0" />
+          <span className="shrink-0">已组网节点</span>
+          <span className="shrink-0 rounded-md bg-hover-weak px-1.5 py-0.5 text-[11.5px] text-muted">
+            {sorted.length}
+          </span>
+          {hiddenCount > 0 && (
+            <span className="shrink-0 text-[11.5px] text-muted">隐藏 {hiddenCount}</span>
+          )}
+          {updatedAt && (
+            <span className="truncate font-mono text-[11px] text-muted/70">
+              {new Date(updatedAt).toLocaleTimeString("zh-CN", { hour12: false })}
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <select
+            value={refreshMs}
+            onChange={(e) => onChangeRefresh(Number(e.target.value))}
+            className="h-7 cursor-pointer rounded-md border border-line bg-ink/60 px-1.5 text-[12px] text-dim outline-none hover:border-brand/40"
+            title="刷新频率"
+          >
+            {REFRESH_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+
+          <button
+            onClick={onRefresh}
+            title="立即刷新"
+            className="grid h-7 w-7 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-body"
+          >
+            <RefreshCw size={13} />
+          </button>
+
+          <button
+            onClick={() => setOpen((v) => !v)}
+            title="显示设置"
+            className={cn(
+              "grid h-7 w-7 place-items-center rounded-md transition-colors",
+              open
+                ? "bg-brand/15 text-brand"
+                : "text-muted hover:bg-hover hover:text-body",
+            )}
+          >
+            <Columns3 size={14} />
+          </button>
+        </div>
+      </div>
+
+      {open && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
+          <div className="animate-fade absolute right-3 top-10 z-20 w-[252px] rounded-lg border border-line bg-card p-1.5 shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)]">
+            <div className="flex items-center justify-between px-2 py-1">
+              <span className="text-[11.5px] font-medium text-muted">显示列</span>
+              <span className="font-mono text-[11px] text-muted/70">
+                {columns.length}/{MENU_COLUMNS.length}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-x-1">
+              {MENU_COLUMNS.map((column) => {
+                const active = columns.includes(column.key);
+                return (
+                  <button
+                    key={column.key}
+                    onClick={() => onToggleColumn(column.key)}
+                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-[5px] text-left text-[12px] text-dim transition-colors hover:bg-hover hover:text-body"
+                  >
+                    <span
+                      className={cn(
+                        "grid h-[13px] w-[13px] shrink-0 place-items-center rounded-[3px] border transition-colors",
+                        active
+                          ? "border-brand bg-brand"
+                          : "border-muted/50 bg-transparent",
+                      )}
+                    >
+                      {active && <Check size={9} className="text-white" strokeWidth={3.5} />}
+                    </span>
+                    <span className="truncate">{column.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="my-1 h-px bg-line/60" />
+
+            <div className="grid grid-cols-2 gap-x-1">
+              <button
+                onClick={() => onToggleHideServers(!hideServers)}
+                className="flex w-full items-center gap-1.5 rounded-md px-2 py-[5px] text-left text-[12px] text-dim transition-colors hover:bg-hover hover:text-body"
+              >
+                <span
+                  className={cn(
+                    "grid h-[13px] w-[13px] shrink-0 place-items-center rounded-[3px] border transition-colors",
+                    hideServers
+                      ? "border-brand bg-brand"
+                      : "border-muted/50 bg-transparent",
+                  )}
+                >
+                  {hideServers && <Check size={9} className="text-white" strokeWidth={3.5} />}
+                </span>
+                <span className="truncate">隐藏服务器</span>
+              </button>
+
+              <button
+                onClick={onResetColumns}
+                className="flex w-full items-center gap-1.5 rounded-md px-2 py-[5px] text-left text-[12px] text-muted transition-colors hover:bg-hover hover:text-body"
+              >
+                <RotateCcw size={12} className="shrink-0" />
+                <span className="truncate">恢复默认</span>
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {sorted.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-1 py-6 text-center">
+          <div className="text-[13px] text-muted">
+            {hiddenCount > 0
+              ? `${hiddenCount} 个服务器节点已隐藏，关掉列设置里的过滤可恢复显示`
+              : running
+                ? "已连接，正在等待其他节点加入"
+                : "连接后这里会显示已组网的节点"}
+          </div>
+          {error && <div className="mt-1 text-[11.5px] text-danger/80">{error}</div>}
+        </div>
+      ) : (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2 p-3">
+          {sorted.map((peer, index) => {
+            const local = peer.cost === "Local";
+            // 没有值的字段不占位置；本机已有「本机」标记，链路也省略
+            const cardFields = fields.filter(
+              (f) => !(local && f.key === "cost") && !isBlank(peer[f.key] as string),
+            );
+            return (
+              <div
+                key={`${peer.hostname}-${peer.ipv4}-${index}`}
+                className={cn(
+                  "min-w-0 overflow-hidden rounded-lg border px-3 py-2.5 transition-colors",
+                  local
+                    ? "border-brand/35 bg-brand/[0.06]"
+                    : "border-line/60 bg-hover-weak hover:border-brand/25",
+                )}
+              >
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 shrink-0 rounded-full",
+                      local ? "bg-brand" : "bg-ok",
+                    )}
+                  />
+                  <span
+                    className="min-w-0 flex-1 truncate pr-1 text-[13px] font-medium text-body"
+                    title={peer.hostname}
+                  >
+                    {peer.hostname || "未知主机"}
+                  </span>
+                  {local && (
+                    <span className="ml-auto shrink-0 rounded bg-brand/15 px-1.5 py-[1px] text-[10.5px] font-medium text-brand">
+                      本机
+                    </span>
+                  )}
+                </div>
+
+                {showAddress && (
+                  <div
+                    className="mt-1 truncate font-mono text-[12px] text-dim"
+                    title={peer.ipv4}
+                  >
+                    {isBlank(peer.ipv4) ? (
+                      <span className="font-sans text-[11.5px] text-muted/60">未分配地址</span>
+                    ) : (
+                      peer.ipv4
+                    )}
+                  </div>
+                )}
+
+                {cardFields.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {cardFields.map((field) => (
+                      <span
+                        key={field.key}
+                        className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md bg-hover px-1.5 py-[2px] text-[11.5px] text-body"
+                      >
+                        <span className="shrink-0 text-[11px] text-muted">{field.label}</span>
+                        <span className="min-w-0 truncate">{renderCell(peer, field.key)}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Card>
+  );
+}

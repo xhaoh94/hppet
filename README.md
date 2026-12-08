@@ -1,0 +1,77 @@
+# hp2p
+
+EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows 与 Android。
+
+## 功能
+
+- 多套 EasyTier 网络配置，支持导入 / 导出
+- 社区公共节点监控与一键加入
+- 连接状态、虚拟 IP、节点列表、运行日志
+- 内核版本管理（Windows，稳定版 / 预览版）
+- 开机自启、启动后自动连接（Windows）
+- Android 8.0+（API 26），内置 EasyTier 内核 + VpnService，无需手动选择内核文件
+- 深色 / 浅色 / 跟随系统主题
+
+## 开发
+
+```bash
+npm install
+npm run dev            # 仅前端
+npm run tauri dev      # Windows 桌面端
+npm run build          # 前端生产构建
+```
+
+## Android 构建
+
+前置要求：
+
+- JDK 17（Android Studio 自带 JBR 即可）
+- Android SDK + NDK（本项目使用 NDK 27）
+- Rust Android targets：`aarch64-linux-android`、`x86_64-linux-android`
+- `cargo-ndk`
+- `protoc`（构建 EasyTier JNI 时需要）
+- `libclang`（构建 EasyTier JNI 时需要）
+
+构建调试 APK：
+
+```bash
+npx tauri android build --debug --apk --target x86_64   # 模拟器
+npx tauri android build --debug --apk --target aarch64  # 真机
+```
+
+EasyTier JNI 动态库已经放在：
+
+```
+src-tauri/gen/android/app/src/main/jniLibs/<abi>/libeasytier_android_jni.so
+```
+
+如需重新编译，请使用 EasyTier 官方仓库的 `easytier-contrib/easytier-android-jni`：
+
+```bash
+cd EasyTier/easytier-contrib/easytier-android-jni
+cargo ndk -t x86_64 -o target/android build --release
+cargo ndk -t arm64-v8a -o target/android build --release
+```
+
+构建时需设置 `PROTOC`、`LIBCLANG_PATH`，并为 bindgen 提供 NDK 头文件路径
+（`BINDGEN_EXTRA_CLANG_ARGS_<target>`）。详见 EasyTier 仓库说明。
+
+## 构建产物
+
+`releases/` 目录包含已构建的测试包：
+
+- `hp2p-android-arm64-release.apk`：真机（arm64-v8a），约 27 MB，使用 debug keystore 签名，可直接安装测试
+- `hp2p-android-x86_64-release.apk`：模拟器（x86_64），约 30 MB
+
+正式发布前请替换为自己的 release keystore。
+
+## 安卓端已知限制
+
+- 暂不支持「无 TUN 模式」；该选项在安卓配置页已隐藏
+- 暂未实现系统开机自启；目前是「打开应用后自动连接上次配置」
+- 目前以单实例方式运行，多配置同时组网尚未开放
+- 安卓端运行日志面板暂只显示 hp2p 事件；EasyTier 详细日志可用 `adb logcat -s EasyTier-JNI` 查看
+
+## 第三方组件
+
+EasyTier 使用 LGPL-3.0 许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

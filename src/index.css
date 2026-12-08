@@ -1,0 +1,322 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: var(--c-bg);
+  --color-panel: var(--c-panel);
+  --color-card: var(--c-card);
+  --color-card-hover: var(--c-card-hover);
+  --color-line: var(--c-line);
+  --color-line-soft: var(--c-line-soft);
+  --color-body: var(--c-text);
+  --color-dim: var(--c-dim);
+  --color-muted: var(--c-muted);
+  --color-hover: var(--c-hover);
+  --color-hover-weak: var(--c-hover-weak);
+  --color-brand: var(--c-brand);
+  --color-brand-2: var(--c-brand-2);
+  --color-brand-soft: var(--c-brand-soft);
+  --color-ok: var(--c-ok);
+  --color-warn: var(--c-warn);
+  --color-danger: var(--c-danger);
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC",
+    system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", "JetBrains Mono", monospace;
+}
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --c-bg-rgb: 8 11 17;
+  --c-panel-rgb: 13 18 25;
+  --c-card-rgb: 18 24 34;
+  --c-card-hover-rgb: 23 30 42;
+  --c-line-rgb: 36 44 58;
+  --c-line-soft-rgb: 27 34 45;
+  --c-text-rgb: 233 238 247;
+  --c-dim-rgb: 169 181 199;
+  --c-muted-rgb: 122 134 152;
+  --c-brand-rgb: 91 147 255;
+  --c-brand-2-rgb: 154 123 255;
+  --c-brand-soft-rgb: 24 36 54;
+  --c-ok-rgb: 52 211 153;
+  --c-warn-rgb: 251 191 36;
+  --c-danger-rgb: 248 113 113;
+  --c-bg: #080b11;
+  --c-panel: #0d1219;
+  --c-card: #121822;
+  --c-card-hover: #171e2a;
+  --c-line: #242c3a;
+  --c-line-soft: #1b222d;
+  --c-text: #e9eef7;
+  --c-dim: #a9b5c7;
+  --c-muted: #7a8698;
+  --c-hover: rgba(255, 255, 255, 0.07);
+  --c-hover-weak: rgba(255, 255, 255, 0.035);
+  --c-brand: #5b93ff;
+  --c-brand-2: #9a7bff;
+  --c-brand-soft: #182436;
+  --c-ok: #34d399;
+  --c-warn: #fbbf24;
+  --c-danger: #f87171;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --c-bg-rgb: 238 241 246;
+  --c-panel-rgb: 255 255 255;
+  --c-card-rgb: 255 255 255;
+  --c-card-hover-rgb: 244 246 250;
+  --c-line-rgb: 215 222 232;
+  --c-line-soft-rgb: 230 235 242;
+  --c-text-rgb: 15 23 42;
+  --c-dim-rgb: 61 74 94;
+  --c-muted-rgb: 102 116 138;
+  --c-brand-rgb: 37 99 235;
+  --c-brand-2-rgb: 124 58 237;
+  --c-brand-soft-rgb: 232 239 255;
+  --c-ok-rgb: 5 150 105;
+  --c-warn-rgb: 180 83 9;
+  --c-danger-rgb: 220 38 38;
+  --c-bg: #eef1f6;
+  --c-panel: #ffffff;
+  --c-card: #ffffff;
+  --c-card-hover: #f4f6fa;
+  --c-line: #d7dee8;
+  --c-line-soft: #e6ebf2;
+  --c-text: #0f172a;
+  --c-dim: #3d4a5e;
+  --c-muted: #66748a;
+  --c-hover: rgba(15, 23, 42, 0.07);
+  --c-hover-weak: rgba(15, 23, 42, 0.035);
+  --c-brand: #2563eb;
+  --c-brand-2: #7c3aed;
+  --c-brand-soft: #e8efff;
+  --c-ok: #059669;
+  --c-warn: #b45309;
+  --c-danger: #dc2626;
+}
+
+/*
+ * Android WebView（Chrome < 111）不支持 color-mix，Tailwind 的 /透明度
+ * 工具类会退化成正色，导致徽章、边框、背景变成一整块实色。
+ * 这里用 RGB 通道变量补一份等价的半透明实现。
+ */
+@supports not (color: color-mix(in lab, red, red)) {
+  [class~="bg-ink/60"] { background-color: rgb(var(--c-bg-rgb) / 0.6); }
+  [class~="bg-ink/50"] { background-color: rgb(var(--c-bg-rgb) / 0.5); }
+  [class~="bg-ink/40"] { background-color: rgb(var(--c-bg-rgb) / 0.4); }
+  [class~="bg-ink/30"] { background-color: rgb(var(--c-bg-rgb) / 0.3); }
+  [class~="bg-panel/95"] { background-color: rgb(var(--c-panel-rgb) / 0.95); }
+  [class~="bg-panel/60"] { background-color: rgb(var(--c-panel-rgb) / 0.6); }
+  [class~="bg-brand/15"] { background-color: rgb(var(--c-brand-rgb) / 0.15); }
+  [class~="bg-brand/10"] { background-color: rgb(var(--c-brand-rgb) / 0.1); }
+  [class~="bg-brand/[0.07]"] { background-color: rgb(var(--c-brand-rgb) / 0.07); }
+  [class~="bg-brand/[0.06]"] { background-color: rgb(var(--c-brand-rgb) / 0.06); }
+  [class~="bg-warn/15"] { background-color: rgb(var(--c-warn-rgb) / 0.15); }
+  [class~="bg-warn/10"] { background-color: rgb(var(--c-warn-rgb) / 0.1); }
+  [class~="bg-warn/[0.05]"] { background-color: rgb(var(--c-warn-rgb) / 0.05); }
+  [class~="bg-ok/15"] { background-color: rgb(var(--c-ok-rgb) / 0.15); }
+  [class~="bg-ok/10"] { background-color: rgb(var(--c-ok-rgb) / 0.1); }
+  [class~="bg-danger/80"] { background-color: rgb(var(--c-danger-rgb) / 0.8); }
+  [class~="bg-danger/70"] { background-color: rgb(var(--c-danger-rgb) / 0.7); }
+  [class~="bg-danger/20"] { background-color: rgb(var(--c-danger-rgb) / 0.2); }
+  [class~="bg-danger/10"] { background-color: rgb(var(--c-danger-rgb) / 0.1); }
+  [class~="bg-muted/60"] { background-color: rgb(var(--c-muted-rgb) / 0.6); }
+  [class~="bg-muted/50"] { background-color: rgb(var(--c-muted-rgb) / 0.5); }
+  [class~="bg-muted/35"] { background-color: rgb(var(--c-muted-rgb) / 0.35); }
+  [class~="bg-line/60"] { background-color: rgb(var(--c-line-rgb) / 0.6); }
+
+  [class~="text-muted/70"] { color: rgb(var(--c-muted-rgb) / 0.7); }
+  [class~="text-muted/60"] { color: rgb(var(--c-muted-rgb) / 0.6); }
+  [class~="text-warn/90"] { color: rgb(var(--c-warn-rgb) / 0.9); }
+  [class~="text-warn/80"] { color: rgb(var(--c-warn-rgb) / 0.8); }
+  [class~="text-danger/90"] { color: rgb(var(--c-danger-rgb) / 0.9); }
+  [class~="text-danger/80"] { color: rgb(var(--c-danger-rgb) / 0.8); }
+  [class~="text-brand/80"] { color: rgb(var(--c-brand-rgb) / 0.8); }
+  [class~="text-brand/70"] { color: rgb(var(--c-brand-rgb) / 0.7); }
+
+  [class~="border-line/70"] { border-color: rgb(var(--c-line-rgb) / 0.7); }
+  [class~="border-line/60"] { border-color: rgb(var(--c-line-rgb) / 0.6); }
+  [class~="border-line/50"] { border-color: rgb(var(--c-line-rgb) / 0.5); }
+  [class~="border-line/40"] { border-color: rgb(var(--c-line-rgb) / 0.4); }
+  [class~="border-line/30"] { border-color: rgb(var(--c-line-rgb) / 0.3); }
+  [class~="border-muted/50"] { border-color: rgb(var(--c-muted-rgb) / 0.5); }
+  [class~="border-muted/45"] { border-color: rgb(var(--c-muted-rgb) / 0.45); }
+  [class~="border-brand/70"] { border-color: rgb(var(--c-brand-rgb) / 0.7); }
+  [class~="border-brand/60"] { border-color: rgb(var(--c-brand-rgb) / 0.6); }
+  [class~="border-brand/40"] { border-color: rgb(var(--c-brand-rgb) / 0.4); }
+  [class~="border-brand/35"] { border-color: rgb(var(--c-brand-rgb) / 0.35); }
+  [class~="border-brand/30"] { border-color: rgb(var(--c-brand-rgb) / 0.3); }
+  [class~="border-brand/25"] { border-color: rgb(var(--c-brand-rgb) / 0.25); }
+  [class~="border-warn/40"] { border-color: rgb(var(--c-warn-rgb) / 0.4); }
+  [class~="border-warn/30"] { border-color: rgb(var(--c-warn-rgb) / 0.3); }
+  [class~="border-warn/25"] { border-color: rgb(var(--c-warn-rgb) / 0.25); }
+  [class~="border-warn/15"] { border-color: rgb(var(--c-warn-rgb) / 0.15); }
+  [class~="border-ok/40"] { border-color: rgb(var(--c-ok-rgb) / 0.4); }
+  [class~="border-ok/30"] { border-color: rgb(var(--c-ok-rgb) / 0.3); }
+  [class~="border-ok/25"] { border-color: rgb(var(--c-ok-rgb) / 0.25); }
+  [class~="border-danger/30"] { border-color: rgb(var(--c-danger-rgb) / 0.3); }
+  [class~="border-danger/25"] { border-color: rgb(var(--c-danger-rgb) / 0.25); }
+
+  [class~="divide-line/60"] > :not(:last-child) { border-color: rgb(var(--c-line-rgb) / 0.6); }
+  [class~="divide-line/50"] > :not(:last-child) { border-color: rgb(var(--c-line-rgb) / 0.5); }
+
+  [class~="ring-brand/15"] { --tw-ring-color: rgb(var(--c-brand-rgb) / 0.15); }
+
+  [class~="hover:bg-brand/15"]:hover { background-color: rgb(var(--c-brand-rgb) / 0.15); }
+  [class~="hover:bg-warn/10"]:hover { background-color: rgb(var(--c-warn-rgb) / 0.1); }
+  [class~="hover:bg-danger/80"]:hover { background-color: rgb(var(--c-danger-rgb) / 0.8); }
+  [class~="hover:bg-danger/20"]:hover { background-color: rgb(var(--c-danger-rgb) / 0.2); }
+  [class~="hover:border-brand/40"]:hover { border-color: rgb(var(--c-brand-rgb) / 0.4); }
+  [class~="hover:border-brand/25"]:hover { border-color: rgb(var(--c-brand-rgb) / 0.25); }
+  [class~="group"]:hover [class~="group-hover:border-brand/70"] { border-color: rgb(var(--c-brand-rgb) / 0.7); }
+  [class~="focus:border-brand/60"]:focus { border-color: rgb(var(--c-brand-rgb) / 0.6); }
+  [class~="focus:ring-brand/15"]:focus { --tw-ring-color: rgb(var(--c-brand-rgb) / 0.15); }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--c-bg);
+    color: var(--c-text);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.55;
+    letter-spacing: 0.01em;
+    text-rendering: optimizeLegibility;
+    overflow: hidden;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  input,
+  textarea,
+  button,
+  select {
+    font-family: inherit;
+    font-size: inherit;
+  }
+
+  input,
+  textarea {
+    user-select: text;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--c-brand) 28%, transparent);
+  }
+
+  ::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--c-text) 18%, transparent);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--c-text) 28%, transparent);
+  }
+}
+
+@layer utilities {
+  .drag-region {
+    -webkit-app-region: drag;
+  }
+
+  .no-drag {
+    -webkit-app-region: no-drag;
+  }
+
+  .glass {
+    background-image: linear-gradient(180deg, var(--c-hover-weak), transparent 70%);
+  }
+
+  .brand-gradient {
+    background-image: linear-gradient(135deg, #5b93ff 0%, #8b5cf6 100%);
+  }
+
+  .text-gradient {
+    background-image: linear-gradient(120deg, #7db0ff 0%, #a78bfa 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .glow-ok {
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--c-ok) 14%, transparent),
+      0 0 26px color-mix(in srgb, var(--c-ok) 22%, transparent);
+  }
+
+  .animate-rise {
+    animation: rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .animate-fade {
+    animation: fade 0.18s ease-out;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+}
+
+.pulse-dot {
+  animation: pulse-dot 2s ease-in-out infinite;
+}
+
+/* 移动端：避让状态栏，底部留给 Tab 栏 */
+@media (max-width: 767px) {
+  .app-main {
+    padding-top: max(env(safe-area-inset-top), 24px);
+  }
+  body {
+    overscroll-behavior: none;
+  }
+  /* 移动端使用悬浮滚动，隐藏占位的滚动条 */
+  ::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+  }
+}
