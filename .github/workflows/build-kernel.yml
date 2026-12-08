@@ -1,5 +1,7 @@
 name: Build EasyTier Kernel
 
+# 仅构建 Android JNI；FFI 由 xhaoh94/hppet_kernel 独立构建。
+
 on:
   workflow_dispatch:
     inputs:

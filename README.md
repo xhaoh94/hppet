@@ -63,14 +63,22 @@ cargo ndk -t arm64-v8a -o target/android build --release
 
 ## 编译内核（GitHub Actions）
 
-仓库内置 `.github/workflows/build-kernel.yml`，不需要把 EasyTier 源码复制进来：
+本仓库的 `.github/workflows/build-kernel.yml` **只构建 Android JNI 内核**，不需要把 EasyTier 源码复制进来：
 
 1. 打开 GitHub 仓库的 **Actions → Build EasyTier Kernel → Run workflow**
 2. 填入 EasyTier 的 tag，例如 `v2.7.1`
 3. 手动触发后，Actions 会编译 `arm64-v8a`、`armeabi-v7a`、`x86_64` 三个 ABI
-4. 完成后自动创建 `kernel-v2.7.1` Release，包含各 ABI 的 `.so`、`manifest.json` 和 `SHA256SUMS.txt`
+4. 完成后自动创建 `kernel-v2.7.1` Release，包含各 ABI 的 `libeasytier_android_jni.so`、`manifest.json` 和 `SHA256SUMS.txt`
 
 以后 EasyTier 发新版本，只需要重新触发一次 workflow。
+
+### FFI 库
+
+EasyTier 的 FFI 动态库已拆到独立仓库 [xhaoh94/hppet_kernel](https://github.com/xhaoh94/hppet_kernel) 构建：
+
+- 仓库中的 **Build EasyTier FFI** workflow 负责编译 `libeasytier_ffi.so`
+- 产物发布为 `ffi-<tag>` Release，包含各 ABI 的 `.so`、`manifest.json` 和 `SHA256SUMS.txt`
+- 本仓库只保留 JNI 构建，不再发布 FFI 产物
 
 ## 构建产物
 
@@ -79,7 +87,7 @@ GitHub Releases 和本地 `releases/` 目录包含已构建的测试包：
 - `hppet-android-arm64-release.apk`：真机（arm64-v8a），约 26 MB，使用 debug keystore 签名，可直接安装测试
 - `hppet-android-x86_64-release.apk`：模拟器（x86_64），约 29 MB
 
-内核产物在 `kernel-v2.7.1` Release 中，包含各 ABI 的 `.so`、`manifest.json` 和 `SHA256SUMS.txt`。
+Android JNI 内核产物在 `kernel-v2.7.1` Release 中，包含各 ABI 的 `libeasytier_android_jni.so`、`manifest.json` 和 `SHA256SUMS.txt`。FFI 产物请见 [hppet_kernel Releases](https://github.com/xhaoh94/hppet_kernel/releases)。
 
 正式发布前请替换为自己的 release keystore。
 
