@@ -378,9 +378,10 @@ export function Settings() {
 
           <div className="divide-y divide-line/50">
             {filtered.map((kernel) => {
+              const normalizedCorePath = settings.corePath.split(String.fromCharCode(92)).join("/");
               const current =
-                !!settings.corePath &&
-                settings.corePath.includes(`\\${kernel.tag}\\`);
+                !!normalizedCorePath &&
+                normalizedCorePath.includes(`/${kernel.tag}/`);
               return (
                 <div
                   key={kernel.tag}
