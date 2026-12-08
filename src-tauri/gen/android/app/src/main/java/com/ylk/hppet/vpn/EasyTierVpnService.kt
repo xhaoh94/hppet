@@ -207,7 +207,7 @@ class EasyTierVpnService : VpnService() {
         if (instanceName.isNotEmpty()) {
             runCatching { EasyTierJNI.setTunFd(instanceName, 0) }
             if (deleteInstance) {
-                runCatching { EasyTierJNI.deleteNetworkInstance(instanceName) }
+                runCatching { EasyTierJNI.stopInstance(instanceName) }
             }
         }
         runCatching { vpnInterface?.close() }
@@ -282,7 +282,7 @@ class EasyTierVpnService : VpnService() {
             runCatching { vpnInterface?.close() }
             vpnInterface = null
             if (name.isNotEmpty()) {
-                runCatching { EasyTierJNI.deleteNetworkInstance(name) }
+                runCatching { EasyTierJNI.stopInstance(name) }
             }
             instanceName = ""
             stopForeground(STOP_FOREGROUND_REMOVE)

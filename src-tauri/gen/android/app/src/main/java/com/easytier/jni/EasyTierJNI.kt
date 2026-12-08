@@ -66,4 +66,13 @@ object EasyTierJNI {
 
     @JvmStatic
     fun stopAllInstances(): Int = retainNetworkInstance(null)
+
+    /** 2.6.x JNI 没有 deleteNetworkInstance，失败时退回停止全部实例。 */
+    fun stopInstance(instanceName: String) {
+        if (!isLoaded()) return
+        val result = runCatching { deleteNetworkInstance(instanceName) }
+        if (result.isFailure) {
+            runCatching { stopAllInstances() }
+        }
+    }
 }

@@ -68,6 +68,7 @@ pub fn app_bootstrap(app: AppHandle, state: State<'_, AppState>) -> Result<Boots
         autostart,
         elevated: elevate::is_elevated(),
         android_builtin_version: kernel::ANDROID_BUILTIN_VERSION.to_string(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
     })
 }
 

@@ -197,17 +197,20 @@ pub struct AndroidKernelRelease {
     pub current: bool,
 }
 
-fn android_jni_compatible(version: &str) -> bool {
-    let mut parts = version.trim_start_matches('v').split('.');
-    let major = parts
-        .next()
-        .and_then(|part| part.parse::<u32>().ok())
-        .unwrap_or(0);
-    let minor = parts
-        .next()
-        .and_then(|part| part.parse::<u32>().ok())
-        .unwrap_or(0);
-    (major, minor) >= (2, 7)
+fn android_version_parts(version: &str) -> Option<(u32, u32, u32)> {
+    let core = version.trim_start_matches('v');
+    let core = core.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next()?.parse::<u32>().ok()?;
+    let patch = parts.next().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+fn android_version_supported(version: &str) -> bool {
+    android_version_parts(version)
+        .map(|parts| parts >= (2, 6, 0))
+        .unwrap_or(false)
 }
 
 pub fn android_abi() -> &'static str {
@@ -266,7 +269,7 @@ pub async fn list_android(
         let Some(version) = tag.strip_prefix("kernel-") else {
             continue;
         };
-        if version.is_empty() || !android_jni_compatible(version) {
+        if version.is_empty() || !android_version_supported(version) {
             continue;
         }
 
@@ -302,9 +305,12 @@ pub async fn list_android(
             .strip_prefix("sha256:")
             .unwrap_or_default()
             .to_string();
+        if sha256.is_empty() {
+            continue;
+        }
 
-        let installed_path = installed_android_path(data_dir, version);
-        let installed = installed_path.exists();
+        let path = installed_android_path(data_dir, version);
+        let installed = path.exists();
         out.push(AndroidKernelRelease {
             tag: tag.clone(),
             version: version.to_string(),
@@ -342,7 +348,8 @@ async fn download_verified(
     expected_sha256: &str,
     label: &str,
 ) -> Result<Vec<u8>, String> {
-    if !url.starts_with("https://github.com/xhaoh94/hppet/releases/download/") {
+    let prefix = format!("https://github.com/{ANDROID_KERNEL_REPO}/releases/download/");
+    if !url.starts_with(&prefix) {
         return Err(format!("{label}下载地址不在 hppet 仓库 Release 中"));
     }
     let expected = expected_sha256
@@ -353,15 +360,16 @@ async fn download_verified(
         return Err(format!("{label}缺少有效的 SHA256 校验值，已拒绝安装"));
     }
 
-    // GitHub Release 资产在某些网络环境会被阻断；校验值来自 GitHub API，
+    // 镜像优先，随后尝试 GitHub 直连；校验值来自 GitHub API，
     // 镜像只负责转发字节，下载后仍会强制校验 SHA256。
     let candidates = [
-        (url.to_string(), 25_u64),
-        (format!("https://gh-proxy.com/{url}"), 120),
-        (format!("https://ghfast.top/{url}"), 120),
+        (format!("https://gh-proxy.com/{url}"), 120_u64),
+        (url.to_string(), 20),
+        (format!("https://ghfast.top/{url}"), 60),
     ];
     let mut errors: Vec<String> = Vec::new();
     for (candidate, timeout) in candidates {
+        eprintln!("[hppet] {label} download: {candidate}");
         let result = client
             .get(&candidate)
             .header("User-Agent", "hppet/0.1")
@@ -392,6 +400,7 @@ async fn download_verified(
             errors.push(format!("校验失败：期望 {expected}，实际 {actual}"));
             continue;
         }
+        eprintln!("[hppet] {label} downloaded {} bytes", body.len());
         return Ok(body.to_vec());
     }
     Err(format!("{label}下载失败：{}", errors.join("；")))
@@ -412,21 +421,24 @@ pub async fn download_android(
         return Err("内核版本号不合法".into());
     }
 
-    let jni_bytes = download_verified(client, url, expected_sha256, "JNI 内核").await?;
+    let bytes = download_verified(client, url, expected_sha256, "JNI 内核").await?;
     let path = installed_android_path(data_dir, version);
+    save_android_so(&path, &bytes, "JNI 内核")?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+fn save_android_so(path: &Path, bytes: &[u8], label: &str) -> Result<(), String> {
     let dir = path
         .parent()
         .ok_or_else(|| "内核保存路径无效".to_string())?;
     fs::create_dir_all(dir).map_err(|e| format!("创建内核目录失败：{e}"))?;
-
-    let jni_temp = path.with_extension("so.part");
-    fs::write(&jni_temp, &jni_bytes).map_err(|e| format!("写入 JNI 内核失败：{e}"))?;
+    let temp = path.with_extension("so.part");
+    fs::write(&temp, bytes).map_err(|e| format!("写入{label}失败：{e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&jni_temp, fs::Permissions::from_mode(0o555));
+        let _ = fs::set_permissions(&temp, fs::Permissions::from_mode(0o555));
     }
-    fs::rename(&jni_temp, &path).map_err(|e| format!("保存 JNI 内核失败：{e}"))?;
-
-    Ok(path.to_string_lossy().to_string())
+    fs::rename(&temp, path).map_err(|e| format!("保存{label}失败：{e}"))?;
+    Ok(())
 }

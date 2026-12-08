@@ -217,7 +217,7 @@ export function Profiles() {
         right={
           <div className="flex items-center gap-2">
             <Button
-              variant="ghost"
+              variant={isAndroid ? "outline" : "ghost"}
               size="sm"
               icon={<Download size={14} />}
               onClick={exportAll}
@@ -226,7 +226,7 @@ export function Profiles() {
               导出
             </Button>
             <Button
-              variant="ghost"
+              variant={isAndroid ? "outline" : "ghost"}
               size="sm"
               icon={<Upload size={14} />}
               onClick={importAll}

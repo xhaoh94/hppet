@@ -12,7 +12,7 @@ EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows 与 Androi
 - 社区公共节点监控与一键加入
 - 连接状态、虚拟 IP、节点列表、运行日志
 - 内核版本管理（Windows，稳定版 / 预览版）
-- Android 在线下载 / 切换 EasyTier 内核
+- Android 在线下载 / 切换 EasyTier 内核（2.6.0+）
 - 开机自启、启动后自动连接（Windows）
 - Android 8.0+（API 26），内置 EasyTier 内核 + VpnService，无需手动选择内核文件
 - 深色 / 浅色 / 跟随系统主题
@@ -63,7 +63,7 @@ cargo ndk -t arm64-v8a -o target/android build --release
 
 ## 编译内核（GitHub Actions）
 
-本仓库的 `.github/workflows/build-kernel.yml` **只构建 Android JNI 内核**，不需要把 EasyTier 源码复制进来：
+本仓库的 `.github/workflows/build-kernel.yml` **只构建 Android JNI 内核**，不需要把 EasyTier 源码复制进来。对于 v2.6.x，workflow 会在构建时把 `easytier-ffi` 静态合并进 JNI，因此运行时不需要额外的 FFI sidecar：
 
 1. 打开 GitHub 仓库的 **Actions → Build EasyTier Kernel → Run workflow**
 2. 填入 EasyTier 的 tag，例如 `v2.7.1`
@@ -78,7 +78,7 @@ EasyTier 的 FFI 动态库已拆到独立仓库 [xhaoh94/hppet_kernel](https://g
 
 - 仓库中的 **Build EasyTier FFI** workflow 负责编译 `libeasytier_ffi.so`
 - 产物发布为 `ffi-<tag>` Release，包含各 ABI 的 `.so`、`manifest.json` 和 `SHA256SUMS.txt`
-- 本仓库只保留 JNI 构建，不再发布 FFI 产物
+- 本仓库只保留 JNI 构建，不再发布单独的 FFI 产物
 
 ## 构建产物
 
@@ -97,7 +97,7 @@ Android JNI 内核产物在 `kernel-v2.7.1` Release 中，包含各 ABI 的 `lib
 - 暂未实现系统开机自启；目前是「打开应用后自动连接上次配置」
 - 目前以单实例方式运行，多配置同时组网尚未开放
 - 安卓端切换内核后会断开当前组网，需退出并重新打开 hppet 生效
-- 安卓端当前支持 EasyTier 2.7.0 及以上版本的 JNI 内核；2.6.x 的旧版 JNI 需要独立 FFI sidecar，暂未兼容
+- 安卓端支持 EasyTier 2.6.0 及以上版本；2.6.x 的 FFI 已在 JNI 构建时静态合并，无需额外下载 sidecar
 - 安卓端运行日志面板暂只显示 hppet 事件；EasyTier 详细日志可用 `adb logcat -s EasyTier-JNI` 查看
 
 ## 许可证

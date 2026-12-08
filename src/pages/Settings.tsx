@@ -232,6 +232,7 @@ export function Settings() {
   const [kernelOpen, setKernelOpen] = useState(false);
   const theme = useApp((s) => s.theme);
   const setTheme = useApp((s) => s.setTheme);
+  const appVersion = useApp((s) => s.appVersion);
 
   const filtered = useMemo(
     () => kernels.filter((k) => k.channel === channel),
@@ -551,8 +552,25 @@ export function Settings() {
         </div>
       </Card>
 
+      <Card className="px-4 py-3.5 md:px-5">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <Info size={15} className="shrink-0 text-brand" />
+            <div className="min-w-0">
+              <div className="text-[13px] text-body">应用版本</div>
+              <div className="mt-0.5 text-[11.5px] text-muted">
+                当前版本，后续支持跨平台更新
+              </div>
+            </div>
+          </div>
+          <span className="shrink-0 rounded-md border border-line bg-hover-weak px-2 py-1 font-mono text-[12px] text-dim">
+            {appVersion ? `v${appVersion}` : "读取中…"}
+          </span>
+        </div>
+      </Card>
+
       <div className="px-1 pb-2 text-[11.5px] text-muted">
-        hppet v0.1.1 · Tauri 2 + React 19 · 内核 EasyTier（LGPL-3.0）
+        hppet · Tauri 2 + React 19 · 内核 EasyTier（LGPL-3.0）
       </div>
     </div>
   );

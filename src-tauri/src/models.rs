@@ -176,4 +176,5 @@ pub struct Bootstrap {
     pub autostart: bool,
     pub elevated: bool,
     pub android_builtin_version: String,
+    pub app_version: String,
 }

@@ -86,6 +86,7 @@ export interface Bootstrap {
   autostart: boolean;
   elevated: boolean;
   androidBuiltinVersion: string;
+  appVersion: string;
 }
 
 export interface MonitorItem {

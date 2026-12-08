@@ -61,6 +61,7 @@ interface State {
   autostart: boolean;
   elevated: boolean;
   androidBuiltinVersion: string;
+  appVersion: string;
   logs: string[];
   tab: Tab;
   theme: Theme;
@@ -119,6 +120,7 @@ export const useApp = create<State>()((set, get) => ({
   autostart: false,
   elevated: false,
   androidBuiltinVersion: "2.7.1",
+  appVersion: "",
   logs: [],
   tab: "overview",
   theme: ((): Theme => {
@@ -155,6 +157,7 @@ export const useApp = create<State>()((set, get) => ({
         autostart: boot.autostart,
         elevated: boot.elevated,
         androidBuiltinVersion: boot.androidBuiltinVersion,
+        appVersion: boot.appVersion,
         logs: boot.status.logs,
         selectedId:
           boot.settings.lastProfileId ??

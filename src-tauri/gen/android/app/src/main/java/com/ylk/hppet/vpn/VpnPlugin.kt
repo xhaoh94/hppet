@@ -123,7 +123,7 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
                 activity.runOnUiThread { invoke.resolve(result) }
             } catch (t: Throwable) {
                 if (coreStarted) {
-                    runCatching { EasyTierJNI.deleteNetworkInstance(args.instanceName) }
+                    runCatching { EasyTierJNI.stopInstance(args.instanceName) }
                 }
                 val message = t.message ?: t.javaClass.simpleName
                 activity.runOnUiThread { invoke.reject(message) }
@@ -177,20 +177,8 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
             if (EasyTierVpnService.instance != null) {
                 EasyTierVpnService.stop(activity)
             }
-            val names = if (EasyTierJNI.isLoaded()) {
-                runCatching { EasyTierJNI.listInstances(20) }.getOrNull()
-            } else {
-                null
-            }
-            if (!names.isNullOrBlank()) {
-                runCatching {
-                    val root = JSONObject(names)
-                    val iterator = root.keys()
-                    while (iterator.hasNext()) {
-                        val name = iterator.next()
-                        runCatching { EasyTierJNI.deleteNetworkInstance(name) }
-                    }
-                }
+            if (EasyTierJNI.isLoaded()) {
+                runCatching { EasyTierJNI.stopAllInstances() }
             }
             invoke.resolve(JSObject().put("ok", true))
         } catch (t: Throwable) {
