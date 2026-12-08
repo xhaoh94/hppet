@@ -4,6 +4,8 @@ EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows 与 Androi
 
 仓库：https://github.com/xhaoh94/hppet
 
+下载：[GitHub Releases](https://github.com/xhaoh94/hppet/releases)
+
 ## 功能
 
 - 多套 EasyTier 网络配置，支持导入 / 导出
@@ -71,10 +73,12 @@ cargo ndk -t arm64-v8a -o target/android build --release
 
 ## 构建产物
 
-`releases/` 目录包含已构建的测试包：
+GitHub Releases 和本地 `releases/` 目录包含已构建的测试包：
 
-- `hppet-android-arm64-release.apk`：真机（arm64-v8a），约 27 MB，使用 debug keystore 签名，可直接安装测试
-- `hppet-android-x86_64-release.apk`：模拟器（x86_64），约 30 MB
+- `hppet-android-arm64-release.apk`：真机（arm64-v8a），约 26 MB，使用 debug keystore 签名，可直接安装测试
+- `hppet-android-x86_64-release.apk`：模拟器（x86_64），约 29 MB
+
+内核产物在 `kernel-v2.7.1` Release 中，包含各 ABI 的 `.so`、`manifest.json` 和 `SHA256SUMS.txt`。
 
 正式发布前请替换为自己的 release keystore。
 
