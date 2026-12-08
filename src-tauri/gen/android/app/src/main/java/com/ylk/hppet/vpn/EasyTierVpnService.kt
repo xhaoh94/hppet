@@ -1,4 +1,4 @@
-package com.ylk.hp2p.vpn
+package com.ylk.hppet.vpn
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -13,8 +13,8 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.easytier.jni.EasyTierJNI
-import com.ylk.hp2p.MainActivity
-import com.ylk.hp2p.R
+import com.ylk.hppet.MainActivity
+import com.ylk.hppet.R
 import org.json.JSONObject
 
 /**
@@ -23,11 +23,11 @@ import org.json.JSONObject
  */
 class EasyTierVpnService : VpnService() {
     companion object {
-        private const val TAG = "hp2p-vpn"
-        const val CHANNEL_ID = "hp2p_vpn"
+        private const val TAG = "hppet-vpn"
+        const val CHANNEL_ID = "hppet_vpn"
         const val NOTIFICATION_ID = 6
-        const val ACTION_START = "com.ylk.hp2p.vpn.START"
-        const val ACTION_STOP = "com.ylk.hp2p.vpn.STOP"
+        const val ACTION_START = "com.ylk.hppet.vpn.START"
+        const val ACTION_STOP = "com.ylk.hppet.vpn.STOP"
         private const val EXTRA_PARAMS = "params"
 
         @Volatile
@@ -72,7 +72,7 @@ class EasyTierVpnService : VpnService() {
                 "组网服务",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "hp2p 组网运行状态"
+                description = "hppet 组网运行状态"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
@@ -101,7 +101,7 @@ class EasyTierVpnService : VpnService() {
         super.onCreate()
         instance = this
         ensureChannel(this)
-        startForeground(NOTIFICATION_ID, buildNotification("hp2p", "正在准备组网…"))
+        startForeground(NOTIFICATION_ID, buildNotification("hppet", "正在准备组网…"))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -138,7 +138,7 @@ class EasyTierVpnService : VpnService() {
             instanceName = params.instanceName
             try {
                 val builder = Builder()
-                builder.setSession("hp2p - ${params.instanceName}")
+                builder.setSession("hppet - ${params.instanceName}")
                 builder.setMtu(params.mtu)
 
                 params.ipv4s.forEach { addAddress(builder, it) }

@@ -30,7 +30,7 @@ pub async fn list(client: &reqwest::Client, engines: &Path) -> Result<Vec<Kernel
     let res = client
         .get("https://api.github.com/repos/EasyTier/EasyTier/releases?per_page=60")
         .header("Accept", "application/vnd.github+json")
-        .header("User-Agent", "hp2p/0.1")
+        .header("User-Agent", "hppet/0.1")
         .send()
         .await
         .map_err(|e| format!("访问 GitHub 失败：{e}"))?;
@@ -129,7 +129,7 @@ pub async fn download(
 ) -> Result<String, String> {
     let bytes = client
         .get(url)
-        .header("User-Agent", "hp2p/0.1")
+        .header("User-Agent", "hppet/0.1")
         .send()
         .await
         .map_err(|e| format!("下载失败：{e}"))?

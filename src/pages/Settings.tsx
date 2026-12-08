@@ -115,7 +115,7 @@ export function Settings() {
           )}
         </div>
         <p className="mt-2 text-[12px] leading-relaxed text-muted">
-          这是 hp2p 实际调用的内核二进制。可以在下方一键下载官方版本，也可以手动选择已有的
+          这是 hppet 实际调用的内核二进制。可以在下方一键下载官方版本，也可以手动选择已有的
           easytier-core.exe。
         </p>
       </Card>
@@ -293,7 +293,7 @@ export function Settings() {
                 <div>
                   <div className="text-[13px] text-body">开机自启</div>
                   <div className="mt-0.5 text-[12px] text-muted">
-                    登录 Windows 后自动启动 hp2p 并驻留托盘
+                    登录 Windows 后自动启动 hppet 并驻留托盘
                   </div>
                 </div>
               </div>
@@ -372,7 +372,7 @@ export function Settings() {
       </Card>
 
       <div className="px-1 pb-2 text-[11.5px] text-muted">
-        hp2p v0.1.0 · Tauri 2 + React 19 · 内核 EasyTier（LGPL-3.0）
+        hppet v0.1.0 · Tauri 2 + React 19 · 内核 EasyTier（LGPL-3.0）
       </div>
     </div>
   );

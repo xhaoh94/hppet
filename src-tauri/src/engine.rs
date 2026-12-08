@@ -220,7 +220,7 @@ pub fn start_android(
                 push_log(
                     &guard.logs,
                     app,
-                    format!("[hp2p] 已启动内置 EasyTier：{}", profile.network_name),
+                    format!("[hppet] 已启动内置 EasyTier：{}", profile.network_name),
                 );
             }
             Ok(())
@@ -311,7 +311,7 @@ impl Engine {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        push_log(&self.logs, app, format!("[hp2p] 启动内核：{core_path} {}", args.join(" ")));
+        push_log(&self.logs, app, format!("[hppet] 启动内核：{core_path} {}", args.join(" ")));
 
         let mut child = cmd
             .spawn()
@@ -338,7 +338,7 @@ impl Engine {
             let pid = child.id();
             let _ = child.kill();
             let _ = child.wait();
-            push_log(&self.logs, app, format!("[hp2p] 已停止内核（PID {pid}）：{reason}"));
+            push_log(&self.logs, app, format!("[hppet] 已停止内核（PID {pid}）：{reason}"));
         }
         self.profile_id = None;
         self.started_at = None;
@@ -353,10 +353,10 @@ impl Engine {
                     self.child = None;
                     self.profile_id = None;
                     self.started_at = None;
-                    push_log(&self.logs, app, format!("[hp2p] 内核进程已退出（code {code}）"));
+                    push_log(&self.logs, app, format!("[hppet] 内核进程已退出（code {code}）"));
                 }
                 Ok(None) => {}
-                Err(err) => push_log(&self.logs, app, format!("[hp2p] 查询进程状态失败：{err}")),
+                Err(err) => push_log(&self.logs, app, format!("[hppet] 查询进程状态失败：{err}")),
             }
         }
 
@@ -379,9 +379,9 @@ impl Engine {
     pub fn stop(&mut self, app: &AppHandle, reason: &str) {
         if self.profile_id.is_some() || crate::vpn::is_running(app) {
             if let Err(error) = crate::vpn::stop(app) {
-                push_log(&self.logs, app, format!("[hp2p] 停止内置 EasyTier 失败：{error}"));
+                push_log(&self.logs, app, format!("[hppet] 停止内置 EasyTier 失败：{error}"));
             } else {
-                push_log(&self.logs, app, format!("[hp2p] 已停止内置 EasyTier：{reason}"));
+                push_log(&self.logs, app, format!("[hppet] 已停止内置 EasyTier：{reason}"));
             }
         }
         self.android_starting = false;

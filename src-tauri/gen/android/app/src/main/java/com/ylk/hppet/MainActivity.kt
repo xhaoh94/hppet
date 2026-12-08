@@ -1,4 +1,4 @@
-package com.ylk.hp2p
+package com.ylk.hppet
 
 import android.os.Bundle
 import androidx.activity.enableEdgeToEdge

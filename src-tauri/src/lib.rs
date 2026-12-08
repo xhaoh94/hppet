@@ -55,15 +55,15 @@ fn show_main(app: &tauri::AppHandle) {
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItemBuilder::with_id("show", "显示主界面").build(app)?;
     let toggle = MenuItemBuilder::with_id("toggle", "连接").build(app)?;
-    let quit = MenuItemBuilder::with_id("quit", "退出 hp2p").build(app)?;
+    let quit = MenuItemBuilder::with_id("quit", "退出 hppet").build(app)?;
 
     let menu = MenuBuilder::new(app)
         .items(&[&show, &toggle, &quit])
         .build()?;
 
-    let mut builder = TrayIconBuilder::with_id("hp2p-tray")
+    let mut builder = TrayIconBuilder::with_id("hppet-tray")
         .menu(&menu)
-        .tooltip("hp2p")
+        .tooltip("hppet")
         .show_menu_on_left_click(false);
 
     if let Some(icon) = app.default_window_icon() {
@@ -176,7 +176,7 @@ pub fn run() {
             let core_path = store.settings.core_path.clone();
 
             let http = reqwest::Client::builder()
-                .user_agent("hp2p/0.1")
+                .user_agent("hppet/0.1")
                 .timeout(std::time::Duration::from_secs(25))
                 .build()
                 .map_err(|e| e.to_string())?;

@@ -16,7 +16,7 @@ use crate::{
     store::Store,
 };
 
-const TASK_NAME: &str = "hp2p-autostart";
+const TASK_NAME: &str = "hppet-autostart";
 
 #[cfg(windows)]
 fn no_window(cmd: &mut Command) {
@@ -276,7 +276,7 @@ pub fn relaunch_admin(app: AppHandle) -> Result<(), String> {
     {
         let _ = &app;
         return Err(
-            "开发模式（npm run tauri dev）无法自动提权重启：重启后旧进程退出会带走 vite，窗口会白屏。请使用打包后的 hp2p.exe，或手动以管理员身份运行 target/debug/hp2p.exe"
+            "开发模式（npm run tauri dev）无法自动提权重启：重启后旧进程退出会带走 vite，窗口会白屏。请使用打包后的 hppet.exe，或手动以管理员身份运行 target/debug/hppet.exe"
                 .into(),
         );
     }
@@ -491,7 +491,7 @@ pub fn profiles_import(state: State<'_, AppState>, path: String) -> Result<Vec<P
                 serde_json::from_str(&text).map_err(|_| "文件内容不是有效的配置 JSON")?;
             let list = wrapped
                 .get("profiles")
-                .ok_or("文件内容不是 hp2p 配置格式")?
+                .ok_or("文件内容不是 hppet 配置格式")?
                 .clone();
             serde_json::from_value(list).map_err(|e| format!("配置格式不匹配：{e}"))?
         }

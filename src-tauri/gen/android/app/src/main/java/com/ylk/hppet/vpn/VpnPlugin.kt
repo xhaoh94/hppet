@@ -1,4 +1,4 @@
-package com.ylk.hp2p.vpn
+package com.ylk.hppet.vpn
 
 import android.app.Activity
 import android.net.VpnService
@@ -25,7 +25,7 @@ class StartVpnArgs {
     var routes: Array<String> = arrayOf()
     var dns: Array<String> = arrayOf()
     var mtu: Int = 1300
-    var title: String = "hp2p"
+    var title: String = "hppet"
     var text: String = "组网运行中"
     var waitForIpMs: Long = 10000
 }
@@ -33,7 +33,7 @@ class StartVpnArgs {
 @TauriPlugin
 class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     companion object {
-        private const val TAG = "hp2p-vpn-plugin"
+        private const val TAG = "hppet-vpn-plugin"
     }
 
     private var pendingStartArgs: StartVpnArgs? = null

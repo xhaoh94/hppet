@@ -32,4 +32,4 @@
 }
 
 # VPN 服务与插件
--keep class com.ylk.hp2p.vpn.** { *; }
+-keep class com.ylk.hppet.vpn.** { *; }

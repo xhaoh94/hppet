@@ -395,7 +395,7 @@ export function Overview() {
                     "whitespace-pre-wrap break-all",
                     /error|failed|panic/i.test(line)
                       ? "text-danger/90"
-                      : line.startsWith("[hp2p]")
+                      : line.startsWith("[hppet]")
                         ? "text-brand/80"
                         : "text-dim",
                   )}

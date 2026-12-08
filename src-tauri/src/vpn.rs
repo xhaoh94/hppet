@@ -15,7 +15,7 @@ pub struct VpnHandle<R: Runtime> {
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("vpn")
         .setup(|app, api| {
-            let handle = api.register_android_plugin("com.ylk.hp2p.vpn", "VpnPlugin")?;
+            let handle = api.register_android_plugin("com.ylk.hppet.vpn", "VpnPlugin")?;
             app.manage(VpnHandle::<R> { handle });
             Ok(())
         })
@@ -74,7 +74,7 @@ pub fn start(app: &AppHandle, profile: &Profile) -> Result<(), String> {
         routes: prepared.routes,
         dns: prepared.dns,
         mtu: prepared.mtu,
-        title: format!("hp2p · {}", profile.name),
+        title: format!("hppet · {}", profile.name),
         text: "组网运行中".into(),
         wait_for_ip_ms: 30_000,
     };
@@ -137,7 +137,7 @@ fn prepare(profile: &Profile) -> Result<Prepared, String> {
         return Err("Android 版暂不支持无 TUN 模式".into());
     }
 
-    let instance_name = format!("hp2p-{}", profile.id);
+    let instance_name = format!("hppet-{}", profile.id);
     let hostname = {
         let value = profile.hostname.trim();
         if value.is_empty() {
@@ -150,7 +150,7 @@ fn prepare(profile: &Profile) -> Result<Prepared, String> {
                 .into_iter()
                 .rev()
                 .collect();
-            format!("hp2p-{suffix}")
+            format!("hppet-{suffix}")
         } else {
             value.chars().take(32).collect()
         }

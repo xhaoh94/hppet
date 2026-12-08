@@ -33,7 +33,7 @@ export function Sidebar() {
           H
         </div>
         <div className="text-[14.5px] font-semibold tracking-tight text-body">
-          hp2p
+          hppet
         </div>
         <span className="ml-auto rounded border border-line px-1.5 py-0.5 text-[11px] text-muted">
           beta

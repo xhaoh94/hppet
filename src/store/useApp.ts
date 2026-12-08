@@ -109,7 +109,7 @@ export const useApp = create<State>()((set, get) => ({
   tab: "overview",
   theme: ((): Theme => {
     if (typeof localStorage === "undefined") return "dark";
-    const saved = localStorage.getItem("hp2p-theme");
+    const saved = localStorage.getItem("hppet-theme");
     return saved === "light" || saved === "system" ? saved : "dark";
   })(),
   selectedId: null,
@@ -153,7 +153,7 @@ export const useApp = create<State>()((set, get) => ({
 
   setTab: (tab) => set({ tab }),
   setTheme: (theme) => {
-    localStorage.setItem("hp2p-theme", theme);
+    localStorage.setItem("hppet-theme", theme);
     document.documentElement.dataset.theme = resolveTheme(theme);
     set({ theme });
   },

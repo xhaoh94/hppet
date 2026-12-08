@@ -126,7 +126,7 @@ export function Profiles() {
     try {
       const path = await save({
         title: "导出配置",
-        defaultPath: "hp2p-profiles.json",
+        defaultPath: "hppet-profiles.json",
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
       if (!path) return;
