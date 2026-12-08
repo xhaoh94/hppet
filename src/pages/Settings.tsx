@@ -197,8 +197,6 @@ function AndroidKernelCard() {
                             kernel.version,
                             kernel.downloadUrl,
                             kernel.sha256,
-                            kernel.ffiDownloadUrl,
-                            kernel.ffiSha256,
                           )
                         }
                       >
@@ -554,7 +552,7 @@ export function Settings() {
       </Card>
 
       <div className="px-1 pb-2 text-[11.5px] text-muted">
-        hppet v0.1.0 · Tauri 2 + React 19 · 内核 EasyTier（LGPL-3.0）
+        hppet v0.1.1 · Tauri 2 + React 19 · 内核 EasyTier（LGPL-3.0）
       </div>
     </div>
   );

@@ -150,9 +150,6 @@ export interface AndroidKernelRelease {
   downloadUrl: string;
   assetSize: number;
   sha256: string;
-  ffiDownloadUrl: string | null;
-  ffiSha256: string | null;
-  ffiSize: number;
   installed: boolean;
   current: boolean;
 }
@@ -231,20 +228,8 @@ export const api = {
   downloadKernel: (tag: string, url: string) =>
     invoke<string>("kernel_download", { tag, url }),
   androidKernels: () => invoke<AndroidKernelRelease[]>("android_kernel_list"),
-  installAndroidKernel: (
-    version: string,
-    url: string,
-    sha256: string,
-    ffiUrl: string | null,
-    ffiSha256: string | null,
-  ) =>
-    invoke<Settings>("android_kernel_install", {
-      version,
-      url,
-      sha256,
-      ffiUrl,
-      ffiSha256,
-    }),
+  installAndroidKernel: (version: string, url: string, sha256: string) =>
+    invoke<Settings>("android_kernel_install", { version, url, sha256 }),
   useAndroidKernel: (version: string) =>
     invoke<Settings>("android_kernel_use", { version }),
   resetAndroidKernel: () => invoke<Settings>("android_kernel_reset"),

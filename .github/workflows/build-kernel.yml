@@ -84,7 +84,7 @@ jobs:
           workspaces: easytier-src -> target
           key: ${{ inputs.ref }}-${{ matrix.abi }}
 
-      - name: Build JNI + FFI libraries
+      - name: Build JNI library
         working-directory: easytier-src
         env:
           RUSTUP_TOOLCHAIN: stable
@@ -98,19 +98,18 @@ jobs:
           ARGS="--sysroot=$SYSROOT -isystem $CLANG_INC -isystem $SYSROOT/usr/include -isystem $ARCH_INC"
           env "BINDGEN_EXTRA_CLANG_ARGS_${TARGET}=$ARGS" \
               "BINDGEN_EXTRA_CLANG_ARGS_${TARGET//-/_}=$ARGS" \
-              cargo ndk -t "${{ matrix.abi }}" -o out build --release -p easytier-ffi -p easytier-android-jni
-          ls -lh "out/${{ matrix.abi }}"/*.so
+              cargo ndk -t "${{ matrix.abi }}" -o out build --release -p easytier-android-jni
 
       - name: Verify 16 KB page alignment
         working-directory: easytier-src
         run: |
           readelf -l "out/${{ matrix.abi }}/libeasytier_android_jni.so" | grep LOAD
 
-      - name: Upload kernel libraries
+      - name: Upload JNI library
         uses: actions/upload-artifact@v4
         with:
           name: jni-${{ matrix.abi }}
-          path: easytier-src/out/${{ matrix.abi }}/*.so
+          path: easytier-src/out/${{ matrix.abi }}/libeasytier_android_jni.so
           if-no-files-found: error
 
   release:
@@ -141,12 +140,9 @@ jobs:
           mkdir -p release
           for dir in artifacts/jni-*; do
             abi="${dir##*/jni-}"
-            for lib in libeasytier_android_jni libeasytier_ffi; do
-              src="$dir/$lib.so"
-              if [ -f "$src" ]; then
-                cp "$src" "release/${lib}-${abi}-${SAFE_REF}.so"
-              fi
-            done
+            src="$dir/libeasytier_android_jni.so"
+            test -f "$src"
+            cp "$src" "release/libeasytier_android_jni-${abi}-${SAFE_REF}.so"
           done
           cd release
           sha256sum *.so > SHA256SUMS.txt
@@ -161,24 +157,15 @@ jobs:
           abis = ["arm64-v8a", "armeabi-v7a", "x86_64"]
           assets = {}
           for abi in abis:
-              jni_name = f"libeasytier_android_jni-{abi}-{safe_ref}.so"
-              if not os.path.exists(jni_name):
+              name = f"libeasytier_android_jni-{abi}-{safe_ref}.so"
+              if not os.path.exists(name):
                   continue
-              data = open(jni_name, "rb").read()
-              asset = {
-                  "url": f"https://github.com/{repo}/releases/download/kernel-{safe_ref}/{jni_name}",
+              data = open(name, "rb").read()
+              assets[abi] = {
+                  "url": f"https://github.com/{repo}/releases/download/kernel-{safe_ref}/{name}",
                   "sha256": hashlib.sha256(data).hexdigest(),
                   "size": len(data),
               }
-              ffi_name = f"libeasytier_ffi-{abi}-{safe_ref}.so"
-              if os.path.exists(ffi_name):
-                  ffi_data = open(ffi_name, "rb").read()
-                  asset["ffi"] = {
-                      "url": f"https://github.com/{repo}/releases/download/kernel-{safe_ref}/{ffi_name}",
-                      "sha256": hashlib.sha256(ffi_data).hexdigest(),
-                      "size": len(ffi_data),
-                  }
-              assets[abi] = asset
           manifest = {"version": ref, "assets": assets}
           with open("manifest.json", "w", encoding="utf-8") as f:
               json.dump(manifest, f, ensure_ascii=False, indent=2)

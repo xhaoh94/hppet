@@ -103,13 +103,7 @@ interface State {
   loadKernels: () => Promise<void>;
   installKernel: (tag: string, url: string) => Promise<void>;
   loadAndroidKernels: () => Promise<void>;
-  installAndroidKernel: (
-    version: string,
-    url: string,
-    sha256: string,
-    ffiUrl: string | null,
-    ffiSha256: string | null,
-  ) => Promise<void>;
+  installAndroidKernel: (version: string, url: string, sha256: string) => Promise<void>;
   useAndroidKernel: (version: string) => Promise<void>;
   resetAndroidKernel: () => Promise<void>;
   restartAndroid: () => Promise<void>;
@@ -408,19 +402,13 @@ export const useApp = create<State>()((set, get) => ({
     }
   },
 
-  installAndroidKernel: async (version, url, sha256, ffiUrl, ffiSha256) => {
+  installAndroidKernel: async (version, url, sha256) => {
     set({ androidDownloading: version });
     try {
-      const settings = await api.installAndroidKernel(
-        version,
-        url,
-        sha256,
-        ffiUrl,
-        ffiSha256,
-      );
+      const settings = await api.installAndroidKernel(version, url, sha256);
       set({ settings, androidKernelRestartPending: true });
       await get().loadAndroidKernels();
-      get().notify("ok", `已下载 ${version}，重启应用后生效`);
+      get().notify("ok", `已下载 ${version}，退出并重新打开 hppet 后生效`);
     } catch (err) {
       get().notify("err", String(err));
     } finally {
@@ -434,7 +422,7 @@ export const useApp = create<State>()((set, get) => ({
       const settings = await api.useAndroidKernel(version);
       set({ settings, androidKernelRestartPending: true });
       await get().loadAndroidKernels();
-      get().notify("ok", `已选择 ${version}，重启应用后生效`);
+      get().notify("ok", `已选择 ${version}，退出并重新打开 hppet 后生效`);
     } catch (err) {
       get().notify("err", String(err));
     } finally {
@@ -448,7 +436,7 @@ export const useApp = create<State>()((set, get) => ({
       const settings = await api.resetAndroidKernel();
       set({ settings, androidKernelRestartPending: true });
       await get().loadAndroidKernels();
-      get().notify("ok", "已切回内置内核，重启应用后生效");
+      get().notify("ok", "已切回内置内核，退出并重新打开 hppet 后生效");
     } catch (err) {
       get().notify("err", String(err));
     } finally {

@@ -475,23 +475,12 @@ pub async fn android_kernel_install(
     version: String,
     url: String,
     sha256: String,
-    ffi_url: Option<String>,
-    ffi_sha256: Option<String>,
 ) -> Result<Settings, String> {
     let data_dir = {
         let s = state.store.lock().map_err(|_| "读取配置失败")?;
         s.dir.clone()
     };
-    let path = kernel::download_android(
-        &state.http,
-        &data_dir,
-        &version,
-        &url,
-        &sha256,
-        ffi_url.as_deref(),
-        ffi_sha256.as_deref(),
-    )
-    .await?;
+    let path = kernel::download_android(&state.http, &data_dir, &version, &url, &sha256).await?;
 
     stop_engine_for_android_kernel(&app, &state);
 

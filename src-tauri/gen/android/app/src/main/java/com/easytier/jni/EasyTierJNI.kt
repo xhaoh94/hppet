@@ -34,13 +34,6 @@ object EasyTierJNI {
             }
             // Android 14 起动态加载的代码文件需要是只读的
             runCatching { file.setReadOnly() }
-            // 2.7.0 之前的版本把 FFI 符号作为未定义符号，需要先加载 sidecar
-            val ffi = file.parentFile?.resolve("libeasytier_ffi.so")
-            if (ffi != null && ffi.isFile && ffi.length() > 0L) {
-                runCatching { ffi.setReadOnly() }
-                Log.i(TAG, "Loading EasyTier FFI: ${ffi.absolutePath}")
-                System.load(ffi.absolutePath)
-            }
             Log.i(TAG, "Loading EasyTier JNI: $requested")
             System.load(file.absolutePath)
             loadedPath = file.absolutePath

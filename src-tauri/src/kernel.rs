@@ -193,11 +193,21 @@ pub struct AndroidKernelRelease {
     pub download_url: String,
     pub asset_size: u64,
     pub sha256: String,
-    pub ffi_download_url: Option<String>,
-    pub ffi_sha256: Option<String>,
-    pub ffi_size: u64,
     pub installed: bool,
     pub current: bool,
+}
+
+fn android_jni_compatible(version: &str) -> bool {
+    let mut parts = version.trim_start_matches('v').split('.');
+    let major = parts
+        .next()
+        .and_then(|part| part.parse::<u32>().ok())
+        .unwrap_or(0);
+    let minor = parts
+        .next()
+        .and_then(|part| part.parse::<u32>().ok())
+        .unwrap_or(0);
+    (major, minor) >= (2, 7)
 }
 
 pub fn android_abi() -> &'static str {
@@ -256,7 +266,7 @@ pub async fn list_android(
         let Some(version) = tag.strip_prefix("kernel-") else {
             continue;
         };
-        if version.is_empty() {
+        if version.is_empty() || !android_jni_compatible(version) {
             continue;
         }
 
@@ -293,27 +303,6 @@ pub async fn list_android(
             .unwrap_or_default()
             .to_string();
 
-        // 2.7.0 之前的 JNI 库把 FFI 符号作为未定义符号，需要同时加载 sidecar。
-        let ffi_name = format!("libeasytier_ffi-{abi}-{version}.so");
-        let ffi_asset = assets.iter().find(|asset| {
-            asset
-                .get("name")
-                .and_then(|v| v.as_str())
-                .map(|name| name == ffi_name)
-                .unwrap_or(false)
-        });
-        let ffi_download_url = ffi_asset
-            .and_then(|asset| asset.get("browser_download_url"))
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        let ffi_sha256 = ffi_asset
-            .and_then(|asset| asset.get("digest"))
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .strip_prefix("sha256:")
-            .unwrap_or_default()
-            .to_string();
-
         let installed_path = installed_android_path(data_dir, version);
         let installed = installed_path.exists();
         out.push(AndroidKernelRelease {
@@ -339,12 +328,6 @@ pub async fn list_android(
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0),
             sha256,
-            ffi_download_url,
-            ffi_sha256: (!ffi_sha256.is_empty()).then_some(ffi_sha256),
-            ffi_size: ffi_asset
-                .and_then(|asset| asset.get("size"))
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0),
             installed,
             current: installed && current_version == version,
         });
@@ -420,8 +403,6 @@ pub async fn download_android(
     version: &str,
     url: &str,
     expected_sha256: &str,
-    ffi_url: Option<&str>,
-    ffi_sha256: Option<&str>,
 ) -> Result<String, String> {
     if version.is_empty()
         || !version
@@ -432,16 +413,6 @@ pub async fn download_android(
     }
 
     let jni_bytes = download_verified(client, url, expected_sha256, "JNI 内核").await?;
-    let ffi_bytes = if let Some(ffi_url) = ffi_url {
-        let expected = ffi_sha256.unwrap_or_default();
-        if expected.trim().is_empty() {
-            return Err("该内核的 FFI 组件缺少 SHA256 校验值，已拒绝安装".into());
-        }
-        Some(download_verified(client, ffi_url, expected, "FFI 内核").await?)
-    } else {
-        None
-    };
-
     let path = installed_android_path(data_dir, version);
     let dir = path
         .parent()
@@ -456,18 +427,6 @@ pub async fn download_android(
         let _ = fs::set_permissions(&jni_temp, fs::Permissions::from_mode(0o555));
     }
     fs::rename(&jni_temp, &path).map_err(|e| format!("保存 JNI 内核失败：{e}"))?;
-
-    if let Some(ffi_bytes) = ffi_bytes {
-        let ffi_path = dir.join("libeasytier_ffi.so");
-        let ffi_temp = ffi_path.with_extension("so.part");
-        fs::write(&ffi_temp, &ffi_bytes).map_err(|e| format!("写入 FFI 内核失败：{e}"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&ffi_temp, fs::Permissions::from_mode(0o555));
-        }
-        fs::rename(&ffi_temp, &ffi_path).map_err(|e| format!("保存 FFI 内核失败：{e}"))?;
-    }
 
     Ok(path.to_string_lossy().to_string())
 }

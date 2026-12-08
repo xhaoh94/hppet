@@ -89,6 +89,7 @@ GitHub Releases 和本地 `releases/` 目录包含已构建的测试包：
 - 暂未实现系统开机自启；目前是「打开应用后自动连接上次配置」
 - 目前以单实例方式运行，多配置同时组网尚未开放
 - 安卓端切换内核后会断开当前组网，需退出并重新打开 hppet 生效
+- 安卓端当前支持 EasyTier 2.7.0 及以上版本的 JNI 内核；2.6.x 的旧版 JNI 需要独立 FFI sidecar，暂未兼容
 - 安卓端运行日志面板暂只显示 hppet 事件；EasyTier 详细日志可用 `adb logcat -s EasyTier-JNI` 查看
 
 ## 许可证
