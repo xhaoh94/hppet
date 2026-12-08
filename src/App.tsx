@@ -126,7 +126,7 @@ export default function App() {
             <ShieldAlert size={13} className="shrink-0 text-warn" />
             <span className="text-[12px] leading-tight text-warn/90">
               {isLinux
-                ? "当前没有 root 权限，创建虚拟网卡（TUN）会失败。"
+                ? "当前没有 root 权限；连接时会通过 pkexec 请求授权，若系统没有 polkit 请以 root 运行。"
                 : "当前没有管理员权限，创建虚拟网卡（TUN）会失败。"}
             </span>
             <button

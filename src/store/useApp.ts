@@ -336,7 +336,7 @@ export const useApp = create<State>()((set, get) => ({
   relaunch: async () => {
     try {
       await api.relaunchAdmin();
-      get().notify("info", "正在以管理员身份重启…");
+      get().notify("info", "正在请求重启…");
     } catch (err) {
       get().notify("err", String(err));
     }

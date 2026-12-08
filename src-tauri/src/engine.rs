@@ -313,6 +313,17 @@ impl Engine {
         }
 
         let args = build_args(profile);
+        #[cfg(target_os = "linux")]
+        let mut cmd = if crate::elevate::is_elevated() {
+            Command::new(core_path)
+        } else {
+            // GUI 本身以普通用户运行，通过 pkexec 只提权 EasyTier 内核，
+            // 避免整个应用切到 root 后读不到用户配置。
+            let mut elevated = Command::new("pkexec");
+            elevated.arg(core_path);
+            elevated
+        };
+        #[cfg(not(target_os = "linux"))]
         let mut cmd = Command::new(core_path);
         cmd.args(&args)
             .stdin(Stdio::null())
@@ -332,7 +343,7 @@ impl Engine {
             if cfg!(windows) {
                 format!("启动内核失败：{e}（Windows 下需要以管理员身份运行）")
             } else {
-                format!("启动内核失败：{e}（Linux 下创建 TUN 通常需要 root 或 CAP_NET_ADMIN）")
+                format!("启动内核失败：{e}（Linux 下需要 pkexec/polkit，或为内核授予 CAP_NET_ADMIN）")
             }
         })?;
 

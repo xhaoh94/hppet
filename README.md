@@ -42,10 +42,17 @@ npm install
 npm run tauri dev
 ```
 
+Arch Linux 等价依赖：
+
+```bash
+sudo pacman -S --needed base-devel nodejs npm rust pkgconf webkit2gtk-4.1 libayatana-appindicator patchelf
+```
+
 构建安装包：
 
 ```bash
-npx tauri build --bundles deb,appimage
+npx tauri build --bundles deb,appimage   # Debian / Ubuntu
+npx tauri build --bundles appimage       # Arch / 其他发行版
 ```
 
 Linux 下下载内核会自动选择 `easytier-linux-<arch>-*.zip`，并给 `easytier-core`、`easytier-cli` 设置可执行权限。创建 TUN 通常需要 root 或 `CAP_NET_ADMIN`；没有权限时可使用配置里的「无 TUN 模式」，或在终端以 root 运行。

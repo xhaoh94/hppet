@@ -108,13 +108,8 @@ export function Overview() {
       notify("err", "已有外部内核占用 RPC 端口，先结束它再连接");
       return;
     }
-    if (!isAndroid && !elevated && !profile.noTun) {
-      notify(
-        "err",
-        isLinux
-          ? "创建虚拟网卡需要 root 权限，请点窗口顶部的「以 root 重启」"
-          : "创建虚拟网卡需要管理员权限，请点窗口顶部的「以管理员身份重启」",
-      );
+    if (!isAndroid && !elevated && !profile.noTun && !isLinux) {
+      notify("err", "创建虚拟网卡需要管理员权限，请点窗口顶部的「以管理员身份重启」");
       return;
     }
     toggleConnection();
