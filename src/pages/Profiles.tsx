@@ -36,7 +36,7 @@ import {
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 import { api, emptyProfile, type Profile } from "../lib/api";
-import { cn, isAndroid } from "../lib/utils";
+import { cn, isAndroid, isWindows } from "../lib/utils";
 import { useApp } from "../store/useApp";
 
 type BoolKey = {
@@ -537,7 +537,7 @@ export function Profiles() {
                       label="启用魔法 DNS"
                       hint="可以用 hostname.et.net 访问其他节点，会修改系统 DNS 设置"
                     />
-                    {!isAndroid && (
+                    {isWindows && (
                       <Check
                         checked={draft.udpBroadcastRelay}
                         onChange={flag("udpBroadcastRelay")}

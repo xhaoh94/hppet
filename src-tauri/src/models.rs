@@ -146,7 +146,15 @@ impl Default for Settings {
             minimize_to_tray: true,
             last_profile_id: None,
             peer_refresh_ms: 2000,
-            peer_columns: ["ipv4", "hostname", "tunnelProto", "lossRate", "latMs", "version"]
+            peer_columns: [
+                "ipv4",
+                "hostname",
+                "tunnelProto",
+                "lossRate",
+                "latMs",
+                "version",
+                "cost",
+            ]
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),

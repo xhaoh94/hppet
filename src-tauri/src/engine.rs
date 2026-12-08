@@ -328,9 +328,13 @@ impl Engine {
 
         push_log(&self.logs, app, format!("[hppet] 启动内核：{core_path} {}", args.join(" ")));
 
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("启动内核失败：{e}（Windows 下需要以管理员身份运行）"))?;
+        let mut child = cmd.spawn().map_err(|e| {
+            if cfg!(windows) {
+                format!("启动内核失败：{e}（Windows 下需要以管理员身份运行）")
+            } else {
+                format!("启动内核失败：{e}（Linux 下创建 TUN 通常需要 root 或 CAP_NET_ADMIN）")
+            }
+        })?;
 
         if let Some(stdout) = child.stdout.take() {
             spawn_reader(self.logs.clone(), app.clone(), stdout);

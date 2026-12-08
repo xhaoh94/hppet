@@ -40,6 +40,7 @@ export const DEFAULT_PEER_COLUMNS = [
   "lossRate",
   "latMs",
   "version",
+  "cost",
 ];
 
 const REFRESH_OPTIONS = [

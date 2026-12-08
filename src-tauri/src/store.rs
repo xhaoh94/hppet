@@ -25,7 +25,20 @@ impl Store {
     pub fn load(dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(&dir);
         let profiles = read_json(dir.join("profiles.json"));
-        let settings = read_json(dir.join("settings.json"));
+        let mut settings: Settings = read_json(dir.join("settings.json"));
+        // 旧版本默认列里没有「链路」；仅迁移仍使用旧默认组合的配置，
+        // 避免用户主动取消勾选后每次启动又被加回来。
+        const OLD_DEFAULT_COLUMNS: [&str; 6] =
+            ["ipv4", "hostname", "tunnelProto", "lossRate", "latMs", "version"];
+        if settings
+            .peer_columns
+            .iter()
+            .map(String::as_str)
+            .eq(OLD_DEFAULT_COLUMNS)
+        {
+            settings.peer_columns.push("cost".to_string());
+            write_json(dir.join("settings.json"), &settings);
+        }
         Self {
             dir,
             profiles,

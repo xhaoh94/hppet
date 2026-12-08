@@ -34,7 +34,21 @@ pub fn is_elevated() -> bool {
     unsafe { IsUserAnAdmin() != 0 }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn is_elevated() -> bool {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status
+                .lines()
+                .find(|line| line.starts_with("Uid:"))
+                .and_then(|line| line.split_whitespace().nth(2)?.parse::<u32>().ok())
+        })
+        .map(|uid| uid == 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn is_elevated() -> bool {
     true
 }
@@ -68,7 +82,19 @@ pub fn relaunch_as_admin() -> Result<(), String> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn relaunch_as_admin() -> Result<(), String> {
+    use std::process::Command;
+    let exe = std::env::current_exe().map_err(|e| format!("获取程序路径失败：{e}"))?;
+    let mut cmd = Command::new("pkexec");
+    cmd.arg(exe);
+    cmd.args(std::env::args().skip(1));
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("启动 pkexec 失败：{e}（请安装 polkit 或在终端以 root 运行）"))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn relaunch_as_admin() -> Result<(), String> {
     Err("当前平台不需要手动提权".into())
 }

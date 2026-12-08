@@ -24,7 +24,7 @@ import {
   Spinner,
   Switch,
 } from "../components/ui";
-import { cn, formatBytes, formatDate, isAndroid } from "../lib/utils";
+import { cn, formatBytes, formatDate, isAndroid, isLinux, isWindows } from "../lib/utils";
 import { useApp } from "../store/useApp";
 
 function AndroidKernelCard() {
@@ -244,7 +244,9 @@ export function Settings() {
       const picked = await open({
         multiple: false,
         directory: false,
-        filters: [{ name: "Easytier Core", extensions: ["exe"] }],
+        ...(isWindows
+          ? { filters: [{ name: "Easytier Core", extensions: ["exe"] }] }
+          : {}),
       });
       if (typeof picked === "string") {
         await updateSettings({ corePath: picked });
@@ -283,7 +285,7 @@ export function Settings() {
           <Input
             readOnly
             value={settings.corePath}
-            placeholder="尚未选择 easytier-core.exe"
+            placeholder={isWindows ? "尚未选择 easytier-core.exe" : "尚未选择 easytier-core"}
             className="h-9 font-mono text-[12px]"
           />
           <Button icon={<FolderOpen size={14} />} onClick={pickCore}>
@@ -304,7 +306,7 @@ export function Settings() {
         </div>
         <p className="mt-2 text-[12px] leading-relaxed text-muted">
           这是 hppet 实际调用的内核二进制。可以在下方一键下载官方版本，也可以手动选择已有的
-          easytier-core.exe。
+          {isWindows ? "easytier-core.exe" : "easytier-core"}。
         </p>
       </Card>
 
@@ -404,7 +406,7 @@ export function Settings() {
                         variant="outline"
                         onClick={() =>
                           updateSettings({
-                            corePath: `${kernel.localDir}\\easytier-core.exe`,
+                            corePath: `${kernel.localDir}${isWindows ? "\\" : "/"}${isWindows ? "easytier-core.exe" : "easytier-core"}`,
                           })
                         }
                       >
@@ -453,7 +455,7 @@ export function Settings() {
                 <div>
                   <div className="text-[13px] text-body">管理员权限</div>
                   <div className="mt-0.5 text-[12px] text-muted">
-                    创建虚拟网卡（TUN）、写入开机自启都需要管理员权限
+                    创建虚拟网卡（TUN）需要管理员权限；Linux 通常需要 root 或 CAP_NET_ADMIN
                   </div>
                 </div>
               </div>
@@ -461,7 +463,7 @@ export function Settings() {
                 <Badge tone="ok">已提权</Badge>
               ) : (
                 <Button size="sm" variant="outline" onClick={relaunch}>
-                  以管理员重启
+                  {isLinux ? "以 root 重启" : "以管理员重启"}
                 </Button>
               )}
             </div>
@@ -474,7 +476,7 @@ export function Settings() {
                 <div>
                   <div className="text-[13px] text-body">开机自启</div>
                   <div className="mt-0.5 text-[12px] text-muted">
-                    登录 Windows 后自动启动 hppet 并驻留托盘
+                    登录系统桌面后自动启动 hppet 并驻留托盘
                   </div>
                 </div>
               </div>

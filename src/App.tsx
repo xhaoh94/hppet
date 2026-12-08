@@ -5,7 +5,7 @@ import { CheckCircle2, Info, ShieldAlert, X, XCircle } from "lucide-react";
 import { MobileTabBar } from "./components/MobileTabBar";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
-import { cn } from "./lib/utils";
+import { cn, isLinux } from "./lib/utils";
 import { Nodes } from "./pages/Nodes";
 import { Overview } from "./pages/Overview";
 import { Profiles } from "./pages/Profiles";
@@ -125,13 +125,15 @@ export default function App() {
           <div className="flex shrink-0 items-center gap-2 border-b border-warn/15 bg-warn/[0.05] px-4 py-2">
             <ShieldAlert size={13} className="shrink-0 text-warn" />
             <span className="text-[12px] leading-tight text-warn/90">
-              当前没有管理员权限，创建虚拟网卡（TUN）会失败。
+              {isLinux
+                ? "当前没有 root 权限，创建虚拟网卡（TUN）会失败。"
+                : "当前没有管理员权限，创建虚拟网卡（TUN）会失败。"}
             </span>
             <button
               onClick={relaunch}
               className="ml-auto shrink-0 rounded-md border border-warn/30 px-2.5 py-1 text-[12px] text-warn transition-colors hover:bg-warn/10"
             >
-              以管理员身份重启
+              {isLinux ? "以 root 重启" : "以管理员身份重启"}
             </button>
           </div>
         )}

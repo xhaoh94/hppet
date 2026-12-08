@@ -1,6 +1,16 @@
 export const isAndroid =
   typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
+export const isWindows =
+  typeof navigator !== "undefined" &&
+  !isAndroid &&
+  /Windows/i.test(navigator.userAgent);
+
+export const isLinux =
+  typeof navigator !== "undefined" &&
+  !isAndroid &&
+  /Linux/i.test(navigator.userAgent);
+
 export function cn(...values: Array<string | false | null | undefined>) {
   return values.filter(Boolean).join(" ");
 }

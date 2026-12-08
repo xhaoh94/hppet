@@ -17,7 +17,7 @@ import {
 import { DEFAULT_PEER_COLUMNS, PeerTable } from "../components/PeerTable";
 import { Badge, Button, Card } from "../components/ui";
 import { api } from "../lib/api";
-import { cn, formatDuration, isAndroid } from "../lib/utils";
+import { cn, formatDuration, isAndroid, isLinux } from "../lib/utils";
 import { useApp } from "../store/useApp";
 
 function Stat({
@@ -109,7 +109,12 @@ export function Overview() {
       return;
     }
     if (!isAndroid && !elevated && !profile.noTun) {
-      notify("err", "创建虚拟网卡需要管理员权限，请点窗口顶部的「以管理员身份重启」");
+      notify(
+        "err",
+        isLinux
+          ? "创建虚拟网卡需要 root 权限，请点窗口顶部的「以 root 重启」"
+          : "创建虚拟网卡需要管理员权限，请点窗口顶部的「以管理员身份重启」",
+      );
       return;
     }
     toggleConnection();

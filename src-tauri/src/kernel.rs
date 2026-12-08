@@ -20,11 +20,37 @@ pub struct KernelRelease {
     pub local_dir: Option<String>,
 }
 
-fn matches_windows_asset(name: &str) -> bool {
+fn platform_core_name() -> &'static str {
+    if cfg!(windows) {
+        "easytier-core.exe"
+    } else {
+        "easytier-core"
+    }
+}
+
+fn platform_arch_token() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "x86_64",
+        "aarch64" => "aarch64",
+        "x86" => "i686",
+        "arm" => "armv7",
+        other => other,
+    }
+}
+
+fn matches_platform_asset(name: &str) -> bool {
     let n = name.to_lowercase();
-    n.ends_with(".zip")
-        && n.contains("windows")
-        && (n.contains("x86_64") || n.contains("x64") || n.contains("amd64"))
+    if !n.ends_with(".zip") {
+        return false;
+    }
+    let arch = platform_arch_token();
+    match std::env::consts::OS {
+        "windows" => n.starts_with("easytier-windows-") && n.contains(arch),
+        "linux" => n.starts_with("easytier-linux-") && n.contains(arch),
+        "macos" => n.starts_with("easytier-macos-") && n.contains(arch),
+        "freebsd" => n.starts_with("easytier-freebsd-") && n.contains(arch),
+        _ => false,
+    }
 }
 
 pub async fn list(client: &reqwest::Client, engines: &Path) -> Result<Vec<KernelRelease>, String> {
@@ -82,7 +108,7 @@ pub async fn list(client: &reqwest::Client, engines: &Path) -> Result<Vec<Kernel
                 arr.iter().find(|a| {
                     a.get("name")
                         .and_then(|v| v.as_str())
-                        .map(matches_windows_asset)
+                        .map(matches_platform_asset)
                         .unwrap_or(false)
                 })
             });
@@ -97,7 +123,7 @@ pub async fn list(client: &reqwest::Client, engines: &Path) -> Result<Vec<Kernel
             .unwrap_or(0);
 
         let local_dir = engines.join(&tag);
-        let installed = local_dir.join("easytier-core.exe").exists();
+        let installed = local_dir.join(platform_core_name()).exists();
 
         let lower = tag.to_lowercase();
         let channel = if prerelease || lower.contains("nightly") || lower.contains("unstable") {
@@ -168,9 +194,19 @@ pub async fn download(
         std::io::copy(&mut entry, &mut file).map_err(|e| format!("解压失败：{e}"))?;
     }
 
-    let core = dir.join("easytier-core.exe");
+    let core = dir.join(platform_core_name());
     if !core.exists() {
-        return Err("压缩包里没有找到 easytier-core.exe".into());
+        return Err(format!("压缩包里没有找到 {}", platform_core_name()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for entry in fs::read_dir(&dir).map_err(|e| format!("读取内核目录失败：{e}"))?.flatten() {
+            let target = entry.path();
+            if target.is_file() {
+                let _ = fs::set_permissions(&target, fs::Permissions::from_mode(0o755));
+            }
+        }
     }
 
     Ok(core.to_string_lossy().to_string())

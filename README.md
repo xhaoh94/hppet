@@ -1,6 +1,6 @@
 # hppet
 
-EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows 与 Android。
+EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows、Linux 与 Android。
 
 仓库：https://github.com/xhaoh94/hppet
 
@@ -11,9 +11,9 @@ EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows 与 Androi
 - 多套 EasyTier 网络配置，支持导入 / 导出
 - 社区公共节点监控与一键加入
 - 连接状态、虚拟 IP、节点列表、运行日志
-- 内核版本管理（Windows，稳定版 / 预览版）
+- 内核版本管理（Windows / Linux，稳定版 / 预览版）
 - Android 在线下载 / 切换 EasyTier 内核（2.6.0+）
-- 开机自启、启动后自动连接（Windows）
+- 开机自启、启动后自动连接（Windows / Linux）
 - Android 8.0+（API 26），内置 EasyTier 内核 + VpnService，无需手动选择内核文件
 - 深色 / 浅色 / 跟随系统主题
 
@@ -22,9 +22,33 @@ EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows 与 Androi
 ```bash
 npm install
 npm run dev            # 仅前端
-npm run tauri dev      # Windows 桌面端
+npm run tauri dev      # Windows / Linux 桌面端
 npm run build          # 前端生产构建
 ```
+
+### Linux 桌面
+
+Ubuntu / Debian 需要先安装 Tauri 依赖：
+
+```bash
+sudo apt update
+sudo apt install -y build-essential curl wget file libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config
+```
+
+开发运行：
+
+```bash
+npm install
+npm run tauri dev
+```
+
+构建安装包：
+
+```bash
+npx tauri build --bundles deb,appimage
+```
+
+Linux 下下载内核会自动选择 `easytier-linux-<arch>-*.zip`，并给 `easytier-core`、`easytier-cli` 设置可执行权限。创建 TUN 通常需要 root 或 `CAP_NET_ADMIN`；没有权限时可使用配置里的「无 TUN 模式」，或在终端以 root 运行。
 
 ## Android 构建
 
@@ -99,6 +123,7 @@ Android JNI 内核产物在 `kernel-v2.7.1` Release 中，包含各 ABI 的 `lib
 - 安卓端切换内核后会断开当前组网，需退出并重新打开 hppet 生效
 - 安卓端支持 EasyTier 2.6.0 及以上版本；2.6.x 的 FFI 已在 JNI 构建时静态合并，无需额外下载 sidecar
 - 安卓端运行日志面板暂只显示 hppet 事件；EasyTier 详细日志可用 `adb logcat -s EasyTier-JNI` 查看
+- Linux 创建 TUN 通常需要 root / CAP_NET_ADMIN；托盘依赖桌面环境的 AppIndicator 支持
 
 ## 许可证
 

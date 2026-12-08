@@ -16,6 +16,7 @@ use crate::{
     store::Store,
 };
 
+#[cfg(windows)]
 const TASK_NAME: &str = "hppet-autostart";
 
 #[cfg(windows)]
@@ -28,6 +29,7 @@ fn no_window(cmd: &mut Command) {
 #[cfg(not(windows))]
 fn no_window(_cmd: &mut Command) {}
 
+#[cfg(windows)]
 fn autostart_enabled() -> bool {
     let mut cmd = Command::new("schtasks");
     cmd.args(["/Query", "/TN", TASK_NAME])
@@ -35,6 +37,32 @@ fn autostart_enabled() -> bool {
         .stderr(Stdio::null());
     no_window(&mut cmd);
     cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn autostart_desktop_path() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config")))?;
+    Some(base.join("autostart").join("hppet.desktop"))
+}
+
+#[cfg(target_os = "linux")]
+fn autostart_enabled() -> bool {
+    autostart_desktop_path().map(|path| path.is_file()).unwrap_or(false)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn autostart_enabled() -> bool {
+    false
+}
+
+fn cli_name() -> &'static str {
+    if cfg!(windows) {
+        "easytier-cli.exe"
+    } else {
+        "easytier-cli"
+    }
 }
 
 pub struct AppState {
@@ -266,7 +294,37 @@ pub fn set_autostart(enabled: bool) -> Result<bool, String> {
     Ok(autostart_enabled())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub fn set_autostart(enabled: bool) -> Result<bool, String> {
+    let path = autostart_desktop_path().ok_or("无法确定 Linux 自启动目录")?;
+    if enabled {
+        let exe = std::env::var_os("APPIMAGE")
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::current_exe().ok())
+            .ok_or("获取程序路径失败")?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建自启动目录失败：{e}"))?;
+        }
+        let exec = exe.to_string_lossy();
+        let content = format!(
+            r#"[Desktop Entry]
+Type=Application
+Name=hppet
+Comment=EasyTier 组网客户端
+Exec="{exec}" --autostart
+Terminal=false
+X-GNOME-Autostart-enabled=true
+"#
+        );
+        std::fs::write(&path, content).map_err(|e| format!("写入自启动文件失败：{e}"))?;
+    } else if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| format!("删除自启动文件失败：{e}"))?;
+    }
+    Ok(autostart_enabled())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 #[tauri::command]
 pub fn set_autostart(_enabled: bool) -> Result<bool, String> {
     Ok(false)
@@ -278,7 +336,7 @@ pub fn relaunch_admin(app: AppHandle) -> Result<(), String> {
     {
         let _ = &app;
         return Err(
-            "开发模式（npm run tauri dev）无法自动提权重启：重启后旧进程退出会带走 vite，窗口会白屏。请使用打包后的 hppet.exe，或手动以管理员身份运行 target/debug/hppet.exe"
+            "开发模式（npm run tauri dev）无法自动提权重启：重启后旧进程退出会带走 vite，窗口会白屏。请使用打包后的程序，或手动以管理员/root 身份运行调试程序"
                 .into(),
         );
     }
@@ -360,17 +418,17 @@ fn fetch_peers_desktop(state: &AppState) -> Result<Vec<PeerInfo>, String> {
 
     let (cli, rpc) = match external {
         Some(e) => (
-            std::path::Path::new(&e.core_path).with_file_name("easytier-cli.exe"),
+            std::path::Path::new(&e.core_path).with_file_name(cli_name()),
             e.rpc,
         ),
         None => (
-            std::path::Path::new(&core_path).with_file_name("easytier-cli.exe"),
+            std::path::Path::new(&core_path).with_file_name(cli_name()),
             "127.0.0.1:15888".to_string(),
         ),
     };
 
     if !cli.exists() {
-        return Err("当前内核目录里没有 easytier-cli.exe，无法读取节点列表".into());
+        return Err(format!("当前内核目录里没有 {}，无法读取节点列表", cli_name()));
     }
 
     let mut cmd = Command::new(&cli);

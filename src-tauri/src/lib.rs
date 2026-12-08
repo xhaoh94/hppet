@@ -191,7 +191,9 @@ pub fn run() {
                 external: Mutex::new(None),
             });
 
-            setup_tray(app)?;
+            if let Err(error) = setup_tray(app) {
+                eprintln!("[hppet] 托盘初始化失败：{error}");
+            }
             sync_tray_toggle(app.handle(), false);
             #[cfg(target_os = "android")]
             {

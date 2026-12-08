@@ -49,7 +49,7 @@ const emptySettings: Settings = {
   minimizeToTray: true,
   lastProfileId: null,
   peerRefreshMs: 2000,
-  peerColumns: ["ipv4", "hostname", "tunnelProto", "lossRate", "latMs", "version"],
+  peerColumns: ["ipv4", "hostname", "tunnelProto", "lossRate", "latMs", "version", "cost"],
   hideServerPeers: false,
 };
 
