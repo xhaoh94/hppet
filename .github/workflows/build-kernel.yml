@@ -46,6 +46,49 @@ jobs:
           path: easytier-src
           submodules: recursive
 
+      - name: Bundle FFI into legacy JNI
+        if: ${{ startsWith(inputs.ref, 'v2.6.') }}
+        working-directory: easytier-src
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          ffi_cargo = Path("easytier-contrib/easytier-ffi/Cargo.toml")
+          ffi_cargo.write_text(
+              ffi_cargo.read_text(encoding="utf-8").replace(
+                  'crate-type = ["cdylib"]',
+                  'crate-type = ["cdylib", "rlib"]',
+              ),
+              encoding="utf-8",
+          )
+
+          ffi_lib = Path("easytier-contrib/easytier-ffi/src/lib.rs")
+          ffi_lib.write_text(
+              ffi_lib.read_text(encoding="utf-8")
+              + "\n/// Force the rlib object to be linked into the JNI cdylib.\npub fn __hppet_force_link() {}\n",
+              encoding="utf-8",
+          )
+
+          jni_cargo = Path("easytier-contrib/easytier-android-jni/Cargo.toml")
+          text = jni_cargo.read_text(encoding="utf-8")
+          if "easytier-ffi" not in text:
+              text = text.replace(
+                  'easytier = { path = "../../easytier" }',
+                  'easytier = { path = "../../easytier" }\neasytier-ffi = { path = "../easytier-ffi" }',
+              )
+          jni_cargo.write_text(text, encoding="utf-8")
+
+          jni_lib = Path("easytier-contrib/easytier-android-jni/src/lib.rs")
+          text = jni_lib.read_text(encoding="utf-8")
+          if "_HPPET_FORCE_FFI_LINK" not in text:
+              text = text.replace(
+                  "use once_cell::sync::Lazy;",
+                  "use once_cell::sync::Lazy;\n\n#[used]\nstatic _HPPET_FORCE_FFI_LINK: fn() = easytier_ffi::__hppet_force_link;",
+              )
+          jni_lib.write_text(text, encoding="utf-8")
+          PY
+          grep -n "crate-type\|easytier-ffi" easytier-contrib/easytier-ffi/Cargo.toml easytier-contrib/easytier-android-jni/Cargo.toml
+
       - name: Install Android NDK
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
