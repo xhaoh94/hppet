@@ -12,6 +12,8 @@ use std::{
 };
 
 use tauri::{AppHandle, Emitter};
+#[cfg(target_os = "android")]
+use tauri::Manager;
 
 use crate::models::{EngineStatus, Profile};
 
@@ -210,17 +212,30 @@ pub fn start_android(
         guard.started_at = Some(now_ms());
     }
 
-    match crate::vpn::start(app, profile) {
+    let kernel_path = app
+        .try_state::<crate::commands::AppState>()
+        .and_then(|state| {
+            state
+                .store
+                .lock()
+                .ok()
+                .map(|s| s.settings.android_kernel_path.clone())
+        })
+        .filter(|path| !path.trim().is_empty());
+
+    match crate::vpn::start(app, profile, kernel_path.as_deref()) {
         Ok(()) => {
             if let Ok(mut guard) = engine.lock() {
-                guard.core_path = "builtin".into();
+                guard.core_path = kernel_path
+                    .clone()
+                    .unwrap_or_else(|| "builtin".into());
                 guard.android_starting = false;
                 guard.profile_id = Some(profile.id.clone());
                 guard.started_at = Some(now_ms());
                 push_log(
                     &guard.logs,
                     app,
-                    format!("[hppet] 已启动内置 EasyTier：{}", profile.network_name),
+                    format!("[hppet] 已启动 EasyTier：{}", profile.network_name),
                 );
             }
             Ok(())

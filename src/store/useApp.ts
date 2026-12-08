@@ -3,6 +3,7 @@ import { create } from "zustand";
 import {
   api,
   emptyProfile,
+  type AndroidKernelRelease,
   type EngineStatus,
   type ExternalCore,
   type KernelRelease,
@@ -41,6 +42,8 @@ const emptyStatus: EngineStatus = {
 
 const emptySettings: Settings = {
   corePath: "",
+  androidKernelPath: "",
+  androidKernelVersion: "",
   autoStart: false,
   autoConnect: false,
   minimizeToTray: true,
@@ -57,6 +60,7 @@ interface State {
   status: EngineStatus;
   autostart: boolean;
   elevated: boolean;
+  androidBuiltinVersion: string;
   logs: string[];
   tab: Tab;
   theme: Theme;
@@ -73,6 +77,10 @@ interface State {
   kernels: KernelRelease[];
   kernelsLoading: boolean;
   downloading: string | null;
+  androidKernels: AndroidKernelRelease[];
+  androidKernelsLoading: boolean;
+  androidDownloading: string | null;
+  androidKernelRestartPending: boolean;
 
   init: () => Promise<void>;
   setTab: (tab: Tab) => void;
@@ -94,6 +102,17 @@ interface State {
   refreshPeers: () => Promise<void>;
   loadKernels: () => Promise<void>;
   installKernel: (tag: string, url: string) => Promise<void>;
+  loadAndroidKernels: () => Promise<void>;
+  installAndroidKernel: (
+    version: string,
+    url: string,
+    sha256: string,
+    ffiUrl: string | null,
+    ffiSha256: string | null,
+  ) => Promise<void>;
+  useAndroidKernel: (version: string) => Promise<void>;
+  resetAndroidKernel: () => Promise<void>;
+  restartAndroid: () => Promise<void>;
   pushLog: (line: string) => void;
   appendPeer: (address: string) => Promise<void>;
 }
@@ -105,6 +124,7 @@ export const useApp = create<State>()((set, get) => ({
   status: emptyStatus,
   autostart: false,
   elevated: false,
+  androidBuiltinVersion: "2.7.1",
   logs: [],
   tab: "overview",
   theme: ((): Theme => {
@@ -125,6 +145,10 @@ export const useApp = create<State>()((set, get) => ({
   kernels: [],
   kernelsLoading: false,
   downloading: null,
+  androidKernels: [],
+  androidKernelsLoading: false,
+  androidDownloading: null,
+  androidKernelRestartPending: false,
 
   init: async () => {
     try {
@@ -136,6 +160,7 @@ export const useApp = create<State>()((set, get) => ({
         status: boot.status,
         autostart: boot.autostart,
         elevated: boot.elevated,
+        androidBuiltinVersion: boot.androidBuiltinVersion,
         logs: boot.status.logs,
         selectedId:
           boot.settings.lastProfileId ??
@@ -368,6 +393,74 @@ export const useApp = create<State>()((set, get) => ({
       get().notify("err", String(err));
     } finally {
       set({ downloading: null });
+    }
+  },
+
+  loadAndroidKernels: async () => {
+    set({ androidKernelsLoading: true });
+    try {
+      const kernels = await api.androidKernels();
+      set({ androidKernels: kernels });
+    } catch (err) {
+      get().notify("err", String(err));
+    } finally {
+      set({ androidKernelsLoading: false });
+    }
+  },
+
+  installAndroidKernel: async (version, url, sha256, ffiUrl, ffiSha256) => {
+    set({ androidDownloading: version });
+    try {
+      const settings = await api.installAndroidKernel(
+        version,
+        url,
+        sha256,
+        ffiUrl,
+        ffiSha256,
+      );
+      set({ settings, androidKernelRestartPending: true });
+      await get().loadAndroidKernels();
+      get().notify("ok", `已下载 ${version}，重启应用后生效`);
+    } catch (err) {
+      get().notify("err", String(err));
+    } finally {
+      set({ androidDownloading: null });
+    }
+  },
+
+  useAndroidKernel: async (version) => {
+    set({ androidDownloading: version });
+    try {
+      const settings = await api.useAndroidKernel(version);
+      set({ settings, androidKernelRestartPending: true });
+      await get().loadAndroidKernels();
+      get().notify("ok", `已选择 ${version}，重启应用后生效`);
+    } catch (err) {
+      get().notify("err", String(err));
+    } finally {
+      set({ androidDownloading: null });
+    }
+  },
+
+  resetAndroidKernel: async () => {
+    set({ androidDownloading: "builtin" });
+    try {
+      const settings = await api.resetAndroidKernel();
+      set({ settings, androidKernelRestartPending: true });
+      await get().loadAndroidKernels();
+      get().notify("ok", "已切回内置内核，重启应用后生效");
+    } catch (err) {
+      get().notify("err", String(err));
+    } finally {
+      set({ androidDownloading: null });
+    }
+  },
+
+  restartAndroid: async () => {
+    try {
+      await api.restartAndroid();
+    } catch (err) {
+      get().notify("err", String(err));
     }
   },
 

@@ -17,6 +17,7 @@ import {
   Trash2,
   Waypoints,
   Wifi,
+  X,
 } from "lucide-react";
 
 import {
@@ -159,12 +160,13 @@ export function Profiles() {
 
   const [draft, setDraft] = useState<Profile | null>(null);
   const [creating, setCreating] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
   const formRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     formRef.current?.scrollTo({ top: 0 });
-  }, [selectedId, creating]);
+  }, [selectedId, creating, modalOpen]);
 
   useEffect(() => {
     if (creating) return;
@@ -181,6 +183,13 @@ export function Profiles() {
   const startCreate = () => {
     setCreating(true);
     setDraft(emptyProfile());
+    if (isAndroid) setModalOpen(true);
+  };
+
+  const closeEditor = () => {
+    setModalOpen(false);
+    setCreating(false);
+    setDraft(null);
   };
 
   const isNew = draft !== null && draft.id === "";
@@ -217,7 +226,14 @@ export function Profiles() {
       />
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row md:gap-4">
-        <div className="flex max-h-[168px] w-full shrink-0 flex-col gap-2 overflow-y-auto pr-1 md:max-h-none md:w-[238px]">
+        <div
+          className={cn(
+            "flex w-full shrink-0 flex-col gap-2 overflow-y-auto pr-1",
+            isAndroid
+              ? "min-h-0 flex-1 pb-2"
+              : "max-h-[168px] md:max-h-none md:w-[238px]",
+          )}
+        >
           {profiles.length === 0 && (
             <Card className="px-4 py-6 text-center text-[12.5px] text-muted">
               还没有配置
@@ -232,6 +248,7 @@ export function Profiles() {
                 onClick={() => {
                   setCreating(false);
                   select(profile.id);
+                  if (isAndroid) setModalOpen(true);
                 }}
                 className={cn(
                   "group rounded-xl border px-3.5 py-3 text-left transition-colors",
@@ -260,7 +277,21 @@ export function Profiles() {
           })}
         </div>
 
-        <div ref={formRef} className="min-w-0 flex-1 overflow-y-auto pb-2">
+        <div
+          ref={formRef}
+          className={cn(
+            "min-w-0 flex-1 overflow-y-auto pb-2",
+            isAndroid &&
+              "fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-sm sm:items-center sm:p-6",
+            isAndroid && !modalOpen && "hidden",
+          )}
+        >
+          <div
+            className={cn(
+              isAndroid &&
+                "max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-ink/95 p-3 shadow-2xl sm:max-w-2xl sm:rounded-2xl",
+            )}
+          >
           {!draft ? (
             <Card className="h-full">
               <Empty
@@ -279,14 +310,26 @@ export function Profiles() {
                   </span>
                   {!isNew && <Badge>ID {draft.id.slice(-6)}</Badge>}
                 </div>
-                <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-muted">
-                  设为默认
-                  <Switch
-                    checked={settings.lastProfileId === draft.id && !!draft.id}
-                    disabled={!draft.id}
-                    onChange={(next) => next && updateSettings({ lastProfileId: draft.id })}
-                  />
-                </label>
+                <div className="flex items-center gap-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-muted">
+                    设为默认
+                    <Switch
+                      checked={settings.lastProfileId === draft.id && !!draft.id}
+                      disabled={!draft.id}
+                      onChange={(next) => next && updateSettings({ lastProfileId: draft.id })}
+                    />
+                  </label>
+                  {isAndroid && (
+                    <button
+                      type="button"
+                      aria-label="关闭"
+                      onClick={closeEditor}
+                      className="rounded-md p-1 text-muted transition-colors hover:bg-hover hover:text-body"
+                    >
+                      <X size={17} />
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 md:grid-cols-2">
@@ -690,6 +733,7 @@ export function Profiles() {
                       deleteProfile(draft.id);
                       setCreating(false);
                       setDraft(null);
+                      if (isAndroid) setModalOpen(false);
                     }
                   }}
                 >
@@ -705,6 +749,7 @@ export function Profiles() {
                     }
                     await saveProfile(draft);
                     setCreating(false);
+                    if (isAndroid) setModalOpen(false);
                   }}
                 >
                   {isNew ? "创建配置" : "保存修改"}
@@ -712,6 +757,7 @@ export function Profiles() {
               </div>
             </Card>
           )}
+          </div>
         </div>
       </div>
     </div>

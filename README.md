@@ -12,6 +12,7 @@ EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows 与 Androi
 - 社区公共节点监控与一键加入
 - 连接状态、虚拟 IP、节点列表、运行日志
 - 内核版本管理（Windows，稳定版 / 预览版）
+- Android 在线下载 / 切换 EasyTier 内核
 - 开机自启、启动后自动连接（Windows）
 - Android 8.0+（API 26），内置 EasyTier 内核 + VpnService，无需手动选择内核文件
 - 深色 / 浅色 / 跟随系统主题
@@ -87,6 +88,7 @@ GitHub Releases 和本地 `releases/` 目录包含已构建的测试包：
 - 暂不支持「无 TUN 模式」；该选项在安卓配置页已隐藏
 - 暂未实现系统开机自启；目前是「打开应用后自动连接上次配置」
 - 目前以单实例方式运行，多配置同时组网尚未开放
+- 安卓端切换内核后会断开当前组网，需退出并重新打开 hppet 生效
 - 安卓端运行日志面板暂只显示 hppet 事件；EasyTier 详细日志可用 `adb logcat -s EasyTier-JNI` 查看
 
 ## 许可证

@@ -27,6 +27,195 @@ import {
 import { cn, formatBytes, formatDate, isAndroid } from "../lib/utils";
 import { useApp } from "../store/useApp";
 
+function AndroidKernelCard() {
+  const settings = useApp((s) => s.settings);
+  const builtinVersion = useApp((s) => s.androidBuiltinVersion);
+  const kernels = useApp((s) => s.androidKernels);
+  const loading = useApp((s) => s.androidKernelsLoading);
+  const downloading = useApp((s) => s.androidDownloading);
+  const restartPending = useApp((s) => s.androidKernelRestartPending);
+  const loadKernels = useApp((s) => s.loadAndroidKernels);
+  const installKernel = useApp((s) => s.installAndroidKernel);
+  const useKernel = useApp((s) => s.useAndroidKernel);
+  const resetKernel = useApp((s) => s.resetAndroidKernel);
+  const restartAndroid = useApp((s) => s.restartAndroid);
+  const [open, setOpen] = useState(false);
+
+  const currentLabel = settings.androidKernelVersion
+    ? settings.androidKernelVersion
+    : `内置 ${builtinVersion}`;
+
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    if (next && kernels.length === 0) loadKernels();
+  };
+
+  return (
+    <Card className="overflow-hidden">
+      <button
+        type="button"
+        onClick={toggle}
+        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-hover-weak md:px-5"
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Cpu size={15} className="shrink-0 text-brand" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-[13.5px] font-medium text-body">
+              <span>内核版本</span>
+              <Badge tone="brand">{currentLabel}</Badge>
+            </div>
+            <div className="mt-0.5 truncate text-[11.5px] text-muted">
+              可在线下载并切换内置 EasyTier 版本
+            </div>
+          </div>
+        </div>
+        <ChevronDown
+          size={15}
+          className={cn(
+            "shrink-0 text-muted transition-transform duration-200",
+            open && "rotate-180",
+          )}
+        />
+      </button>
+
+      {open && (
+        <>
+          <div className="flex items-center justify-between border-t border-line/70 px-4 py-2 md:px-5">
+            <span className="text-[11.5px] text-muted">
+              切换会断开当前组网，需退出后重新打开应用
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={
+                <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
+              }
+              onClick={loadKernels}
+            />
+          </div>
+
+          {restartPending && (
+            <div className="mx-4 mb-3 mt-1 rounded-lg border border-warn/25 bg-warn/10 px-3 py-2.5">
+              <div className="text-[12px] leading-relaxed text-warn">
+                新内核的选择已保存，退出应用并重新打开 hppet 后生效。
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                icon={<Power size={13} />}
+                onClick={restartAndroid}
+              >
+                退出应用
+              </Button>
+            </div>
+          )}
+
+          <div className="divide-y divide-line/50 border-t border-line/70">
+            <div className="flex items-center justify-between gap-3 px-4 py-3 md:px-5">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13px] text-body">内置内核</span>
+                  <Badge>v{builtinVersion}</Badge>
+                  {!settings.androidKernelVersion && <Badge tone="ok">当前</Badge>}
+                </div>
+                <div className="mt-0.5 text-[11.5px] text-muted">
+                  随 APK 提供，不占用额外下载空间
+                </div>
+              </div>
+              {settings.androidKernelVersion ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={downloading === "builtin"}
+                  disabled={!!downloading && downloading !== "builtin"}
+                  onClick={resetKernel}
+                >
+                  使用
+                </Button>
+              ) : null}
+            </div>
+
+            {loading && kernels.length === 0 && (
+              <div className="flex items-center justify-center gap-2 px-4 py-10 text-[13px] text-muted">
+                <Spinner /> 正在获取内核版本…
+              </div>
+            )}
+
+            {!loading && kernels.length === 0 && (
+              <div className="px-4 py-8 text-center text-[12.5px] leading-relaxed text-muted">
+                没有拿到内核版本，可能是网络或 GitHub 限流。
+                <br />
+                稍后点右上角刷新。
+              </div>
+            )}
+
+            {kernels.map((kernel) => {
+              const current = kernel.current;
+              const busy = downloading === kernel.version;
+              return (
+                <div
+                  key={kernel.tag}
+                  className="flex items-center justify-between gap-3 px-4 py-3 md:px-5"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-[13px] text-body">
+                        {kernel.version}
+                      </span>
+                      {kernel.prerelease && <Badge tone="warn">预览</Badge>}
+                      {kernel.installed && <Badge tone="ok">已下载</Badge>}
+                      {current && <Badge tone="brand">当前</Badge>}
+                    </div>
+                    <div className="mt-0.5 text-[11.5px] text-muted">
+                      {formatDate(kernel.publishedAt)}
+                      {kernel.assetSize > 0 && ` · ${formatBytes(kernel.assetSize)}`}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    {kernel.installed && !current ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        loading={busy}
+                        disabled={!!downloading && !busy}
+                        onClick={() => useKernel(kernel.version)}
+                      >
+                        使用
+                      </Button>
+                    ) : !current ? (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        loading={busy}
+                        disabled={!!downloading && !busy}
+                        icon={<Download size={13} />}
+                        onClick={() =>
+                          installKernel(
+                            kernel.version,
+                            kernel.downloadUrl,
+                            kernel.sha256,
+                            kernel.ffiDownloadUrl,
+                            kernel.ffiSha256,
+                          )
+                        }
+                      >
+                        下载
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </Card>
+  );
+}
+
 export function Settings() {
   const settings = useApp((s) => s.settings);
   const autostart = useApp((s) => s.autostart);
@@ -73,7 +262,7 @@ export function Settings() {
         title="设置"
         desc={
           isAndroid
-            ? "连接行为与外观主题"
+            ? "内核版本、连接行为与外观主题"
             : "内核版本、开机自启与外观主题"
         }
       />
@@ -249,14 +438,7 @@ export function Settings() {
         </>
       )}
 
-      {isAndroid && (
-        <Card className="flex items-start gap-2.5 p-4 text-[12.5px] leading-relaxed text-muted">
-          <Info size={14} className="mt-0.5 shrink-0 text-brand" />
-          <span>
-            Android 版使用内置的 EasyTier 运行组件，无需选择或下载桌面版内核文件。
-          </span>
-        </Card>
-      )}
+      {isAndroid && <AndroidKernelCard />}
 
       <Card className="p-5">
         <div className="mb-3 flex items-center gap-2 text-[14px] font-medium text-body">

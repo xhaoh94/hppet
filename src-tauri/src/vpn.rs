@@ -36,6 +36,8 @@ struct StartPayload {
     text: String,
     #[serde(rename = "waitForIpMs")]
     wait_for_ip_ms: u64,
+    #[serde(rename = "kernelPath")]
+    kernel_path: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -63,7 +65,7 @@ fn plugin(app: &AppHandle) -> Result<tauri::State<'_, VpnHandle<Wry>>, String> {
         .ok_or_else(|| "VPN 插件尚未初始化".to_string())
 }
 
-pub fn start(app: &AppHandle, profile: &Profile) -> Result<(), String> {
+pub fn start(app: &AppHandle, profile: &Profile, kernel_path: Option<&str>) -> Result<(), String> {
     let prepared = prepare(profile)?;
     let handle = plugin(app)?;
     let payload = StartPayload {
@@ -77,6 +79,7 @@ pub fn start(app: &AppHandle, profile: &Profile) -> Result<(), String> {
         title: format!("hppet · {}", profile.name),
         text: "组网运行中".into(),
         wait_for_ip_ms: 30_000,
+        kernel_path: kernel_path.map(|path| path.to_string()),
     };
     let response: StartResponse = handle
         .handle
@@ -87,6 +90,15 @@ pub fn start(app: &AppHandle, profile: &Profile) -> Result<(), String> {
             .ipv4
             .unwrap_or_else(|| "安卓 VPN 启动失败".into()));
     }
+    Ok(())
+}
+
+pub fn restart(app: &AppHandle) -> Result<(), String> {
+    let handle = plugin(app)?;
+    let _: Value = handle
+        .handle
+        .run_mobile_plugin("restart", serde_json::json!({}))
+        .map_err(|e| format!("重启应用失败：{e:?}"))?;
     Ok(())
 }
 

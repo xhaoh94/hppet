@@ -1,7 +1,11 @@
 package com.ylk.hppet.vpn
 
 import android.app.Activity
+import android.content.Context
 import android.net.VpnService
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
 import android.util.Log
 import androidx.activity.result.ActivityResult
 import app.tauri.annotation.ActivityCallback
@@ -28,6 +32,7 @@ class StartVpnArgs {
     var title: String = "hppet"
     var text: String = "组网运行中"
     var waitForIpMs: Long = 10000
+    var kernelPath: String? = null
 }
 
 @TauriPlugin
@@ -69,6 +74,7 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         Thread {
             var coreStarted = false
             try {
+                EasyTierJNI.ensureLoaded(args.kernelPath)
                 val parseResult = EasyTierJNI.parseConfig(args.config)
                 if (parseResult != 0) {
                     throw RuntimeException(EasyTierJNI.getLastError() ?: "配置解析失败")
@@ -171,7 +177,11 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
             if (EasyTierVpnService.instance != null) {
                 EasyTierVpnService.stop(activity)
             }
-            val names = runCatching { EasyTierJNI.listInstances(20) }.getOrNull()
+            val names = if (EasyTierJNI.isLoaded()) {
+                runCatching { EasyTierJNI.listInstances(20) }.getOrNull()
+            } else {
+                null
+            }
             if (!names.isNullOrBlank()) {
                 runCatching {
                     val root = JSONObject(names)
@@ -200,6 +210,10 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun info(invoke: Invoke) {
         try {
+            if (!EasyTierJNI.isLoaded()) {
+                invoke.resolve(JSObject().put("info", "{}"))
+                return
+            }
             val raw = EasyTierJNI.collectNetworkInfos(20) ?: "{}"
             val result = JSObject()
             result.put("info", raw)
@@ -208,4 +222,20 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject(t.message ?: "读取组网信息失败")
         }
     }
+
+    @Command
+    fun restart(invoke: Invoke) {
+        try {
+            val context = activity.applicationContext
+            invoke.resolve(JSObject().put("ok", true))
+            Handler(Looper.getMainLooper()).postDelayed({
+                runCatching { EasyTierVpnService.stop(context) }
+                runCatching { activity.finishAffinity() }
+                Process.killProcess(Process.myPid())
+            }, 350)
+        } catch (t: Throwable) {
+            invoke.reject(t.message ?: "重启应用失败")
+        }
+    }
+
 }

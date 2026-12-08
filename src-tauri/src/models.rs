@@ -124,6 +124,8 @@ impl Default for Profile {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub core_path: String,
+    pub android_kernel_path: String,
+    pub android_kernel_version: String,
     pub auto_start: bool,
     pub auto_connect: bool,
     pub minimize_to_tray: bool,
@@ -137,6 +139,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             core_path: String::new(),
+            android_kernel_path: String::new(),
+            android_kernel_version: String::new(),
             auto_start: false,
             auto_connect: false,
             minimize_to_tray: true,
@@ -171,4 +175,5 @@ pub struct Bootstrap {
     pub status: EngineStatus,
     pub autostart: bool,
     pub elevated: bool,
+    pub android_builtin_version: String,
 }

@@ -58,6 +58,8 @@ export interface Profile {
 
 export interface Settings {
   corePath: string;
+  androidKernelPath: string;
+  androidKernelVersion: string;
   autoStart: boolean;
   autoConnect: boolean;
   minimizeToTray: boolean;
@@ -83,6 +85,7 @@ export interface Bootstrap {
   status: EngineStatus;
   autostart: boolean;
   elevated: boolean;
+  androidBuiltinVersion: string;
 }
 
 export interface MonitorItem {
@@ -126,7 +129,8 @@ export interface ExternalCore {
   hostname: string;
 }
 
-export interface KernelRelease {  tag: string;
+export interface KernelRelease {
+  tag: string;
   name: string;
   prerelease: boolean;
   channel: string;
@@ -135,6 +139,22 @@ export interface KernelRelease {  tag: string;
   assetSize: number;
   installed: boolean;
   localDir: string | null;
+}
+
+export interface AndroidKernelRelease {
+  tag: string;
+  version: string;
+  name: string;
+  prerelease: boolean;
+  publishedAt: string;
+  downloadUrl: string;
+  assetSize: number;
+  sha256: string;
+  ffiDownloadUrl: string | null;
+  ffiSha256: string | null;
+  ffiSize: number;
+  installed: boolean;
+  current: boolean;
 }
 
 export const emptyProfile = (): Profile => ({
@@ -210,4 +230,23 @@ export const api = {
   kernels: () => invoke<KernelRelease[]>("kernel_list"),
   downloadKernel: (tag: string, url: string) =>
     invoke<string>("kernel_download", { tag, url }),
+  androidKernels: () => invoke<AndroidKernelRelease[]>("android_kernel_list"),
+  installAndroidKernel: (
+    version: string,
+    url: string,
+    sha256: string,
+    ffiUrl: string | null,
+    ffiSha256: string | null,
+  ) =>
+    invoke<Settings>("android_kernel_install", {
+      version,
+      url,
+      sha256,
+      ffiUrl,
+      ffiSha256,
+    }),
+  useAndroidKernel: (version: string) =>
+    invoke<Settings>("android_kernel_use", { version }),
+  resetAndroidKernel: () => invoke<Settings>("android_kernel_reset"),
+  restartAndroid: () => invoke<void>("android_restart"),
 };

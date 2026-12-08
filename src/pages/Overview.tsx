@@ -50,6 +50,7 @@ export function Overview() {
   const selectedId = useApp((s) => s.selectedId);
   const status = useApp((s) => s.status);
   const settings = useApp((s) => s.settings);
+  const androidBuiltinVersion = useApp((s) => s.androidBuiltinVersion);
   const logs = useApp((s) => s.logs);
   const busy = useApp((s) => s.busy);
   const elevated = useApp((s) => s.elevated);
@@ -289,7 +290,7 @@ export function Overview() {
           label="内核"
           value={
             isAndroid
-              ? "内置"
+              ? settings.androidKernelVersion || `内置 ${androidBuiltinVersion}`
               : settings.corePath
                 ? settings.corePath.replace(/\\/g, "/").split("/").slice(-2, -1)[0] ?? "已选择"
                 : "未安装"
@@ -298,7 +299,9 @@ export function Overview() {
             running
               ? "内核运行中"
               : isAndroid
-                ? "应用内置组件"
+                ? settings.androidKernelVersion
+                  ? "已选择下载内核"
+                  : "应用内置组件"
                 : settings.corePath
                   ? "内核已就绪"
                   : "未配置内核"

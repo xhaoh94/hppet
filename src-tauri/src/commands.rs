@@ -67,6 +67,7 @@ pub fn app_bootstrap(app: AppHandle, state: State<'_, AppState>) -> Result<Boots
         status,
         autostart,
         elevated: elevate::is_elevated(),
+        android_builtin_version: kernel::ANDROID_BUILTIN_VERSION.to_string(),
     })
 }
 
@@ -446,6 +447,110 @@ pub async fn kernel_download(
     }
 
     Ok(path)
+}
+
+
+fn stop_engine_for_android_kernel(app: &AppHandle, state: &State<'_, AppState>) {
+    if let Ok(mut engine) = state.engine.lock() {
+        engine.stop(app, "切换 EasyTier 内核");
+    }
+    sync_tray_toggle(app, false);
+}
+
+#[tauri::command]
+pub async fn android_kernel_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<kernel::AndroidKernelRelease>, String> {
+    let (data_dir, current_version) = {
+        let s = state.store.lock().map_err(|_| "读取配置失败")?;
+        (s.dir.clone(), s.settings.android_kernel_version.clone())
+    };
+    kernel::list_android(&state.http, &data_dir, &current_version).await
+}
+
+#[tauri::command]
+pub async fn android_kernel_install(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+    url: String,
+    sha256: String,
+    ffi_url: Option<String>,
+    ffi_sha256: Option<String>,
+) -> Result<Settings, String> {
+    let data_dir = {
+        let s = state.store.lock().map_err(|_| "读取配置失败")?;
+        s.dir.clone()
+    };
+    let path = kernel::download_android(
+        &state.http,
+        &data_dir,
+        &version,
+        &url,
+        &sha256,
+        ffi_url.as_deref(),
+        ffi_sha256.as_deref(),
+    )
+    .await?;
+
+    stop_engine_for_android_kernel(&app, &state);
+
+    let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
+    s.settings.android_kernel_path = path;
+    s.settings.android_kernel_version = version;
+    s.save_settings();
+    Ok(s.settings.clone())
+}
+
+#[tauri::command]
+pub fn android_kernel_use(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    version: String,
+) -> Result<Settings, String> {
+    let path = {
+        let s = state.store.lock().map_err(|_| "读取配置失败")?;
+        kernel::installed_android_path(&s.dir, &version)
+    };
+    if !path.is_file() {
+        return Err(format!("{version} 尚未下载"));
+    }
+
+    stop_engine_for_android_kernel(&app, &state);
+
+    let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
+    s.settings.android_kernel_path = path.to_string_lossy().to_string();
+    s.settings.android_kernel_version = version;
+    s.save_settings();
+    Ok(s.settings.clone())
+}
+
+#[tauri::command]
+pub fn android_kernel_reset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Settings, String> {
+    stop_engine_for_android_kernel(&app, &state);
+
+    let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
+    s.settings.android_kernel_path.clear();
+    s.settings.android_kernel_version.clear();
+    s.save_settings();
+    Ok(s.settings.clone())
+}
+
+#[tauri::command]
+pub fn android_restart(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        stop_engine_for_android_kernel(&app, &state);
+        crate::vpn::restart(&app)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, &state);
+        Err("仅 Android 支持重启应用".into())
+    }
 }
 
 #[tauri::command]
