@@ -314,7 +314,7 @@ impl Engine {
 
         let args = build_args(profile);
         #[cfg(target_os = "linux")]
-        let mut cmd = if crate::elevate::is_elevated() {
+        let mut cmd = if crate::elevate::is_elevated() || profile.no_tun {
             Command::new(core_path)
         } else {
             // GUI 本身以普通用户运行，通过 pkexec 只提权 EasyTier 内核，
