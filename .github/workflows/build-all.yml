@@ -74,6 +74,27 @@ jobs:
           print(f"版本检查通过：{actual}")
           PY
 
+      - name: Check signing secrets
+        if: ${{ inputs.signed }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=()
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || missing+=("TAURI_SIGNING_PRIVATE_KEY")
+          [ -n "$ANDROID_KEYSTORE_BASE64" ] || missing+=("ANDROID_KEYSTORE_BASE64")
+          [ -n "$ANDROID_STORE_PASSWORD" ] || missing+=("ANDROID_STORE_PASSWORD")
+          [ -n "$ANDROID_KEY_ALIAS" ] || missing+=("ANDROID_KEY_ALIAS")
+          [ -n "$ANDROID_KEY_PASSWORD" ] || missing+=("ANDROID_KEY_PASSWORD")
+          if [ "${#missing[@]}" -ne 0 ]; then
+            printf '缺少签名 Secrets：%s\n' "${missing[*]}"
+            exit 1
+          fi
+          echo "签名 Secrets 已配置"
+
   windows:
     name: Windows x64
     needs: validate
@@ -222,6 +243,30 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci
+
+      - name: Configure Gradle mirrors
+        run: |
+          mkdir -p "$HOME/.gradle"
+          cat > "$HOME/.gradle/init.gradle" <<'EOF'
+          beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  maven { url = 'https://maven.aliyun.com/repository/gradle-plugin' }
+                  maven { url = 'https://maven.aliyun.com/repository/google' }
+                  maven { url = 'https://maven.aliyun.com/repository/public' }
+                  gradlePluginPortal()
+                  google()
+                  mavenCentral()
+              }
+          }
+          allprojects {
+              repositories {
+                  maven { url = 'https://maven.aliyun.com/repository/google' }
+                  maven { url = 'https://maven.aliyun.com/repository/public' }
+                  google()
+                  mavenCentral()
+              }
+          }
+          EOF
 
       - name: Remove unused bundled JNI libraries
         run: |
