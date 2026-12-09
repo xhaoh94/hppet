@@ -13,7 +13,7 @@
 
 ### 1.1 同步版本号
 
-发布版本使用 `x.y.z`（例如 `0.1.3`），以下文件必须一致：
+发布版本使用 `x.y.z`（例如 `0.1.0`），以下文件必须一致：
 
 - `package.json`
 - `package-lock.json`（顶层 `version` 字段）
@@ -101,7 +101,7 @@ Actions → Build All Platforms → Run workflow
 也可以使用 `gh`：
 
 ```bash
-gh workflow run build-all.yml -f signed=true -f version=0.1.3
+gh workflow run build-all.yml -f signed=true -f version=0.1.0
 gh run list --workflow=build-all.yml
 gh run watch <run-id>
 ```
@@ -121,14 +121,14 @@ gh run watch <run-id>
 ## 3. 下载并整理产物
 
 ```bash
-mkdir -p releases/app-v0.1.3
-gh run download <run-id> -D releases/app-v0.1.3
+mkdir -p releases/app-v0.1.0
+gh run download <run-id> -D releases/app-v0.1.0
 ```
 
 `gh run download` 会按 artifact 名创建子目录：
 
 ```text
-releases/app-v0.1.3/
+releases/app-v0.1.0/
   hppet-windows-x64/
   hppet-linux-x64/
   hppet-android/
@@ -137,11 +137,11 @@ releases/app-v0.1.3/
 先把子目录中的文件展平到发布目录：
 
 ```bash
-find releases/app-v0.1.3 -mindepth 2 -type f \
-  -exec cp {} releases/app-v0.1.3/ \;
-rm -rf releases/app-v0.1.3/hppet-windows-x64 \
-       releases/app-v0.1.3/hppet-linux-x64 \
-       releases/app-v0.1.3/hppet-android
+find releases/app-v0.1.0 -mindepth 2 -type f \
+  -exec cp {} releases/app-v0.1.0/ \;
+rm -rf releases/app-v0.1.0/hppet-windows-x64 \
+       releases/app-v0.1.0/hppet-linux-x64 \
+       releases/app-v0.1.0/hppet-android
 ```
 
 按客户端约定的文件名重命名：
@@ -157,7 +157,7 @@ rm -rf releases/app-v0.1.3/hppet-windows-x64 \
 生成校验文件：
 
 ```bash
-cd releases/app-v0.1.3
+cd releases/app-v0.1.0
 sha256sum hppet-* > SHA256SUMS.txt
 ```
 
@@ -179,24 +179,24 @@ sha256sum hppet-* > SHA256SUMS.txt
 先用 draft 创建 Release，确认资产无误后再发布：
 
 ```bash
-gh release create app-v0.1.3 \
-  --title "hppet v0.1.3" \
-  --notes "hppet v0.1.3" \
+gh release create app-v0.1.0 \
+  --title "hppet v0.1.0" \
+  --notes "hppet v0.1.0" \
   --draft \
-  releases/app-v0.1.3/*
+  releases/app-v0.1.0/*
 ```
 
 检查 Release 页面：
 
-- tag 为 `app-v0.1.3`
+- tag 为 `app-v0.1.0`
 - 资产文件名和客户端 updater 约定一致
 - `.sig` 与安装包成对存在
 - Android APK 未被 GitHub 自动压缩/改名
 
-如果使用上面的 `releases/app-v0.1.3/*` glob，创建前确认目录里只剩文件而不是 artifact 子目录。确认后发布：
+如果使用上面的 `releases/app-v0.1.0/*` glob，创建前确认目录里只剩文件而不是 artifact 子目录。确认后发布：
 
 ```bash
-gh release edit app-v0.1.3 --draft=false
+gh release edit app-v0.1.0 --draft=false
 ```
 
 也可以在 GitHub Release 页面点击 **Publish release**。
@@ -215,17 +215,17 @@ Release 发布后，把平台 URL 和 `.sig` 内容写入清单。示例：
 
 ```json
 {
-  "version": "0.1.3",
-  "notes": "hppet v0.1.3",
+  "version": "0.1.0",
+  "notes": "hppet v0.1.0",
   "pub_date": "2026-12-09T00:00:00Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "（hppet-windows-x64-setup.exe.sig 的完整内容）",
-      "url": "https://github.com/xhaoh94/hppet/releases/download/app-v0.1.3/hppet-windows-x64-setup.exe"
+      "url": "https://github.com/xhaoh94/hppet/releases/download/app-v0.1.0/hppet-windows-x64-setup.exe"
     },
     "linux-x86_64": {
       "signature": "（AppImage .sig 的完整内容）",
-      "url": "https://github.com/xhaoh94/hppet/releases/download/app-v0.1.3/hppet-linux-x86_64.AppImage"
+      "url": "https://github.com/xhaoh94/hppet/releases/download/app-v0.1.0/hppet-linux-x86_64.AppImage"
     }
   }
 }
@@ -235,7 +235,7 @@ Release 发布后，把平台 URL 和 `.sig` 内容写入清单。示例：
 
 ```bash
 git add updates/latest.json
-git commit -m "chore: update desktop updater manifest for v0.1.3"
+git commit -m "chore: update desktop updater manifest for v0.1.0"
 git push
 ```
 
@@ -268,7 +268,7 @@ FFI 仍由 `hppet_kernel` 的 **Build EasyTier FFI** workflow 独立发布为 `f
 - 必须替换资产时使用：
 
   ```bash
-  gh release upload app-v0.1.3 <file> --clobber
+  gh release upload app-v0.1.0 <file> --clobber
   ```
 
   替换后同步更新 `updates/latest.json` 的签名和校验值。
