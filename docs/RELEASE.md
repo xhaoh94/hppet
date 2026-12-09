@@ -28,7 +28,9 @@ cargo check --manifest-path src-tauri/Cargo.toml
 npm run build
 ```
 
-`src-tauri/gen/android/app/tauri.properties` 由 Tauri CLI 生成，不需要手工修改；Android 的 `versionCode` 会随应用版本递增。
+> **0.1.1 教训**：首次触发 CI 时 `validate` job 失败，就是因为只改了 `package.json` / `Cargo.toml` / `Cargo.lock`，漏了 `package-lock.json` 顶层 `version`。五个文件一个都不能少。
+
+`src-tauri/gen/android/app/tauri.properties` 不需要手工修改，也不需要提交（它在 `.gitignore` 中）：`tauri android build` 会从 `tauri.conf.json` 重新生成，`versionCode` 随版本号自动递增（0.1.0 → 1000，0.1.1 → 1001）。发布前用 `aapt dump badging <apk>` 确认最终 APK 的 versionCode/versionName 即可。
 
 ### 1.2 配置 GitHub Actions Secrets
 
@@ -118,23 +120,56 @@ gh run watch <run-id>
 
 `artifact` 默认保留 14 天，正式发布前请及时下载。
 
-## 3. 下载并整理产物
+构建成功（`gh run view <run-id>` 全部 ✓）后进入第 3 步。
+
+### 3.0 实战经验（0.1.1 发布验证）
+
+本机到 GitHub 的网络不稳定，`git push`、`gh run download`、直连下载都可能 TLS 超时，**所有网络操作都要带重试**：
 
 ```bash
-mkdir -p releases/app-v0.1.0
-gh run download <run-id> -D releases/app-v0.1.0
+# git push 重试直到成功
+for i in $(seq 1 8); do git push && break; sleep 10; done
 ```
 
-`gh run download` 会按 artifact 名创建子目录：
+`gh run download` 对 233MB 的 Linux artifact 经常超时（300 秒都下不完）。可靠替代方案是 API 直链下载：
 
-```text
-releases/app-v0.1.0/
-  hppet-windows-x64/
-  hppet-linux-x64/
-  hppet-android/
+```bash
+# 1. 列出 artifact 并拿直链（302 重定向到 Azure Blob）
+RUN_ID=<run-id>
+gh api "repos/xhaoh94/hppet/actions/runs/$RUN_ID/artifacts" \
+  --jq '.artifacts[] | "\(.name) \(.size_in_bytes)"'
+
+TOKEN=$(gh auth token)
+gh api "repos/xhaoh94/hppet/actions/runs/$RUN_ID/artifacts" \
+  --jq '.artifacts[] | select(.name=="hppet-linux-x64") | .archive_download_url' > /tmp/linux_url.txt
+
+# 2. 小 artifact（Windows/Android）单连接下载即可
+curl -sL --retry 5 --max-time 600 \
+  -H "Authorization: Bearer $TOKEN" -o android.zip "$(cat /tmp/android_url.txt)"
+unzip -o -q android.zip -d hppet-android
+
+# 3. 大 artifact（Linux）单连接只有 ~36KB/s，用 Range 分段并行下载
+LOC=$(curl -s -o /dev/null -D - -H "Authorization: Bearer $TOKEN" \
+  -H "Range: bytes=0-0" "$(cat /tmp/linux_url.txt)" \
+  | grep -i '^Location:' | sed 's/[Ll]ocation: //' | tr -d '\r')
+TOTAL=<artifact 大小，如 233799771>
+CHUNK=$(( (TOTAL + 7) / 8 ))
+for i in 0 1 2 3 4 5 6 7; do
+  START=$((i * CHUNK)); END=$((START + CHUNK - 1)); [ $END -ge $TOTAL ] && END=$((TOTAL - 1))
+  curl -s --max-time 1800 -H "Range: bytes=${START}-${END}" -o "part-$i" "$LOC" &
+done; wait
+cat part-* > linux.zip && rm -f part-*
+unzip -t linux.zip   # No errors detected 才算完整
+unzip -o -q linux.zip -d hppet-linux-x64
 ```
 
-先把子目录中的文件展平到发布目录：
+Windows / Android / Linux 三个 artifact 解压后都按 artifact 名分目录（`hppet-windows-x64/`、`hppet-linux-x64/`、`hppet-android/`），进入第 3.1 步展平。
+
+## 3. 下载并整理产物
+
+（下载方式见 3.0；本节以 `releases/app-v0.1.0/` 已展平为前提）
+
+### 3.1 展平产物
 
 ```bash
 find releases/app-v0.1.0 -mindepth 2 -type f \
@@ -159,6 +194,24 @@ rm -rf releases/app-v0.1.0/hppet-windows-x64 \
 ```bash
 cd releases/app-v0.1.0
 sha256sum hppet-* > SHA256SUMS.txt
+```
+
+### 3.2 验证 APK 签名（正式签名构建必须做）
+
+```bash
+export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"   # Git Bash
+APKSIGNER="$HOME/AppData/Local/Android/Sdk/build-tools/36.1.0/apksigner.bat"
+"$APKSIGNER" verify --print-certs hppet-android-arm64-release.apk
+```
+
+确认输出 `CN=hppet, OU=Release` 且 SHA-256 指纹与上一版一致（同一 keystore）。
+
+### 3.3 校验 updater 签名文件
+
+`.sig` 内容应为 Tauri 签名（base64，解码后含 `trusted comment: ... file:hppet...`），随安装包成对上传：
+
+```bash
+base64 -d hppet-windows-x64-setup.exe.sig | head -c 200
 ```
 
 ## 4. 发布前检查
@@ -231,12 +284,43 @@ Release 发布后，把平台 URL 和 `.sig` 内容写入清单。示例：
 }
 ```
 
-然后提交并推送：
+然后提交并推送（推送带重试）：
 
 ```bash
 git add updates/latest.json
-git commit -m "chore: update desktop updater manifest for v0.1.0"
-git push
+git commit -m "chore: publish desktop updater manifest for v0.1.1"
+for i in $(seq 1 8); do git push && break; sleep 10; done
+```
+
+推送后验证线上生效：
+
+```bash
+curl -sL https://raw.githubusercontent.com/xhaoh94/hppet/main/updates/latest.json | head -8
+gh release list --limit 2   # 新版本应为 Latest
+```
+
+建议用脚本从 `.sig` 文件直接生成清单，避免手抄出错：
+
+```bash
+node -e '
+const fs = require("fs");
+const b64 = (p) => fs.readFileSync(p, "utf8").trim();
+fs.writeFileSync("updates/latest.json", JSON.stringify({
+  version: "0.1.1",
+  notes: "hppet v0.1.1",
+  pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+  platforms: {
+    "windows-x86_64": {
+      signature: b64("releases/app-v0.1.1/hppet-windows-x64-setup.exe.sig"),
+      url: "https://github.com/xhaoh94/hppet/releases/download/app-v0.1.1/hppet-windows-x64-setup.exe",
+    },
+    "linux-x86_64": {
+      signature: b64("releases/app-v0.1.1/hppet-linux-x86_64.AppImage.sig"),
+      url: "https://github.com/xhaoh94/hppet/releases/download/app-v0.1.1/hppet-linux-x86_64.AppImage",
+    },
+  },
+}, null, 2) + "\n");
+'
 ```
 
 注意顺序：**先发布 Release，再更新 `updates/latest.json`**。如果清单先指向 draft/不存在资产，客户端会检查失败。
