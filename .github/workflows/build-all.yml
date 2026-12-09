@@ -298,8 +298,22 @@ jobs:
       - name: Build test APKs
         if: ${{ !inputs.signed }}
         run: |
-          npx tauri android build --apk --target aarch64 --ci
-          npx tauri android build --apk --target x86_64 --ci
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/hppet-apks"
+          mkdir -p "$RUNNER_TEMP/hppet-apks"
+
+          build_target() {
+            target="$1"
+            output="$2"
+            rm -rf src-tauri/gen/android/app/build/outputs/apk
+            npx tauri android build --apk --target "$target" --ci
+            apk="$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*.apk' -type f | head -n 1)"
+            test -n "$apk"
+            cp "$apk" "$RUNNER_TEMP/hppet-apks/$output"
+          }
+
+          build_target aarch64 hppet-android-arm64-release.apk
+          build_target x86_64 hppet-android-x86_64-release.apk
 
       - name: Build signed APKs
         if: ${{ inputs.signed }}
@@ -309,14 +323,28 @@ jobs:
           HPPET_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           HPPET_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          npx tauri android build --apk --target aarch64 --ci
-          npx tauri android build --apk --target x86_64 --ci
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/hppet-apks"
+          mkdir -p "$RUNNER_TEMP/hppet-apks"
+
+          build_target() {
+            target="$1"
+            output="$2"
+            rm -rf src-tauri/gen/android/app/build/outputs/apk
+            npx tauri android build --apk --target "$target" --ci
+            apk="$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*.apk' -type f | head -n 1)"
+            test -n "$apk"
+            cp "$apk" "$RUNNER_TEMP/hppet-apks/$output"
+          }
+
+          build_target aarch64 hppet-android-arm64-release.apk
+          build_target x86_64 hppet-android-x86_64-release.apk
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:
           name: hppet-android
-          path: src-tauri/gen/android/app/build/outputs/apk/*/release/*.apk
+          path: ${{ runner.temp }}/hppet-apks/*.apk
           if-no-files-found: error
           retention-days: 14
 
