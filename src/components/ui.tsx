@@ -1,7 +1,18 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type TextareaHTMLAttributes,
+} from "react";
+import { createPortal } from "react-dom";
 import { Check as CheckIcon, Loader2 } from "lucide-react";
 
-import { cn } from "../lib/utils";
+import { cn, isAndroid } from "../lib/utils";
 
 type Variant = "primary" | "outline" | "ghost" | "danger";
 
@@ -167,13 +178,92 @@ export function Check({
 }
 
 export function Hint({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    above: boolean;
+  } | null>(null);
+  const anchorRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (anchorRef.current?.contains(event.target as Node)) return;
+      setOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
+
+  const toggle = (element: HTMLElement) => {
+    const rect = element.getBoundingClientRect();
+    const width = Math.min(240, window.innerWidth - 24);
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+    const above = rect.bottom + 96 > window.innerHeight;
+    setPosition({
+      left,
+      top: above ? rect.top - 8 : rect.bottom + 8,
+      width,
+      above,
+    });
+    setOpen((value) => !value);
+  };
+
+  const hintClass =
+    "grid h-[13px] w-[13px] shrink-0 select-none place-items-center rounded-full border border-muted/45 text-[9px] leading-none text-muted";
+
+  if (!isAndroid) {
+    return (
+      <span title={text} className={hintClass}>
+        ?
+      </span>
+    );
+  }
+
   return (
-    <span
-      title={text}
-      className="grid h-[13px] w-[13px] shrink-0 cursor-help select-none place-items-center rounded-full border border-muted/45 text-[9px] leading-none text-muted"
-    >
-      ?
-    </span>
+    <>
+      <span
+        ref={anchorRef}
+        role="button"
+        tabIndex={0}
+        aria-label="查看说明"
+        onClick={(event: ReactMouseEvent<HTMLSpanElement>) => {
+          event.preventDefault();
+          event.stopPropagation();
+          toggle(event.currentTarget);
+        }}
+        onKeyDown={(event: ReactKeyboardEvent<HTMLSpanElement>) => {
+          event.stopPropagation();
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            toggle(event.currentTarget);
+          }
+        }}
+        className={cn(hintClass, "cursor-pointer")}
+      >
+        ?
+      </span>
+      {open &&
+        position &&
+        createPortal(
+          <div
+            role="tooltip"
+            className="fixed z-[80] rounded-lg border border-line bg-panel px-3 py-2 text-[12px] leading-relaxed text-dim shadow-2xl"
+            style={{
+              left: position.left,
+              top: position.top,
+              width: position.width,
+              transform: position.above ? "translateY(-100%)" : undefined,
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            {text}
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }
 

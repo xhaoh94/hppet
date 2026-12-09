@@ -507,6 +507,7 @@ pub fn peers(app: &AppHandle) -> Result<Vec<PeerInfo>, String> {
     if let Some(node) = info.get("my_node_info") {
         let ipv4 = json_ipv4(node.get("virtual_ipv4"));
         out.push(PeerInfo {
+            id: json_id(node.get("peer_id")),
             cidr: json_cidr(node.get("virtual_ipv4")),
             ipv4,
             hostname: json_str(node, "hostname"),
@@ -533,6 +534,7 @@ pub fn peers(app: &AppHandle) -> Result<Vec<PeerInfo>, String> {
             let cost = json_u64(route.get("cost"));
             let (lat_ms, loss_rate, rx_bytes, tx_bytes, tunnel_proto) = peer_stats(peer);
             out.push(PeerInfo {
+                id: json_id(route.get("peer_id").or_else(|| peer.get("peer_id"))),
                 cidr: json_cidr(route.get("ipv4_addr")),
                 ipv4,
                 hostname,
@@ -563,6 +565,15 @@ fn json_str(value: &Value, key: &str) -> String {
         .and_then(|v| v.as_str())
         .unwrap_or_default()
         .to_string()
+}
+
+fn json_id(value: Option<&Value>) -> String {
+    let id = json_u64(value);
+    if id == 0 {
+        String::new()
+    } else {
+        id.to_string()
+    }
 }
 
 fn json_u64(value: Option<&Value>) -> u64 {

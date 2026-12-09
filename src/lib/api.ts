@@ -132,6 +132,7 @@ export interface MonitorGroup {
 }
 
 export interface PeerInfo {
+  id: string;
   ipv4: string;
   cidr: string;
   hostname: string;
@@ -222,8 +223,8 @@ export const emptyProfile = (): Profile => ({
   disableQuicInput: false,
   useSmoltcp: false,
   latencyFirst: false,
-  multiThread: false,
-  privateMode: false,
+  multiThread: true,
+  privateMode: true,
   disableEncryption: false,
   enableExitNode: false,
   relayAllPeerRpc: false,

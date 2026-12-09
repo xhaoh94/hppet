@@ -203,7 +203,7 @@ interface State {
   killExternal: () => Promise<void>;
   toggleConnection: () => Promise<void>;
   startProfile: (id: string) => Promise<void>;
-  saveProfile: (profile: Profile) => Promise<void>;
+  saveProfile: (profile: Profile) => Promise<boolean>;
   deleteProfile: (id: string) => Promise<void>;
   updateSettings: (patch: Partial<Settings>) => Promise<void>;
   toggleAutostart: () => Promise<void>;
@@ -283,6 +283,14 @@ export const useApp = create<State>()((set, get) => ({
       if (!boot.status.running) {
         get().loadExternal();
       }
+      const autoId = boot.settings.lastProfileId ?? boot.profiles[0]?.id ?? null;
+      const coreReady = isAndroid
+        ? boot.settings.androidKernelVersion.length > 0
+        : boot.settings.corePath.length > 0;
+      if (boot.settings.autoConnect && autoId && coreReady && !boot.status.running) {
+        void get().refreshStatus();
+        void get().startProfile(autoId);
+      }
     } catch (err) {
       set({ ready: true });
       get().notify("err", String(err));
@@ -360,6 +368,8 @@ export const useApp = create<State>()((set, get) => ({
         selectedId: id,
         settings: { ...s.settings, lastProfileId: id },
       }));
+      // 立即再拉一次最新状态刷新界面，之后交给前台轮询
+      await get().refreshStatus();
       get().notify("ok", "内核已启动");
     } catch (err) {
       get().notify("err", String(err));
@@ -391,6 +401,7 @@ export const useApp = create<State>()((set, get) => ({
           lastProfileId: selectedId,
         },
       }));
+      await get().refreshStatus();
       get().notify("ok", "内核已启动");
     } catch (err) {
       get().notify("err", String(err));
@@ -414,8 +425,10 @@ export const useApp = create<State>()((set, get) => ({
           : s.settings,
       }));
       get().notify("ok", isNew ? "配置已创建" : "配置已保存");
+      return true;
     } catch (err) {
       get().notify("err", String(err));
+      return false;
     }
   },
 

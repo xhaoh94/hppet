@@ -56,6 +56,33 @@ function isBlank(value: string) {
   return !value || value === "-";
 }
 
+/** tcp://host:port → host:port；无法去掉 scheme 时原样返回 */
+function cleanServerAddr(addr: string) {
+  const cleaned = addr.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  return cleaned.length > 0 ? cleaned : addr.trim();
+}
+
+/** 配置里的初始节点（服务器地址），按顺序分配给没有虚拟 IP 的节点 */
+function useServerAddrByPeer(peers: PeerInfo[], serverAddrs?: string[]) {
+  return useMemo(() => {
+    const addrs = (serverAddrs ?? []).map((a) => a.trim()).filter(Boolean);
+    if (addrs.length === 0) return new Map<string, string>();
+    const map = new Map<string, string>();
+    let index = 0;
+    for (const peer of peers) {
+      if (!isBlank(peer.ipv4)) continue;
+      const addr = addrs[index++];
+      if (!addr) break;
+      map.set(peerAddrKey(peer), cleanServerAddr(addr));
+    }
+    return map;
+  }, [peers, serverAddrs]);
+}
+
+function peerAddrKey(peer: PeerInfo) {
+  return peer.id || peer.hostname || "";
+}
+
 function latencyClass(value: string) {
   const ms = Number.parseFloat(value);
   if (!Number.isFinite(ms)) return "text-muted";
@@ -68,14 +95,32 @@ function Dash() {
   return <span className="text-muted/60">—</span>;
 }
 
-function renderCell(peer: PeerInfo, key: keyof PeerInfo) {
+function renderCell(
+  peer: PeerInfo,
+  key: keyof PeerInfo,
+  serverAddrMap: Map<string, string>,
+) {
   switch (key) {
     case "ipv4":
-      return isBlank(peer.ipv4) ? (
-        <Dash />
-      ) : (
-        <span className="font-mono tabular-nums">{peer.ipv4}</span>
-      );
+      if (!isBlank(peer.ipv4)) {
+        return <span className="font-mono tabular-nums">{peer.ipv4}</span>;
+      }
+      const serverAddr = serverAddrMap.get(peerAddrKey(peer));
+      if (serverAddr) {
+        return (
+          <span className="font-mono text-[11px] text-brand" title="服务器节点地址">
+            {serverAddr}
+          </span>
+        );
+      }
+      if (!isBlank(peer.id)) {
+        return (
+          <span className="font-mono text-[11px] text-muted" title="节点 ID">
+            #{peer.id}
+          </span>
+        );
+      }
+      return <Dash />;
     case "tunnelProto":
       return isBlank(peer.tunnelProto) ? (
         <Dash />
@@ -160,6 +205,7 @@ interface Props {
   onResetColumns: () => void;
   onToggleHideServers: (next: boolean) => void;
   onRefresh: () => void;
+  serverAddrs?: string[];
 }
 
 export function PeerTable({
@@ -175,6 +221,7 @@ export function PeerTable({
   onResetColumns,
   onToggleHideServers,
   onRefresh,
+  serverAddrs,
 }: Props) {
   const [open, setOpen] = useState(false);
 
@@ -204,6 +251,8 @@ export function PeerTable({
       ),
     [listed],
   );
+
+  const serverAddrByPeer = useServerAddrByPeer(sorted, serverAddrs);
 
   return (
     <Card className="relative">
@@ -268,7 +317,7 @@ export function PeerTable({
             <div className="flex items-center justify-between px-2 py-1">
               <span className="text-[11.5px] font-medium text-muted">显示列</span>
               <span className="font-mono text-[11px] text-muted/70">
-                {columns.length}/{MENU_COLUMNS.length}
+                {`${MENU_COLUMNS.filter((column) => columns.includes(column.key)).length}/${MENU_COLUMNS.length}`}
               </span>
             </div>
 
@@ -381,10 +430,27 @@ export function PeerTable({
                 {showAddress && (
                   <div
                     className="mt-1 truncate font-mono text-[12px] text-dim"
-                    title={peer.ipv4}
+                    title={
+                      isBlank(peer.ipv4)
+                        ? serverAddrByPeer.get(peerAddrKey(peer)) ||
+                          (isBlank(peer.id)
+                            ? "未分配地址"
+                            : `节点 ID ${peer.id}`)
+                        : peer.ipv4
+                    }
                   >
                     {isBlank(peer.ipv4) ? (
-                      <span className="font-sans text-[11.5px] text-muted/60">未分配地址</span>
+                      serverAddrByPeer.get(peerAddrKey(peer)) ? (
+                        <span className="font-mono text-[11.5px] text-brand">
+                          {serverAddrByPeer.get(peerAddrKey(peer))}
+                        </span>
+                      ) : isBlank(peer.id) ? (
+                        <span className="font-sans text-[11.5px] text-muted/60">未分配地址</span>
+                      ) : (
+                        <span className="font-sans text-[11.5px] text-muted/70">
+                          节点 ID <span className="font-mono">{peer.id}</span>
+                        </span>
+                      )
                     ) : (
                       peer.ipv4
                     )}
@@ -399,7 +465,7 @@ export function PeerTable({
                         className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md bg-hover px-1.5 py-[2px] text-[11.5px] text-body"
                       >
                         <span className="shrink-0 text-[11px] text-muted">{field.label}</span>
-                        <span className="min-w-0 truncate">{renderCell(peer, field.key)}</span>
+                        <span className="min-w-0 truncate">{renderCell(peer, field.key, serverAddrByPeer)}</span>
                       </span>
                     ))}
                   </div>

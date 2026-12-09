@@ -340,6 +340,7 @@ export function Overview() {
         onResetColumns={() =>
           updateSettings({ peerColumns: DEFAULT_PEER_COLUMNS })
         }
+        serverAddrs={profile?.peers ?? []}
       />
 
       <Card className="overflow-hidden">

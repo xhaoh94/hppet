@@ -485,6 +485,7 @@ pub async fn fetch_monitor_nodes(
 #[derive(serde::Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PeerInfo {
+    pub id: String,
     pub ipv4: String,
     pub cidr: String,
     pub hostname: String,
@@ -584,6 +585,7 @@ fn fetch_peers_desktop(state: &AppState) -> Result<Vec<PeerInfo>, String> {
     Ok(list
         .iter()
         .map(|item| PeerInfo {
+            id: text_field(item, "id"),
             ipv4: text_field(item, "ipv4"),
             cidr: text_field(item, "cidr"),
             hostname: text_field(item, "hostname"),

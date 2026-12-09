@@ -8,7 +8,6 @@ import {
   Layers,
   Monitor,
   Network,
-  Pencil,
   Plus,
   Radio,
   Save,
@@ -18,7 +17,6 @@ import {
   Trash2,
   Waypoints,
   Wifi,
-  X,
 } from "lucide-react";
 
 import {
@@ -118,6 +116,7 @@ export function Profiles() {
   const selectedId = useApp((s) => s.selectedId);
   const select = useApp((s) => s.select);
   const saveProfile = useApp((s) => s.saveProfile);
+  const startProfile = useApp((s) => s.startProfile);
   const deleteProfile = useApp((s) => s.deleteProfile);
   const updateSettings = useApp((s) => s.updateSettings);
   const settings = useApp((s) => s.settings);
@@ -163,6 +162,10 @@ export function Profiles() {
   const [creating, setCreating] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
+  const [restartPrompt, setRestartPrompt] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -184,6 +187,26 @@ export function Profiles() {
 
   const flag = (key: BoolKey) => (next: boolean) =>
     patch({ [key]: next } as Partial<Profile>);
+
+  const updatePeer = (index: number, value: string) =>
+    setDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            peers: prev.peers.map((peer, i) => (i === index ? value : peer)),
+          }
+        : prev,
+    );
+
+  const removePeer = (index: number) =>
+    setDraft((prev) =>
+      prev
+        ? { ...prev, peers: prev.peers.filter((_, i) => i !== index) }
+        : prev,
+    );
+
+  const addPeer = () =>
+    setDraft((prev) => (prev ? { ...prev, peers: [...prev.peers, ""] } : prev));
 
   const startCreate = () => {
     setCreating(true);
@@ -217,7 +240,7 @@ export function Profiles() {
         right={
           <div className="flex items-center gap-2">
             <Button
-              variant={isAndroid ? "outline" : "ghost"}
+              variant="outline"
               size="sm"
               icon={<Download size={14} />}
               onClick={exportAll}
@@ -226,7 +249,7 @@ export function Profiles() {
               导出
             </Button>
             <Button
-              variant={isAndroid ? "outline" : "ghost"}
+              variant="outline"
               size="sm"
               icon={<Upload size={14} />}
               onClick={importAll}
@@ -254,16 +277,13 @@ export function Profiles() {
             className={cn(
               isAndroid
                 ? "flex flex-col gap-2"
-                : "grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3",
+                : "grid grid-cols-1 gap-3 md:grid-cols-3",
             )}
           >
             {profiles.map((profile) => {
               const active = profile.id === selectedId;
               const running = profile.id === runningId;
-              const activate = () => {
-                if (isAndroid) openEditor(profile);
-                else select(profile.id);
-              };
+              const activate = () => openEditor(profile);
               return (
                 <div
                   key={profile.id}
@@ -278,29 +298,14 @@ export function Profiles() {
                     }
                   }}
                   className={cn(
-                    "group relative cursor-pointer rounded-xl border text-left outline-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-brand/35",
+                    "relative cursor-pointer rounded-xl border text-left outline-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-brand/35",
                     isAndroid ? "px-3.5 py-3" : "px-4 py-3.5",
                     active
                       ? "border-brand/40 bg-brand/[0.07] shadow-sm"
                       : "border-line bg-card hover:-translate-y-0.5 hover:border-line/90 hover:bg-card-hover hover:shadow-lg hover:shadow-black/10",
                   )}
                 >
-                  {!isAndroid && (
-                    <button
-                      type="button"
-                      aria-label={`编辑 ${profile.name || "配置"}`}
-                      title="编辑配置"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openEditor(profile);
-                      }}
-                      className="absolute right-2.5 top-2.5 rounded-md p-1.5 text-muted opacity-0 transition-all hover:bg-hover hover:text-body focus-visible:opacity-100 group-hover:opacity-100"
-                    >
-                      <Pencil size={13} />
-                    </button>
-                  )}
-
-                  <div className={cn("flex items-start gap-2.5", !isAndroid && "pr-6")}>
+                  <div className={cn("flex items-start gap-2.5")}>
                     {!isAndroid && (
                       <div
                         className={cn(
@@ -375,21 +380,20 @@ export function Profiles() {
           className={cn(
             "fixed inset-0 z-50 flex bg-black/55 backdrop-blur-sm",
             isAndroid
-              ? "items-end justify-center p-0 sm:items-center sm:p-6"
+              ? "items-center justify-center p-3 pb-[max(12px,env(safe-area-inset-bottom))]"
               : "items-center justify-center p-4 md:p-6",
           )}
         >
           <div
-            ref={formRef}
             className={cn(
-              "w-full overflow-y-auto bg-ink/95 shadow-2xl",
+              "flex w-full flex-col overflow-hidden bg-ink/95 shadow-2xl",
               isAndroid
-                ? "max-h-[92dvh] rounded-t-2xl p-3 sm:max-w-2xl sm:rounded-2xl"
+                ? "max-h-[88dvh] max-w-2xl rounded-2xl p-3"
                 : "max-h-[88vh] max-w-4xl rounded-2xl border border-line/80 p-5",
             )}
           >
-            <div className="animate-rise">
-              <div className="mb-4 flex items-center justify-between">
+            <div className="animate-rise flex min-h-0 flex-1 flex-col">
+              <div className="mb-3 flex shrink-0 items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Server size={15} className="text-brand" />
                   <span className="text-[14px] font-medium text-body">
@@ -406,18 +410,14 @@ export function Profiles() {
                       onChange={(next) => next && updateSettings({ lastProfileId: draft.id })}
                     />
                   </label>
-                  <button
-                    type="button"
-                    aria-label="关闭"
-                    onClick={closeEditor}
-                    className="rounded-md p-1 text-muted transition-colors hover:bg-hover hover:text-body"
-                  >
-                    <X size={17} />
-                  </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 md:grid-cols-2">
+              <div
+                ref={formRef}
+                className="min-h-0 flex-1 overflow-y-auto pr-1"
+              >
+                <div className="grid grid-cols-1 gap-x-4 gap-y-3.5 md:grid-cols-2">
                 <Field label="配置名称">
                   <Input
                     value={draft.name}
@@ -493,14 +493,40 @@ export function Profiles() {
                   )}
                 </div>
 
-                <Field label="初始节点 peers" hint="每行一个" className="col-span-full">
-                  <Textarea
-                    rows={3}
-                    value={draft.peers.join("\n")}
-                    placeholder={"tcp://1.2.3.4:11010\nwss://example.com"}
-                    onChange={(e) => patch({ peers: toLines(e.target.value) })}
-                  />
-                </Field>
+                <div className="col-span-full">
+                  <div className="mb-1.5 flex items-center justify-between text-[12.5px] font-medium text-dim">
+                    <span>初始节点 peers</span>
+                    <span className="text-[11.5px] font-normal text-muted">可选</span>
+                  </div>
+                  <div className="space-y-2">
+                    {draft.peers.map((peer, index) => (
+                      <div key={index} className="flex items-center gap-2">
+                        <Input
+                          value={peer}
+                          placeholder="tcp://1.2.3.4:11010"
+                          onChange={(e) => updatePeer(index, e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          aria-label={`删除节点 ${index + 1}`}
+                          onClick={() => removePeer(index)}
+                          className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-line bg-ink/60 text-muted transition-colors hover:border-danger/30 hover:bg-danger/10 hover:text-danger"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      icon={<Plus size={13} />}
+                      onClick={addPeer}
+                    >
+                      添加节点
+                    </Button>
+                  </div>
+                </div>
 
                 <Section title="本机信息" icon={Monitor} open>
                   <Grid3>
@@ -651,7 +677,7 @@ export function Profiles() {
                       checked={draft.multiThread}
                       onChange={flag("multiThread")}
                       label="启用多线程"
-                      hint="默认单线程运行，多线程可提高吞吐"
+                      hint="多线程可提高吞吐，默认开启"
                     />
                     <Check
                       checked={draft.privateMode}
@@ -804,9 +830,10 @@ export function Profiles() {
                     />
                   </Field>
                 )}
+                </div>
               </div>
 
-              <div className="mt-5 flex items-center justify-between gap-2 border-t border-line/70 pt-4">
+              <div className="mt-3 flex shrink-0 items-center justify-between gap-2 border-t border-line/70 pt-3">
                 <Button
                   variant="danger"
                   size="sm"
@@ -834,8 +861,22 @@ export function Profiles() {
                         useApp.getState().notify("err", "网络名称不能为空");
                         return;
                       }
-                      await saveProfile(draft);
+                      const profile: Profile = {
+                        ...draft,
+                        peers: draft.peers.map((peer) => peer.trim()).filter(Boolean),
+                      };
+                      const saved = await saveProfile(profile);
+                      if (!saved) return;
+                      const state = useApp.getState();
+                      const savedId = profile.id || state.selectedId;
+                      const shouldRestart =
+                        !!savedId &&
+                        state.status.running &&
+                        state.status.profileId === savedId;
                       closeEditor();
+                      if (shouldRestart && savedId) {
+                        setRestartPrompt({ id: savedId, name: profile.name });
+                      }
                     }}
                   >
                     {isNew ? "创建配置" : "保存修改"}
@@ -844,6 +885,37 @@ export function Profiles() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {restartPrompt && (
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-black/55 p-4 backdrop-blur-sm">
+          <Card className="w-full max-w-sm p-5">
+            <div className="text-[14px] font-medium text-body">重启组网？</div>
+            <p className="mt-2 text-[12.5px] leading-relaxed text-muted">
+              配置「{restartPrompt.name}」正在运行，保存的修改需要重启组网后生效。
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setRestartPrompt(null)}
+              >
+                稍后
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  const id = restartPrompt.id;
+                  setRestartPrompt(null);
+                  void startProfile(id);
+                }}
+              >
+                重启组网
+              </Button>
+            </div>
+          </Card>
         </div>
       )}
     </div>
