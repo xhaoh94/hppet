@@ -1,0 +1,291 @@
+name: Build All Platforms
+
+# 只手动触发，只上传构建产物，不会创建 GitHub Release。
+# 正式发布前请阅读 docs/RELEASE.md；发布动作必须由维护者明确确认。
+
+on:
+  workflow_dispatch:
+    inputs:
+      signed:
+        description: "使用正式签名（Android release keystore + Tauri updater 私钥）"
+        required: true
+        type: boolean
+        default: false
+      version:
+        description: "可选：校验版本号，例如 0.1.3；留空则使用仓库当前版本"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-all-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check version consistency
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+
+          expected = os.environ.get("EXPECTED_VERSION", "").strip()
+          pkg = json.load(open("package.json", encoding="utf-8"))
+          lock_json = json.load(open("package-lock.json", encoding="utf-8"))
+          conf = json.load(open("src-tauri/tauri.conf.json", encoding="utf-8"))
+          cargo = open("src-tauri/Cargo.toml", encoding="utf-8").read()
+          lock = open("src-tauri/Cargo.lock", encoding="utf-8").read()
+
+          cargo_version = re.search(r'^version\s*=\s*"([^"]+)"', cargo, re.MULTILINE).group(1)
+          lock_match = re.search(r'name = "hppet"\s*\nversion = "([^"]+)"', lock)
+          if not lock_match:
+              raise SystemExit("Cargo.lock 中找不到 hppet 的版本")
+          lock_version = lock_match.group(1)
+
+          versions = {
+              "package.json": pkg["version"],
+              "package-lock.json": lock_json.get("version"),
+              "tauri.conf.json": conf["version"],
+              "Cargo.toml": cargo_version,
+              "Cargo.lock": lock_version,
+          }
+          print("版本信息：")
+          for name, value in versions.items():
+              print(f"  {name}: {value}")
+
+          if len(set(versions.values())) != 1:
+              raise SystemExit("版本号不一致，请先同步 package.json / Cargo.toml / Cargo.lock / tauri.conf.json")
+
+          actual = pkg["version"]
+          if expected and actual != expected:
+              raise SystemExit(f"输入版本 {expected} 与仓库版本 {actual} 不一致")
+
+          print(f"版本检查通过：{actual}")
+          PY
+
+  windows:
+    name: Windows x64
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build test installer (no updater signature)
+        if: ${{ !inputs.signed }}
+        run: npx tauri build --bundles nsis --ci --config ci/tauri-no-updater.conf.json
+
+      - name: Build signed installer
+        if: ${{ inputs.signed }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles nsis --ci
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hppet-windows-x64
+          path: src-tauri/target/release/bundle/nsis/*
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    name: Linux x64
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev patchelf
+          # Ubuntu 24.04 使用 libfuse2t64；较旧镜像可能仍是 libfuse2。
+          sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2 || true
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build test packages (no updater signature)
+        if: ${{ !inputs.signed }}
+        run: npx tauri build --bundles deb,appimage --ci --config ci/tauri-no-updater.conf.json
+
+      - name: Build signed packages
+        if: ${{ inputs.signed }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles deb,appimage --ci
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hppet-linux-x64
+          path: |
+            src-tauri/target/release/bundle/deb/*
+            src-tauri/target/release/bundle/appimage/*
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Android arm64 + x86_64
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-37" \
+            "build-tools;37.0.0" \
+            "ndk;27.2.12479018"
+          NDK_ROOT="$SDK_ROOT/ndk/27.2.12479018"
+          echo "ANDROID_NDK_HOME=$NDK_ROOT" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$NDK_ROOT" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Remove unused bundled JNI libraries
+        run: |
+          # 应用运行时从 hppet_kernel 的 kernel-v* Release 下载 JNI；APK 不再内置这两个大文件。
+          rm -rf src-tauri/gen/android/app/src/main/jniLibs/*
+
+      - name: Generate test debug keystore
+        if: ${{ !inputs.signed }}
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA -keysize 2048 -validity 10000
+          fi
+
+      - name: Prepare release keystore
+        if: ${{ inputs.signed }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/android-signing"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android-signing/release.keystore"
+          test -s "$RUNNER_TEMP/android-signing/release.keystore"
+
+      - name: Build test APKs
+        if: ${{ !inputs.signed }}
+        run: |
+          npx tauri android build --apk --target aarch64 --ci
+          npx tauri android build --apk --target x86_64 --ci
+
+      - name: Build signed APKs
+        if: ${{ inputs.signed }}
+        env:
+          HPPET_ANDROID_KEYSTORE: ${{ runner.temp }}/android-signing/release.keystore
+          HPPET_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          HPPET_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          HPPET_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          npx tauri android build --apk --target aarch64 --ci
+          npx tauri android build --apk --target x86_64 --ci
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hppet-android
+          path: src-tauri/gen/android/app/build/outputs/apk/*/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  summary:
+    name: Build summary
+    needs: [validate, windows, linux, android]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Write summary
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ## 构建完成
+
+          - Windows x64：NSIS 安装包
+          - Linux x64：deb + AppImage
+          - Android：arm64-v8a + x86_64 APK
+
+          本 workflow **只构建并上传 artifact，不会创建 GitHub Release**。
+          正式发布、资产重命名、`updates/latest.json` 更新和签名校验请按
+          `docs/RELEASE.md` 手动执行。
+          EOF

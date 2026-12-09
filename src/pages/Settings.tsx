@@ -8,6 +8,7 @@ import {
   FolderOpen,
   FolderSearch,
   Info,
+  Paintbrush,
   Palette,
   Power,
   RefreshCw,
@@ -24,12 +25,12 @@ import {
   Spinner,
   Switch,
 } from "../components/ui";
+import { ACCENT_PRESETS } from "../lib/accent";
 import { cn, formatBytes, formatDate, isAndroid, isLinux, isWindows } from "../lib/utils";
 import { useApp } from "../store/useApp";
 
 function AndroidKernelCard() {
   const settings = useApp((s) => s.settings);
-  const builtinVersion = useApp((s) => s.androidBuiltinVersion);
   const kernels = useApp((s) => s.androidKernels);
   const loading = useApp((s) => s.androidKernelsLoading);
   const downloading = useApp((s) => s.androidDownloading);
@@ -37,13 +38,16 @@ function AndroidKernelCard() {
   const loadKernels = useApp((s) => s.loadAndroidKernels);
   const installKernel = useApp((s) => s.installAndroidKernel);
   const useKernel = useApp((s) => s.useAndroidKernel);
-  const resetKernel = useApp((s) => s.resetAndroidKernel);
   const restartAndroid = useApp((s) => s.restartAndroid);
   const [open, setOpen] = useState(false);
+  const [channel, setChannel] = useState<"stable" | "preview">("stable");
 
-  const currentLabel = settings.androidKernelVersion
-    ? settings.androidKernelVersion
-    : `内置 ${builtinVersion}`;
+  const filtered = useMemo(
+    () => kernels.filter((kernel) => kernel.channel === channel),
+    [kernels, channel],
+  );
+
+  const currentLabel = settings.androidKernelVersion || "未选择";
 
   const toggle = () => {
     const next = !open;
@@ -56,18 +60,13 @@ function AndroidKernelCard() {
       <button
         type="button"
         onClick={toggle}
-        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-hover-weak md:px-5"
+        className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover-weak md:px-5"
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <Cpu size={15} className="shrink-0 text-brand" />
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-[13.5px] font-medium text-body">
-              <span>内核版本</span>
-              <Badge tone="brand">{currentLabel}</Badge>
-            </div>
-            <div className="mt-0.5 truncate text-[11.5px] text-muted">
-              可在线下载并切换内置 EasyTier 版本
-            </div>
+          <div className="flex items-center gap-2 text-[13.5px] font-medium text-body">
+            <span>内核版本</span>
+            <Badge tone="brand">{currentLabel}</Badge>
           </div>
         </div>
         <ChevronDown
@@ -82,9 +81,21 @@ function AndroidKernelCard() {
       {open && (
         <>
           <div className="flex items-center justify-between border-t border-line/70 px-4 py-2 md:px-5">
-            <span className="text-[11.5px] text-muted">
-              切换会断开当前组网，需退出后重新打开应用
-            </span>
+            <div className="flex rounded-lg border border-line bg-ink/50 p-0.5">
+              {(["stable", "preview"] as const).map((key) => (
+                <button
+                  key={key}
+                  onClick={() => setChannel(key)}
+                  className={
+                    channel === key
+                      ? "rounded-md bg-hover px-3 py-1 text-[12px] font-medium text-body"
+                      : "rounded-md px-3 py-1 text-[12px] text-muted hover:text-dim"
+                  }
+                >
+                  {key === "stable" ? "稳定版" : "预览版"}
+                </button>
+              ))}
+            </div>
             <Button
               size="sm"
               variant="ghost"
@@ -113,30 +124,6 @@ function AndroidKernelCard() {
           )}
 
           <div className="divide-y divide-line/50 border-t border-line/70">
-            <div className="flex items-center justify-between gap-3 px-4 py-3 md:px-5">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[13px] text-body">内置内核</span>
-                  <Badge>v{builtinVersion}</Badge>
-                  {!settings.androidKernelVersion && <Badge tone="ok">当前</Badge>}
-                </div>
-                <div className="mt-0.5 text-[11.5px] text-muted">
-                  随 APK 提供，不占用额外下载空间
-                </div>
-              </div>
-              {settings.androidKernelVersion ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  loading={downloading === "builtin"}
-                  disabled={!!downloading && downloading !== "builtin"}
-                  onClick={resetKernel}
-                >
-                  使用
-                </Button>
-              ) : null}
-            </div>
-
             {loading && kernels.length === 0 && (
               <div className="flex items-center justify-center gap-2 px-4 py-10 text-[13px] text-muted">
                 <Spinner /> 正在获取内核版本…
@@ -151,20 +138,26 @@ function AndroidKernelCard() {
               </div>
             )}
 
-            {kernels.map((kernel) => {
+            {!loading && kernels.length > 0 && filtered.length === 0 && (
+              <div className="px-4 py-8 text-center text-[12.5px] text-muted">
+                {channel === "stable" ? "暂无稳定版内核" : "暂无预览版内核"}
+              </div>
+            )}
+
+            {filtered.map((kernel) => {
               const current = kernel.current;
               const busy = downloading === kernel.version;
               return (
                 <div
                   key={kernel.tag}
-                  className="flex items-center justify-between gap-3 px-4 py-3 md:px-5"
+                  className="flex items-center justify-between gap-3 px-4 py-2 md:px-5"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-[13px] text-body">
                         {kernel.version}
                       </span>
-                      {kernel.prerelease && <Badge tone="warn">预览</Badge>}
+                      {kernel.channel === "preview" && <Badge tone="warn">预览</Badge>}
                       {kernel.installed && <Badge tone="ok">已下载</Badge>}
                       {current && <Badge tone="brand">当前</Badge>}
                     </div>
@@ -214,6 +207,111 @@ function AndroidKernelCard() {
   );
 }
 
+function AppUpdateCard() {
+  const appVersion = useApp((s) => s.appVersion);
+  const stage = useApp((s) => s.updateStage);
+  const info = useApp((s) => s.updateInfo);
+  const progress = useApp((s) => s.updateProgress);
+  const error = useApp((s) => s.updateError);
+  const check = useApp((s) => s.checkAppUpdate);
+  const download = useApp((s) => s.downloadAppUpdate);
+  const install = useApp((s) => s.installAppUpdate);
+  const permission = useApp((s) => s.requestUpdatePermission);
+
+  const action = (() => {
+    switch (stage) {
+      case "checking":
+        return { label: "检查中", loading: true, disabled: true, onClick: () => {} };
+      case "available":
+        return {
+          label: `更新到 ${info?.version ?? "新版本"}`,
+          primary: true,
+          onClick: () => void download(),
+        };
+      case "downloading":
+        return {
+          label: progress >= 0 ? `下载中 ${progress}%` : "后台下载中",
+          disabled: true,
+          onClick: () => {},
+        };
+      case "downloaded":
+        return { label: "安装更新", primary: true, onClick: () => void install() };
+      case "permission":
+        return { label: "去授权", primary: true, onClick: () => void permission() };
+      case "installing":
+        return { label: "正在安装", loading: true, disabled: true, onClick: () => {} };
+      default:
+        return { label: "检查更新", onClick: () => void check(true) };
+    }
+  })();
+
+  const status =
+    stage === "available" && info
+      ? `新版本 ${info.version} 已发布`
+      : stage === "downloading"
+        ? "正在后台下载，可暂时离开此页面"
+        : stage === "downloaded"
+          ? "更新包已下载，安装时会打开系统安装器"
+          : stage === "permission"
+            ? "需要允许 hppet 安装未知应用"
+            : stage === "error"
+              ? error
+              : stage === "up-to-date"
+                ? "已是最新版本"
+                : "";
+
+  return (
+    <Card className="px-4 py-2.5 md:px-5">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2 text-[13px] text-body">
+          <Info size={15} className="shrink-0 text-brand" />
+          应用版本
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="rounded-md border border-line bg-hover-weak px-2 py-1 font-mono text-[12px] text-dim">
+            {appVersion ? `v${appVersion}` : "读取中…"}
+          </span>
+          <Button
+            size="sm"
+            variant={action.primary ? "primary" : "outline"}
+            loading={action.loading}
+            disabled={action.disabled}
+            onClick={action.onClick}
+          >
+            {action.label}
+          </Button>
+        </div>
+      </div>
+      {(status || stage === "downloading") && (
+        <div className="mt-2 space-y-1.5">
+          {stage === "downloading" && progress >= 0 && (
+            <div className="h-1 overflow-hidden rounded-full bg-hover">
+              <div
+                className="h-full rounded-full bg-brand transition-all duration-300"
+                style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
+              />
+            </div>
+          )}
+          {status && (
+            <div
+              className={cn(
+                "text-[11.5px] leading-relaxed",
+                stage === "error"
+                  ? "text-danger"
+                  : stage === "permission"
+                    ? "text-warn"
+                    : "text-muted",
+              )}
+            >
+              {status}
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export function Settings() {
   const settings = useApp((s) => s.settings);
   const autostart = useApp((s) => s.autostart);
@@ -227,12 +325,19 @@ export function Settings() {
   const downloading = useApp((s) => s.downloading);
   const installKernel = useApp((s) => s.installKernel);
   const notify = useApp((s) => s.notify);
+  const corePrepared =
+    isLinux &&
+    settings.corePath
+      .split(String.fromCharCode(92))
+      .join("/")
+      .includes("/usr/local/lib/hppet/engines/");
 
   const [channel, setChannel] = useState<"stable" | "preview">("stable");
   const [kernelOpen, setKernelOpen] = useState(false);
   const theme = useApp((s) => s.theme);
   const setTheme = useApp((s) => s.setTheme);
-  const appVersion = useApp((s) => s.appVersion);
+  const accent = useApp((s) => s.accent);
+  const setAccent = useApp((s) => s.setAccent);
 
   const filtered = useMemo(
     () => kernels.filter((k) => k.channel === channel),
@@ -258,19 +363,12 @@ export function Settings() {
   };
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="设置"
-        desc={
-          isAndroid
-            ? "内核版本、连接行为与外观主题"
-            : "内核版本、开机自启与外观主题"
-        }
-      />
+    <div className="space-y-3">
+      <PageHeader title="设置" />
 
       {!isAndroid && (
         <>
-      <Card className="p-5">
+      <Card className="p-4">
         <div className="flex items-center gap-2">
           <Cpu size={15} className="text-brand" />
           <span className="text-[14px] font-medium text-body">Easytier 内核</span>
@@ -281,7 +379,7 @@ export function Settings() {
           )}
         </div>
 
-        <div className="mt-3 flex gap-2">
+        <div className="mt-2.5 flex gap-2">
           <Input
             readOnly
             value={settings.corePath}
@@ -304,10 +402,6 @@ export function Settings() {
             </Button>
           )}
         </div>
-        <p className="mt-2 text-[12px] leading-relaxed text-muted">
-          这是 hppet 实际调用的内核二进制。可以在下方一键下载官方版本，也可以手动选择已有的
-          {isWindows ? "easytier-core.exe" : "easytier-core"}。
-        </p>
       </Card>
 
       <Card className="overflow-hidden">
@@ -317,7 +411,7 @@ export function Settings() {
             setKernelOpen(next);
             if (next && kernels.length === 0) loadKernels();
           }}
-          className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-hover-weak"
+          className="flex w-full items-center justify-between gap-3 px-5 py-2.5 text-left transition-colors hover:bg-hover-weak"
         >
           <div className="flex min-w-0 items-center gap-2 text-[13.5px] font-medium text-body">
             <Download size={15} className="shrink-0 text-brand" />
@@ -385,7 +479,7 @@ export function Settings() {
               return (
                 <div
                   key={kernel.tag}
-                  className="flex items-center justify-between gap-3 px-5 py-2.5 transition-colors hover:bg-hover-weak"
+                  className="flex items-center justify-between gap-3 px-5 py-2 transition-colors hover:bg-hover-weak"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
@@ -442,60 +536,51 @@ export function Settings() {
 
       {isAndroid && <AndroidKernelCard />}
 
-      <Card className="p-5">
-        <div className="mb-3 flex items-center gap-2 text-[14px] font-medium text-body">
+      <Card className="p-4">
+        <div className="mb-2 flex items-center gap-2 text-[13.5px] font-medium text-body">
           <Rocket size={15} className="text-brand" />
           启动与常驻
         </div>
 
         <div className="divide-y divide-line/60">
           {!isAndroid && (
-            <div className="flex items-center justify-between py-3">
-              <div className="flex items-start gap-3">
-                <ShieldCheck size={15} className="mt-0.5 text-dim" />
-                <div>
-                  <div className="text-[13px] text-body">管理员权限</div>
-                  <div className="mt-0.5 text-[12px] text-muted">
-                    创建虚拟网卡（TUN）需要管理员权限；Linux 通常需要 root 或 CAP_NET_ADMIN
-                  </div>
+            <div className="flex items-center justify-between py-2">
+              <div className="flex items-center gap-3">
+                <ShieldCheck size={15} className="shrink-0 text-dim" />
+                <div className="text-[13px] text-body">
+                  {isLinux ? "内核 TUN 权限" : "管理员权限"}
                 </div>
               </div>
               {elevated ? (
                 <Badge tone="ok">已提权</Badge>
+              ) : isLinux ? (
+                corePrepared ? (
+                  <Badge tone="ok">已免密</Badge>
+                ) : (
+                  <Badge tone="neutral">首次连接授权</Badge>
+                )
               ) : (
                 <Button size="sm" variant="outline" onClick={relaunch}>
-                  {isLinux ? "以 root 重启" : "以管理员重启"}
+                  以管理员重启
                 </Button>
               )}
             </div>
           )}
 
           {!isAndroid && (
-            <div className="flex items-center justify-between py-3">
-              <div className="flex items-start gap-3">
-                <Power size={15} className="mt-0.5 text-dim" />
-                <div>
-                  <div className="text-[13px] text-body">开机自启</div>
-                  <div className="mt-0.5 text-[12px] text-muted">
-                    登录系统桌面后自动启动 hppet 并驻留托盘
-                  </div>
-                </div>
+            <div className="flex items-center justify-between py-2">
+              <div className="flex items-center gap-3">
+                <Power size={15} className="shrink-0 text-dim" />
+                <div className="text-[13px] text-body">开机自启</div>
               </div>
               <Switch checked={autostart} onChange={toggleAutostart} />
             </div>
           )}
 
-          <div className="flex items-center justify-between py-3">
-            <div className="flex items-start gap-3">
-              <ShieldCheck size={15} className="mt-0.5 text-dim" />
-              <div>
-                <div className="text-[13px] text-body">启动后自动连接</div>
-                <div className="mt-0.5 text-[12px] text-muted">
-                  {isAndroid
-                    ? "打开应用后自动连接上次使用的配置"
-                    : "自动拉起上次使用的配置，无需手动点连接"}
-                </div>
-              </div>
+          <div className="flex items-center justify-between py-2">
+            <div className="flex items-center gap-3">
+              <ShieldCheck size={15} className="shrink-0 text-dim" />
+              <div className="text-[13px] text-body">启动后自动连接</div>
             </div>
             <Switch
               checked={settings.autoConnect}
@@ -504,34 +589,27 @@ export function Settings() {
           </div>
 
           {!isAndroid && (
-            <div className="flex items-center justify-between py-3">
-              <div className="flex items-start gap-3">
-                <Info size={15} className="mt-0.5 text-dim" />
-                <div>
-                  <div className="text-[13px] text-body">关闭窗口后驻留托盘</div>
-                  <div className="mt-0.5 text-[12px] text-muted">
-                    点右上角关闭只会隐藏窗口，完全退出请用托盘菜单
-                  </div>
-                </div>
+            <div className="flex items-center justify-between py-2">
+              <div className="flex items-center gap-3">
+                <Info size={15} className="shrink-0 text-dim" />
+                <div className="text-[13px] text-body">关闭窗口后驻留托盘</div>
               </div>
-              <Badge>固定开启</Badge>
+              <Switch
+                checked={settings.minimizeToTray}
+                onChange={(next) => updateSettings({ minimizeToTray: next })}
+              />
             </div>
           )}
         </div>
       </Card>
 
-      <Card className="px-4 py-3.5 md:px-5">
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4">
-          <div className="flex min-w-0 items-center gap-3">
+      <Card className="divide-y divide-line/60 px-4 md:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5">
+          <div className="flex items-center gap-2 text-[13px] text-body">
             <Palette size={15} className="shrink-0 text-brand" />
-            <div className="min-w-0">
-              <div className="text-[13px] text-body">外观主题</div>
-              <div className="mt-0.5 text-[11.5px] leading-relaxed text-muted">
-                跟随系统时会随系统的明暗模式自动切换
-              </div>
-            </div>
+            外观主题
           </div>
-          <div className="flex w-full shrink-0 rounded-lg border border-line bg-ink/50 p-0.5 md:w-auto">
+          <div className="flex shrink-0 rounded-lg border border-line bg-ink/50 p-0.5">
             {(
               [
                 { key: "system", label: "跟随系统" },
@@ -544,8 +622,8 @@ export function Settings() {
                 onClick={() => setTheme(key)}
                 className={
                   theme === key
-                    ? "flex-1 rounded-md bg-hover px-3 py-1 text-[12px] font-medium text-body md:flex-none"
-                    : "flex-1 rounded-md px-3 py-1 text-[12px] text-muted hover:text-dim md:flex-none"
+                    ? "rounded-md bg-hover px-2.5 py-1 text-[12px] font-medium text-body"
+                    : "rounded-md px-2.5 py-1 text-[12px] text-muted hover:text-dim"
                 }
               >
                 {label}
@@ -553,24 +631,65 @@ export function Settings() {
             ))}
           </div>
         </div>
-      </Card>
 
-      <Card className="px-4 py-3.5 md:px-5">
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <Info size={15} className="shrink-0 text-brand" />
-            <div className="min-w-0">
-              <div className="text-[13px] text-body">应用版本</div>
-              <div className="mt-0.5 text-[11.5px] text-muted">
-                当前版本，后续支持跨平台更新
-              </div>
-            </div>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5">
+          <div className="flex items-center gap-2 text-[13px] text-body">
+            <Paintbrush size={15} className="shrink-0 text-brand" />
+            主题颜色
           </div>
-          <span className="shrink-0 rounded-md border border-line bg-hover-weak px-2 py-1 font-mono text-[12px] text-dim">
-            {appVersion ? `v${appVersion}` : "读取中…"}
-          </span>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              {ACCENT_PRESETS.map((preset) => {
+                const active =
+                  (accent ?? "#06b6d4").toLowerCase() === preset.color;
+                return (
+                  <button
+                    key={preset.color}
+                    type="button"
+                    title={preset.name}
+                    aria-label={`主题颜色：${preset.name}`}
+                    data-active={active}
+                    onClick={() => setAccent(preset.color)}
+                    className="accent-swatch h-5 w-5 rounded-full border border-line"
+                    style={{ backgroundColor: preset.color }}
+                  />
+                );
+              })}
+            </div>
+            <label
+              className="relative grid h-5 w-5 cursor-pointer place-items-center overflow-hidden rounded-full border border-line"
+              title="自定义颜色"
+            >
+              <span
+                className="h-full w-full"
+                style={{
+                  background:
+                    accent ??
+                    "conic-gradient(from 0deg, #f43f5e, #f59e0b, #10b981, #06b6d4, #3b82f6, #8b5cf6, #f43f5e)",
+                }}
+              />
+              <input
+                type="color"
+                value={accent ?? "#06b6d4"}
+                onChange={(event) => setAccent(event.target.value)}
+                aria-label="自定义主题颜色"
+                className="absolute inset-0 cursor-pointer opacity-0"
+              />
+            </label>
+            {accent && (
+              <button
+                type="button"
+                onClick={() => setAccent(null)}
+                className="rounded-md px-1.5 py-0.5 text-[11.5px] text-muted transition-colors hover:bg-hover hover:text-body"
+              >
+                默认
+              </button>
+            )}
+          </div>
         </div>
       </Card>
+
+      <AppUpdateCard />
 
       <div className="px-1 pb-2 text-[11.5px] text-muted">
         hppet · Tauri 2 + React 19 · 内核 EasyTier（LGPL-3.0）

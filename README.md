@@ -11,10 +11,10 @@ EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows、Linux �
 - 多套 EasyTier 网络配置，支持导入 / 导出
 - 社区公共节点监控与一键加入
 - 连接状态、虚拟 IP、节点列表、运行日志
-- 内核版本管理（Windows / Linux，稳定版 / 预览版）
+- 内核版本管理（Windows / Linux / Android，稳定版 / 预览版）
 - Android 在线下载 / 切换 EasyTier 内核（2.6.0+）
 - 开机自启、启动后自动连接（Windows / Linux）
-- Android 8.0+（API 26），内置 EasyTier 内核 + VpnService，无需手动选择内核文件
+- Android 8.0+（API 26），VpnService 组网，内核按需在线下载（稳定版 / 预览版）
 - 深色 / 浅色 / 跟随系统主题
 
 ## 开发
@@ -32,7 +32,7 @@ Ubuntu / Debian 需要先安装 Tauri 依赖：
 
 ```bash
 sudo apt update
-sudo apt install -y build-essential curl wget file libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config
+sudo apt install -y build-essential curl wget file libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config libcap2-bin
 ```
 
 开发运行：
@@ -45,7 +45,7 @@ npm run tauri dev
 Arch Linux 等价依赖：
 
 ```bash
-sudo pacman -S --needed base-devel nodejs npm rust pkgconf webkit2gtk-4.1 libayatana-appindicator patchelf
+sudo pacman -S --needed base-devel nodejs npm rust pkgconf webkit2gtk-4.1 libayatana-appindicator patchelf libcap
 ```
 
 构建安装包：
@@ -55,7 +55,9 @@ npx tauri build --bundles deb,appimage   # Debian / Ubuntu
 npx tauri build --bundles appimage       # Arch / 其他发行版
 ```
 
-Linux 下下载内核会自动选择 `easytier-linux-<arch>-*.zip`，并给 `easytier-core`、`easytier-cli` 设置可执行权限。创建 TUN 通常需要 root 或 `CAP_NET_ADMIN`；没有权限时可使用配置里的「无 TUN 模式」，或在终端以 root 运行。
+Linux 下下载内核会自动选择 `easytier-linux-<arch>-*.zip`，并给 `easytier-core`、`easytier-cli` 设置可执行权限。创建 TUN 需要 `CAP_NET_ADMIN`：首次连接时 hppet 会通过一次 `pkexec` 把内核安装到 `/usr/local/lib/hppet/engines/`，设置 `cap_net_admin+ep`，之后启动应用和连接都不再询问密码；切换内核版本时需要重新授权一次。没有权限时也可以使用配置里的「无 TUN 模式」。
+
+Linux 同时支持 X11 和 Wayland，GTK/WebKit 会自动选择当前桌面后端；开机自启使用 `~/.config/autostart/hppet.desktop`。托盘依赖桌面环境提供 AppIndicator，缺少托盘支持时应用窗口和组网功能仍可正常使用。
 
 ## Android 构建
 
@@ -75,13 +77,24 @@ npx tauri android build --debug --apk --target x86_64   # 模拟器
 npx tauri android build --debug --apk --target aarch64  # 真机
 ```
 
-EasyTier JNI 动态库已经放在：
+Android 内核不随 APK 内置，首次连接前需要在应用内下载。内核产物发布在独立仓库 [xhaoh94/hppet_kernel](https://github.com/xhaoh94/hppet_kernel) 的 `kernel-v*` Release 中，频道按 EasyTier 官方 Release 的预发布标记区分稳定版 / 预览版。
 
-```
-src-tauri/gen/android/app/src/main/jniLibs/<abi>/libeasytier_android_jni.so
-```
+## 编译内核（独立仓库）
 
-如需重新编译，请使用 EasyTier 官方仓库的 `easytier-contrib/easytier-android-jni`：
+EasyTier 的 FFI 和 Android JNI 统一在 [xhaoh94/hppet_kernel](https://github.com/xhaoh94/hppet_kernel) 构建，主仓库不再构建内核。
+
+- **Build EasyTier FFI**：编译 `libeasytier_ffi.so`，发布 `ffi-<tag>` Release
+- **Build EasyTier JNI**：编译 `libeasytier_android_jni.so`，发布 `kernel-<tag>` Release
+
+JNI 对 EasyTier v2.6.x 会在构建时把 `easytier-ffi` 静态合并进 JNI，因此运行时不需要额外的 FFI sidecar。Android 客户端从 `hppet_kernel` 的 `kernel-*` Release 下载内核。
+
+手动触发方式：
+
+1. 打开 `xhaoh94/hppet_kernel` 的 **Actions → Build EasyTier JNI → Run workflow**
+2. 填入 EasyTier tag，例如 `v2.7.1`
+3. 构建完成后自动创建 `kernel-v2.7.1` Release，包含三个 ABI 的 JNI、`manifest.json` 和 `SHA256SUMS.txt`
+
+如需本地重新编译 JNI，请使用 EasyTier 官方仓库的 `easytier-contrib/easytier-android-jni`：
 
 ```bash
 cd EasyTier/easytier-contrib/easytier-android-jni
@@ -92,35 +105,60 @@ cargo ndk -t arm64-v8a -o target/android build --release
 构建时需设置 `PROTOC`、`LIBCLANG_PATH`，并为 bindgen 提供 NDK 头文件路径
 （`BINDGEN_EXTRA_CLANG_ARGS_<target>`）。详见 EasyTier 仓库说明。
 
-## 编译内核（GitHub Actions）
+## 应用发布
 
-本仓库的 `.github/workflows/build-kernel.yml` **只构建 Android JNI 内核**，不需要把 EasyTier 源码复制进来。对于 v2.6.x，workflow 会在构建时把 `easytier-ffi` 静态合并进 JNI，因此运行时不需要额外的 FFI sidecar：
+三平台的 GitHub Actions 构建、签名、产物整理和 GitHub Release 创建流程，见
+[docs/RELEASE.md](docs/RELEASE.md)。
 
-1. 打开 GitHub 仓库的 **Actions → Build EasyTier Kernel → Run workflow**
-2. 填入 EasyTier 的 tag，例如 `v2.7.1`
-3. 手动触发后，Actions 会编译 `arm64-v8a`、`armeabi-v7a`、`x86_64` 三个 ABI
-4. 完成后自动创建 `kernel-v2.7.1` Release，包含各 ABI 的 `libeasytier_android_jni.so`、`manifest.json` 和 `SHA256SUMS.txt`
+`Build All Platforms` workflow 只手动触发并上传构建产物，**不会自动创建 Release**；
+只有维护者明确确认后，才按文档手动发布。
 
-以后 EasyTier 发新版本，只需要重新触发一次 workflow。
+## 应用更新
 
-### FFI 库
+> 正式发布流程、签名 Secrets 和产物命名见 [docs/RELEASE.md](docs/RELEASE.md)；
+> 以下仅说明客户端更新机制。
 
-EasyTier 的 FFI 动态库已拆到独立仓库 [xhaoh94/hppet_kernel](https://github.com/xhaoh94/hppet_kernel) 构建：
+应用启动时会静默检查一次更新，也可以在「设置 → 应用版本」手动检查。
 
-- 仓库中的 **Build EasyTier FFI** workflow 负责编译 `libeasytier_ffi.so`
-- 产物发布为 `ffi-<tag>` Release，包含各 ABI 的 `.so`、`manifest.json` 和 `SHA256SUMS.txt`
-- 本仓库只保留 JNI 构建，不再发布单独的 FFI 产物
+### Android
+
+- 更新包来自 GitHub Release 中最新的 `app-v*` 正式版本
+- 优先使用 `hppet-android-universal-release.apk`；没有时按设备 ABI 回退到 `hppet-android-arm64-release.apk` / `hppet-android-x86_64-release.apk`
+- 下载由 Android `DownloadManager` 完成，切后台、锁屏或暂时离开应用都会继续下载，完成后留在通知栏
+- 安装时打开系统安装器，首次需要允许 hppet 安装未知应用
+- 发布新版本时必须递增应用版本，Tauri 生成的 `versionCode` 才会递增；否则 Android 会拒绝覆盖安装
+
+### 桌面
+
+桌面端使用 Tauri updater 自动更新，更新清单是仓库 main 分支的 `updates/latest.json`，配置中同时使用了 raw.githubusercontent.com 和 jsDelivr 镜像。
+
+发布桌面更新：
+
+1. 使用签名私钥构建（私钥默认在本机 `~/.tauri/hppet-updater.key`，不要提交到仓库）：
+
+   ```bash
+   export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/hppet-updater.key)"
+   export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+   npx tauri build --bundles nsis
+   ```
+
+2. 把安装包和同名 `.sig` 上传到 GitHub Release。Windows 对应 NSIS `setup.exe`，macOS 对应 `.app.tar.gz`，Linux 对应 AppImage。
+3. 更新 `updates/latest.json`，在 `platforms` 中填入对应平台的安装包 URL 和 `.sig` 文件内容。支持的平台键包括 `windows-x86_64`、`darwin-x86_64`、`darwin-aarch64`、`linux-x86_64`。
+4. 提交并推送 `updates/latest.json` 到 main 分支，客户端即可检查到新版本。
+
+`bundle.createUpdaterArtifacts` 已开启，因此桌面发布构建必须提供签名私钥；普通开发构建不受影响。
 
 ## 构建产物
 
 GitHub Releases 和本地 `releases/` 目录包含已构建的测试包：
 
-- `hppet-android-arm64-release.apk`：真机（arm64-v8a），约 26 MB，使用 debug keystore 签名，可直接安装测试
-- `hppet-android-x86_64-release.apk`：模拟器（x86_64），约 29 MB
+- `hppet-android-arm64-release.apk`：真机（arm64-v8a），使用 debug keystore 签名，可直接安装测试
+- `hppet-android-x86_64-release.apk`：模拟器（x86_64）
+- 发布热更新时建议额外构建 universal APK：`npx tauri android build --apk`，并把产物命名为 `hppet-android-universal-release.apk`；客户端会优先使用它。当前 APK 已移除内置内核，体积约 10 MB。
 
-Android JNI 内核产物在 `kernel-v2.7.1` Release 中，包含各 ABI 的 `libeasytier_android_jni.so`、`manifest.json` 和 `SHA256SUMS.txt`。FFI 产物请见 [hppet_kernel Releases](https://github.com/xhaoh94/hppet_kernel/releases)。
+Android JNI 内核产物在独立仓库 [hppet_kernel](https://github.com/xhaoh94/hppet_kernel) 的 `kernel-v*` Release 中，包含各 ABI 的 `libeasytier_android_jni.so`、`manifest.json` 和 `SHA256SUMS.txt`；FFI 产物在同一个仓库的 `ffi-v*` Release。
 
-正式发布前请替换为自己的 release keystore。
+正式发布使用 GitHub Actions 配置的 release keystore 签名，不再使用 debug keystore。
 
 ## 安卓端已知限制
 
@@ -130,7 +168,7 @@ Android JNI 内核产物在 `kernel-v2.7.1` Release 中，包含各 ABI 的 `lib
 - 安卓端切换内核后会断开当前组网，需退出并重新打开 hppet 生效
 - 安卓端支持 EasyTier 2.6.0 及以上版本；2.6.x 的 FFI 已在 JNI 构建时静态合并，无需额外下载 sidecar
 - 安卓端运行日志面板暂只显示 hppet 事件；EasyTier 详细日志可用 `adb logcat -s EasyTier-JNI` 查看
-- Linux 创建 TUN 通常需要 root / CAP_NET_ADMIN；托盘依赖桌面环境的 AppIndicator 支持
+- Linux 首次连接需要一次 pkexec 授权以安装 `CAP_NET_ADMIN` 内核，之后免密；托盘依赖桌面环境的 AppIndicator 支持
 
 ## 许可证
 

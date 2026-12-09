@@ -4,6 +4,10 @@ use std::{
 };
 
 use tauri::{AppHandle, State};
+#[cfg(target_os = "android")]
+use tauri::Manager;
+#[cfg(target_os = "linux")]
+use tauri::Manager;
 
 use crate::{
     elevate,
@@ -14,6 +18,7 @@ use crate::{
     monitor::{self, MonitorGroup},
     probe,
     store::Store,
+    updater,
 };
 
 #[cfg(windows)]
@@ -95,9 +100,89 @@ pub fn app_bootstrap(app: AppHandle, state: State<'_, AppState>) -> Result<Boots
         status,
         autostart,
         elevated: elevate::is_elevated(),
-        android_builtin_version: kernel::ANDROID_BUILTIN_VERSION.to_string(),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
     })
+}
+
+#[tauri::command]
+pub async fn app_update_check(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<updater::AppUpdate>, String> {
+    #[cfg(target_os = "android")]
+    {
+        let current_version = app.package_info().version.to_string();
+        updater::check(&state.http, &current_version).await
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, &state);
+        Err("桌面端使用自动更新器".into())
+    }
+}
+
+#[tauri::command]
+pub fn android_update_start(
+    app: AppHandle,
+    url: String,
+    sha256: String,
+) -> Result<updater::AndroidUpdateStatus, String> {
+    #[cfg(target_os = "android")]
+    {
+        updater::start_download(&app, &url, &sha256)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, url, sha256);
+        Err("仅 Android 支持系统下载更新".into())
+    }
+}
+
+#[tauri::command]
+pub fn android_update_status(
+    app: AppHandle,
+    sha256: String,
+) -> Result<updater::AndroidUpdateStatus, String> {
+    #[cfg(target_os = "android")]
+    {
+        updater::status(&app, &sha256)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, sha256);
+        Err("仅 Android 支持更新下载".into())
+    }
+}
+
+#[tauri::command]
+pub fn android_update_install(
+    app: AppHandle,
+    sha256: String,
+) -> Result<updater::AndroidInstallResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        updater::install(&app, &sha256)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (&app, sha256);
+        Err("仅 Android 支持安装更新".into())
+    }
+}
+
+#[tauri::command]
+pub fn android_update_request_permission(
+    app: AppHandle,
+) -> Result<updater::AndroidPermissionResult, String> {
+    #[cfg(target_os = "android")]
+    {
+        updater::request_install_permission(&app)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        Err("仅 Android 支持安装更新".into())
+    }
 }
 
 #[tauri::command]
@@ -170,6 +255,41 @@ pub fn settings_save(
     Ok(s.settings.clone())
 }
 
+/// Linux：首次连接前把内核安装到 root 管理的目录并授予 CAP_NET_ADMIN。
+/// 授权成功后 settings.corePath 会切换到 root 管理的路径，之后无需再次授权。
+#[cfg(target_os = "linux")]
+pub fn prepare_core(
+    app: &AppHandle,
+    core_path: &str,
+    no_tun: bool,
+) -> Result<String, String> {
+    if core_path.trim().is_empty()
+        || no_tun
+        || elevate::is_elevated()
+        || elevate::core_has_net_admin(core_path)
+    {
+        return Ok(core_path.to_string());
+    }
+
+    let installed = elevate::install_core_with_cap(core_path)?;
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut store) = state.store.lock() {
+            store.settings.core_path = installed.clone();
+            store.save_settings();
+        }
+    }
+    Ok(installed)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn prepare_core(
+    _app: &AppHandle,
+    core_path: &str,
+    _no_tun: bool,
+) -> Result<String, String> {
+    Ok(core_path.to_string())
+}
+
 #[tauri::command]
 pub fn engine_start(
     app: AppHandle,
@@ -204,6 +324,8 @@ pub fn engine_start(
 
     #[cfg(not(target_os = "android"))]
     {
+        // Linux 首次连接时通过 pkexec 安装 CAP_NET_ADMIN；之后的连接直接启动内核。
+        let core_path = prepare_core(&app, &core_path, profile.no_tun)?;
         let mut e = state.engine.lock().map_err(|_| "读取内核状态失败")?;
         e.start(&app, &profile, &core_path)?;
         sync_tray_toggle(&app, true);
@@ -569,20 +691,6 @@ pub fn android_kernel_use(
     let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
     s.settings.android_kernel_path = path.to_string_lossy().to_string();
     s.settings.android_kernel_version = version;
-    s.save_settings();
-    Ok(s.settings.clone())
-}
-
-#[tauri::command]
-pub fn android_kernel_reset(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<Settings, String> {
-    stop_engine_for_android_kernel(&app, &state);
-
-    let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
-    s.settings.android_kernel_path.clear();
-    s.settings.android_kernel_version.clear();
     s.save_settings();
     Ok(s.settings.clone())
 }

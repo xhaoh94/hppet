@@ -247,11 +247,6 @@ export function Profiles() {
               icon={<Layers size={20} />}
               title="还没有配置"
               desc="新建一套配置，填写网络名称和密钥后即可连接。"
-              action={
-                <Button variant="primary" icon={<Plus size={14} />} onClick={startCreate}>
-                  新建配置
-                </Button>
-              }
             />
           </Card>
         ) : (

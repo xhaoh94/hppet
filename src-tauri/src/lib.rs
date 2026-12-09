@@ -6,6 +6,7 @@ mod models;
 mod monitor;
 mod probe;
 mod store;
+mod updater;
 #[cfg(target_os = "android")]
 mod vpn;
 
@@ -142,6 +143,13 @@ fn auto_connect(app: &tauri::AppHandle) {
 
     #[cfg(not(target_os = "android"))]
     {
+        let core_path = match crate::commands::prepare_core(app, &core_path, profile.no_tun) {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("[hppet] 自动连接前准备内核权限失败：{error}");
+                return;
+            }
+        };
         if let Ok(mut engine) = state.engine.lock() {
             if engine.start(app, &profile, &core_path).is_ok() {
                 sync_tray_toggle(app, true);
@@ -165,6 +173,12 @@ pub fn run() {
     #[cfg(target_os = "android")]
     {
         builder = builder.plugin(vpn::init());
+        builder = builder.plugin(updater::init());
+    }
+
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
 
     let app = builder
@@ -204,7 +218,13 @@ pub fn run() {
                 });
             }
             #[cfg(not(target_os = "android"))]
-            auto_connect(app.handle());
+            {
+                let auto_connect_handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    auto_connect(&auto_connect_handle);
+                });
+            }
 
             if std::env::args().any(|arg| arg == "--autostart") {
                 if let Some(window) = app.get_webview_window("main") {
@@ -216,8 +236,24 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+                let minimize_to_tray = window
+                    .app_handle()
+                    .try_state::<AppState>()
+                    .and_then(|state| {
+                        state
+                            .store
+                            .lock()
+                            .ok()
+                            .map(|store| store.settings.minimize_to_tray)
+                    })
+                    .unwrap_or(true);
+
+                if minimize_to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                } else {
+                    window.app_handle().exit(0);
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -238,8 +274,12 @@ pub fn run() {
             commands::android_kernel_list,
             commands::android_kernel_install,
             commands::android_kernel_use,
-            commands::android_kernel_reset,
             commands::android_restart,
+            commands::app_update_check,
+            commands::android_update_start,
+            commands::android_update_status,
+            commands::android_update_install,
+            commands::android_update_request_permission,
             commands::profiles_export,
             commands::profiles_import,
             commands::probe_external_core,

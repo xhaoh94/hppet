@@ -29,15 +29,12 @@ export function Sidebar() {
         data-tauri-drag-region
         className="flex h-12 items-center gap-2.5 px-4"
       >
-        <div className="brand-gradient grid h-6 w-6 place-items-center rounded-[7px] text-[11.5px] font-bold text-white shadow-[0_4px_14px_-4px_rgba(77,141,255,0.8)]">
+        <div className="brand-gradient brand-glow-sm grid h-6 w-6 place-items-center rounded-[7px] text-[11.5px] font-bold text-white">
           H
         </div>
         <div className="text-[14.5px] font-semibold tracking-tight text-body">
           hppet
         </div>
-        <span className="ml-auto rounded border border-line px-1.5 py-0.5 text-[11px] text-muted">
-          beta
-        </span>
       </div>
 
       <nav className="mt-2 flex flex-col gap-0.5 px-2">

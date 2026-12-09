@@ -85,8 +85,34 @@ export interface Bootstrap {
   status: EngineStatus;
   autostart: boolean;
   elevated: boolean;
-  androidBuiltinVersion: string;
   appVersion: string;
+}
+
+export interface AppUpdateInfo {
+  version: string;
+  url: string;
+  sha256: string;
+  size: number;
+  notes: string;
+  publishedAt: string;
+  assetName: string;
+}
+
+export interface AndroidUpdateStatus {
+  status: "idle" | "downloading" | "downloaded" | "failed";
+  progress: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  errorCode?: string;
+}
+
+export interface AndroidInstallResult {
+  status: "install-started" | "permission-required";
+}
+
+export interface AndroidPermissionResult {
+  opened: boolean;
+  granted: boolean;
 }
 
 export interface MonitorItem {
@@ -147,6 +173,7 @@ export interface AndroidKernelRelease {
   version: string;
   name: string;
   prerelease: boolean;
+  channel: string;
   publishedAt: string;
   downloadUrl: string;
   assetSize: number;
@@ -233,6 +260,14 @@ export const api = {
     invoke<Settings>("android_kernel_install", { version, url, sha256 }),
   useAndroidKernel: (version: string) =>
     invoke<Settings>("android_kernel_use", { version }),
-  resetAndroidKernel: () => invoke<Settings>("android_kernel_reset"),
   restartAndroid: () => invoke<void>("android_restart"),
+  appUpdateCheck: () => invoke<AppUpdateInfo | null>("app_update_check"),
+  androidUpdateStart: (url: string, sha256: string) =>
+    invoke<AndroidUpdateStatus>("android_update_start", { url, sha256 }),
+  androidUpdateStatus: (sha256: string) =>
+    invoke<AndroidUpdateStatus>("android_update_status", { sha256 }),
+  androidUpdateInstall: (sha256: string) =>
+    invoke<AndroidInstallResult>("android_update_install", { sha256 }),
+  androidUpdateRequestPermission: () =>
+    invoke<AndroidPermissionResult>("android_update_request_permission"),
 };

@@ -5,7 +5,9 @@ import { CheckCircle2, Info, ShieldAlert, X, XCircle } from "lucide-react";
 import { MobileTabBar } from "./components/MobileTabBar";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
+import { applyAccent } from "./lib/accent";
 import { cn, isLinux } from "./lib/utils";
+import { useForegroundInterval } from "./lib/useForegroundInterval";
 import { Nodes } from "./pages/Nodes";
 import { Overview } from "./pages/Overview";
 import { Profiles } from "./pages/Profiles";
@@ -64,20 +66,33 @@ export default function App() {
   const running = useApp((s) => s.status.running);
   const externalFound = useApp((s) => !!s.external?.found);
   const refreshPeers = useApp((s) => s.refreshPeers);
-  const peerRefreshMs = useApp((s) => s.settings.peerRefreshMs);
+  const checkAppUpdate = useApp((s) => s.checkAppUpdate);
+  const settings = useApp((s) => s.settings);
+  const peerRefreshMs = settings.peerRefreshMs;
+  const corePrepared =
+    isLinux &&
+    settings.corePath
+      .split(String.fromCharCode(92))
+      .join("/")
+      .includes("/usr/local/lib/hppet/engines/");
   const theme = useApp((s) => s.theme);
+  const accent = useApp((s) => s.accent);
   const inited = useRef(false);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = resolveTheme(theme);
+    const resolved = resolveTheme(theme);
+    document.documentElement.dataset.theme = resolved;
+    applyAccent(accent, resolved);
     if (theme !== "system") return;
     const mq = window.matchMedia("(prefers-color-scheme: light)");
     const onChange = () => {
-      document.documentElement.dataset.theme = resolveTheme("system");
+      const next = resolveTheme("system");
+      document.documentElement.dataset.theme = next;
+      applyAccent(accent, next);
     };
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
-  }, [theme]);
+  }, [theme, accent]);
 
   useEffect(() => {
     if (inited.current) return;
@@ -86,21 +101,13 @@ export default function App() {
   }, [init]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      refreshStatus();
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [refreshStatus]);
+    if (!ready) return;
+    void checkAppUpdate(false);
+  }, [ready, checkAppUpdate]);
 
-  useEffect(() => {
-    if (!running && !externalFound) return;
-    refreshPeers();
-    if (!peerRefreshMs) return;
-    const timer = window.setInterval(() => {
-      refreshPeers();
-    }, peerRefreshMs);
-    return () => window.clearInterval(timer);
-  }, [running, externalFound, peerRefreshMs, refreshPeers]);
+  useForegroundInterval(refreshStatus, 2000);
+
+  useForegroundInterval(refreshPeers, peerRefreshMs, running || externalFound);
 
   useEffect(() => {
     const offLog = listen<string>("engine-log", (event) => {
@@ -117,24 +124,26 @@ export default function App() {
 
   return (
     <div className="relative flex h-full w-full overflow-hidden bg-ink text-body">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(1100px_520px_at_72%_-12%,rgba(77,141,255,0.07),transparent_62%)]" />
+      <div className="app-glow pointer-events-none absolute inset-0" />
       <Sidebar />
       <div className="relative flex min-w-0 flex-1 flex-col">
         <TitleBar />
-        {ready && !elevated && (
+        {ready && !elevated && !corePrepared && (
           <div className="flex shrink-0 items-center gap-2 border-b border-warn/15 bg-warn/[0.05] px-4 py-2">
             <ShieldAlert size={13} className="shrink-0 text-warn" />
             <span className="text-[12px] leading-tight text-warn/90">
               {isLinux
-                ? "当前没有 root 权限；连接时会通过 pkexec 请求授权，若系统没有 polkit 请以 root 运行。"
+                ? "首次连接会通过 pkexec 安装内核 TUN 权限，之后不再询问；不会重启整个应用。"
                 : "当前没有管理员权限，创建虚拟网卡（TUN）会失败。"}
             </span>
-            <button
-              onClick={relaunch}
-              className="ml-auto shrink-0 rounded-md border border-warn/30 px-2.5 py-1 text-[12px] text-warn transition-colors hover:bg-warn/10"
-            >
-              {isLinux ? "以 root 重启" : "以管理员身份重启"}
-            </button>
+            {!isLinux && (
+              <button
+                onClick={relaunch}
+                className="ml-auto shrink-0 rounded-md border border-warn/30 px-2.5 py-1 text-[12px] text-warn transition-colors hover:bg-warn/10"
+              >
+                以管理员身份重启
+              </button>
+            )}
           </div>
         )}
         <main className="app-main min-h-0 flex-1 overflow-hidden pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-0">

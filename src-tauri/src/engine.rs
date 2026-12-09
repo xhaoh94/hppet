@@ -204,14 +204,6 @@ pub fn start_android(
     engine: &std::sync::Mutex<Engine>,
     profile: &Profile,
 ) -> Result<(), String> {
-    {
-        let mut guard = engine.lock().map_err(|_| "读取内核状态失败")?;
-        guard.stop(app, "重新启动内核");
-        guard.android_starting = true;
-        guard.profile_id = Some(profile.id.clone());
-        guard.started_at = Some(now_ms());
-    }
-
     let kernel_path = app
         .try_state::<crate::commands::AppState>()
         .and_then(|state| {
@@ -223,12 +215,22 @@ pub fn start_android(
         })
         .filter(|path| !path.trim().is_empty());
 
-    match crate::vpn::start(app, profile, kernel_path.as_deref()) {
+    let Some(kernel_path) = kernel_path else {
+        return Err("请先在设置中下载并选择 Android 内核".into());
+    };
+
+    {
+        let mut guard = engine.lock().map_err(|_| "读取内核状态失败")?;
+        guard.stop(app, "重新启动内核");
+        guard.android_starting = true;
+        guard.profile_id = Some(profile.id.clone());
+        guard.started_at = Some(now_ms());
+    }
+
+    match crate::vpn::start(app, profile, Some(&kernel_path)) {
         Ok(()) => {
             if let Ok(mut guard) = engine.lock() {
-                guard.core_path = kernel_path
-                    .clone()
-                    .unwrap_or_else(|| "builtin".into());
+                guard.core_path = kernel_path;
                 guard.android_starting = false;
                 guard.profile_id = Some(profile.id.clone());
                 guard.started_at = Some(now_ms());
@@ -314,7 +316,10 @@ impl Engine {
 
         let args = build_args(profile);
         #[cfg(target_os = "linux")]
-        let mut cmd = if crate::elevate::is_elevated() || profile.no_tun {
+        let mut cmd = if crate::elevate::is_elevated()
+            || profile.no_tun
+            || crate::elevate::core_has_net_admin(core_path)
+        {
             Command::new(core_path)
         } else {
             // GUI 本身以普通用户运行，通过 pkexec 只提权 EasyTier 内核，

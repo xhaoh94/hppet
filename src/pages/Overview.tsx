@@ -14,7 +14,11 @@ import {
   Waypoints,
 } from "lucide-react";
 
-import { DEFAULT_PEER_COLUMNS, PeerTable } from "../components/PeerTable";
+import {
+  DEFAULT_PEER_COLUMNS,
+  isServerPeer,
+  PeerTable,
+} from "../components/PeerTable";
 import { Badge, Button, Card } from "../components/ui";
 import { api } from "../lib/api";
 import { cn, formatDuration, isAndroid, isLinux } from "../lib/utils";
@@ -50,7 +54,6 @@ export function Overview() {
   const selectedId = useApp((s) => s.selectedId);
   const status = useApp((s) => s.status);
   const settings = useApp((s) => s.settings);
-  const androidBuiltinVersion = useApp((s) => s.androidBuiltinVersion);
   const logs = useApp((s) => s.logs);
   const busy = useApp((s) => s.busy);
   const elevated = useApp((s) => s.elevated);
@@ -91,6 +94,13 @@ export function Overview() {
   const starting = status.starting && !running;
   const externalActive = !running && !!external?.found;
   const localPeer = peers.find((item) => item.cost === "Local");
+  const visiblePeerCount = useMemo(
+    () =>
+      settings.hideServerPeers
+        ? peers.filter((peer) => !isServerPeer(peer)).length
+        : peers.length,
+    [peers, settings.hideServerPeers],
+  );
   const kernelMissing = !isAndroid && !settings.corePath;
 
   const connect = () => {
@@ -270,7 +280,7 @@ export function Overview() {
         <Stat
           icon={Waypoints}
           label="节点数"
-          value={String(peers.length)}
+          value={String(visiblePeerCount)}
           hint="当前已组网节点"
         />
         <Stat
@@ -290,7 +300,7 @@ export function Overview() {
           label="内核"
           value={
             isAndroid
-              ? settings.androidKernelVersion || `内置 ${androidBuiltinVersion}`
+              ? settings.androidKernelVersion || "未选择"
               : settings.corePath
                 ? settings.corePath.replace(/\\/g, "/").split("/").slice(-2, -1)[0] ?? "已选择"
                 : "未安装"
@@ -301,7 +311,7 @@ export function Overview() {
               : isAndroid
                 ? settings.androidKernelVersion
                   ? "已选择下载内核"
-                  : "应用内置组件"
+                  : "请先在设置中下载"
                 : settings.corePath
                   ? "内核已就绪"
                   : "未配置内核"

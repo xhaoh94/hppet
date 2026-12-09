@@ -14,7 +14,7 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const variants: Record<Variant, string> = {
   primary:
-    "brand-gradient text-white shadow-[0_8px_24px_-8px_rgba(77,141,255,0.65)] hover:brightness-110 active:brightness-95",
+    "brand-gradient brand-glow text-white hover:brightness-110 active:brightness-95",
   outline:
     "border border-line bg-card text-body hover:bg-card-hover hover:border-line",
   ghost: "text-dim hover:text-body hover:bg-hover",

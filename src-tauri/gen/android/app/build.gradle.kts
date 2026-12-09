@@ -25,12 +25,20 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    // 本地默认使用 Android debug keystore；CI/正式发布可通过环境变量注入 release keystore，
+    // 避免把签名文件或密码提交到仓库。
+    val androidKeystorePath = System.getenv("HPPET_ANDROID_KEYSTORE")
+        ?: "${System.getProperty("user.home")}/.android/debug.keystore"
+    val androidStorePassword = System.getenv("HPPET_ANDROID_STORE_PASSWORD") ?: "android"
+    val androidKeyAlias = System.getenv("HPPET_ANDROID_KEY_ALIAS") ?: "androiddebugkey"
+    val androidKeyPassword = System.getenv("HPPET_ANDROID_KEY_PASSWORD") ?: "android"
+
     signingConfigs {
-        create("releaseDebug") {
-            storeFile = file("${System.getProperty("user.home")}/.android/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        create("release") {
+            storeFile = file(androidKeystorePath)
+            storePassword = androidStorePassword
+            keyAlias = androidKeyAlias
+            keyPassword = androidKeyPassword
         }
     }
     buildTypes {
@@ -47,7 +55,7 @@ android {
             }
         }
         getByName("release") {
-            signingConfig = signingConfigs.getByName("releaseDebug")
+            signingConfig = signingConfigs.getByName("release")
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             optimization {
                enable = true

@@ -26,6 +26,7 @@
 
 # Tauri 移动插件通过反射加载
 -keep @app.tauri.annotation.TauriPlugin class * { *; }
+-keep @app.tauri.annotation.InvokeArg class * { *; }
 -keepclassmembers class * {
     @app.tauri.annotation.Command <methods>;
     @app.tauri.annotation.ActivityCallback <methods>;
@@ -33,3 +34,6 @@
 
 # VPN 服务与插件
 -keep class com.ylk.hppet.vpn.** { *; }
+
+# 应用更新插件
+-keep class com.ylk.hppet.updater.** { *; }

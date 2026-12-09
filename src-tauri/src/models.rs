@@ -145,7 +145,7 @@ impl Default for Settings {
             auto_connect: false,
             minimize_to_tray: true,
             last_profile_id: None,
-            peer_refresh_ms: 2000,
+            peer_refresh_ms: 5000,
             peer_columns: [
                 "ipv4",
                 "hostname",
@@ -183,6 +183,5 @@ pub struct Bootstrap {
     pub status: EngineStatus,
     pub autostart: bool,
     pub elevated: bool,
-    pub android_builtin_version: String,
     pub app_version: String,
 }

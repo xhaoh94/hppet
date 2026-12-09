@@ -1,9 +1,17 @@
 import { create } from "zustand";
+import {
+  check as checkDesktopUpdate,
+  type Update as DesktopUpdate,
+} from "@tauri-apps/plugin-updater";
 
+import { applyAccent, readAccent, type ResolvedTheme } from "../lib/accent";
+import { isAndroid } from "../lib/utils";
 import {
   api,
   emptyProfile,
   type AndroidKernelRelease,
+  type AndroidUpdateStatus,
+  type AppUpdateInfo,
   type EngineStatus,
   type ExternalCore,
   type KernelRelease,
@@ -30,6 +38,102 @@ export interface Toast {
   text: string;
 }
 
+export type UpdateStage =
+  | "idle"
+  | "checking"
+  | "available"
+  | "up-to-date"
+  | "downloading"
+  | "downloaded"
+  | "installing"
+  | "permission"
+  | "error";
+
+let desktopUpdate: DesktopUpdate | null = null;
+let androidUpdateTimer: number | undefined;
+let notifiedUpdateVersion: string | null = null;
+
+const UPDATE_ERROR_MESSAGES: Record<string, string> = {
+  CHECKSUM_MISMATCH: "安装包校验失败，请重新下载",
+  DOWNLOAD_TOO_LARGE: "安装包大小异常，已停止下载",
+  DOWNLOAD_FAILED: "安装包下载失败，请检查网络后重试",
+  INSTALL_FILE_MISSING: "安装包已失效，请重新下载",
+  INSTALL_PERMISSION_REQUIRED: "请先允许 hppet 安装未知应用",
+  UPDATE_REQUEST_INVALID: "更新请求无效，请稍后重试",
+  UPDATE_METADATA_INVALID: "更新信息格式异常，请稍后重试",
+};
+
+function describeUpdateError(error: unknown): string {
+  const raw =
+    typeof error === "string"
+      ? error
+      : error instanceof Error
+        ? error.message
+        : String(error);
+  const upper = raw.toUpperCase();
+  for (const [code, message] of Object.entries(UPDATE_ERROR_MESSAGES)) {
+    if (upper.includes(code)) return message;
+  }
+  if (/timeout|timed out|network|failed to fetch|connect|dns/i.test(raw)) {
+    return "无法连接更新服务器，请检查网络后重试";
+  }
+  if (/404|not found|valid release json|failed to fetch/i.test(raw)) {
+    return "暂时无法获取更新信息，请稍后重试";
+  }
+  return raw || "更新失败，请稍后重试";
+}
+
+function stopAndroidUpdatePolling() {
+  if (androidUpdateTimer !== undefined) {
+    window.clearInterval(androidUpdateTimer);
+    androidUpdateTimer = undefined;
+  }
+}
+
+function beginAndroidUpdatePolling() {
+  stopAndroidUpdatePolling();
+  const tick = () => {
+    void useApp.getState().refreshAndroidUpdate();
+  };
+  void tick();
+  androidUpdateTimer = window.setInterval(tick, 800);
+}
+
+function applyAndroidUpdateStatus(status: AndroidUpdateStatus) {
+  if (status.status === "downloading") {
+    useApp.setState({
+      updateStage: "downloading",
+      updateProgress: status.progress,
+      updateError: "",
+    });
+    return;
+  }
+  if (status.status === "downloaded") {
+    stopAndroidUpdatePolling();
+    useApp.setState({
+      updateStage: "downloaded",
+      updateProgress: 100,
+      updateError: "",
+    });
+    return;
+  }
+  if (status.status === "failed") {
+    stopAndroidUpdatePolling();
+    useApp.setState({
+      updateStage: "error",
+      updateError: describeUpdateError(status.errorCode || "DOWNLOAD_FAILED"),
+    });
+    return;
+  }
+  if (useApp.getState().updateStage === "downloading") {
+    stopAndroidUpdatePolling();
+    useApp.setState({
+      updateStage: "error",
+      updateError: "下载已中断，请重新下载",
+    });
+  }
+}
+
 const emptyStatus: EngineStatus = {
   running: false,
   starting: false,
@@ -48,7 +152,7 @@ const emptySettings: Settings = {
   autoConnect: false,
   minimizeToTray: true,
   lastProfileId: null,
-  peerRefreshMs: 2000,
+  peerRefreshMs: 5000,
   peerColumns: ["ipv4", "hostname", "tunnelProto", "lossRate", "latMs", "version", "cost"],
   hideServerPeers: false,
 };
@@ -60,11 +164,11 @@ interface State {
   status: EngineStatus;
   autostart: boolean;
   elevated: boolean;
-  androidBuiltinVersion: string;
   appVersion: string;
   logs: string[];
   tab: Tab;
   theme: Theme;
+  accent: string | null;
   selectedId: string | null;
   toast: Toast | null;
   busy: boolean;
@@ -82,10 +186,15 @@ interface State {
   androidKernelsLoading: boolean;
   androidDownloading: string | null;
   androidKernelRestartPending: boolean;
+  updateStage: UpdateStage;
+  updateInfo: AppUpdateInfo | null;
+  updateProgress: number;
+  updateError: string;
 
   init: () => Promise<void>;
   setTab: (tab: Tab) => void;
   setTheme: (theme: Theme) => void;
+  setAccent: (accent: string | null) => void;
   select: (id: string) => void;
   notify: (kind: Toast["kind"], text: string) => void;
   dismiss: () => void;
@@ -106,8 +215,12 @@ interface State {
   loadAndroidKernels: () => Promise<void>;
   installAndroidKernel: (version: string, url: string, sha256: string) => Promise<void>;
   useAndroidKernel: (version: string) => Promise<void>;
-  resetAndroidKernel: () => Promise<void>;
   restartAndroid: () => Promise<void>;
+  checkAppUpdate: (manual?: boolean) => Promise<void>;
+  downloadAppUpdate: () => Promise<void>;
+  installAppUpdate: () => Promise<void>;
+  requestUpdatePermission: () => Promise<void>;
+  refreshAndroidUpdate: () => Promise<void>;
   pushLog: (line: string) => void;
   appendPeer: (address: string) => Promise<void>;
 }
@@ -119,15 +232,15 @@ export const useApp = create<State>()((set, get) => ({
   status: emptyStatus,
   autostart: false,
   elevated: false,
-  androidBuiltinVersion: "2.7.1",
   appVersion: "",
   logs: [],
   tab: "overview",
   theme: ((): Theme => {
-    if (typeof localStorage === "undefined") return "dark";
+    if (typeof localStorage === "undefined") return "system";
     const saved = localStorage.getItem("hppet-theme");
-    return saved === "light" || saved === "system" ? saved : "dark";
+    return saved === "light" || saved === "dark" ? saved : "system";
   })(),
+  accent: readAccent(),
   selectedId: null,
   toast: null,
   busy: false,
@@ -145,6 +258,10 @@ export const useApp = create<State>()((set, get) => ({
   androidKernelsLoading: false,
   androidDownloading: null,
   androidKernelRestartPending: false,
+  updateStage: "idle",
+  updateInfo: null,
+  updateProgress: -1,
+  updateError: "",
 
   init: async () => {
     try {
@@ -156,7 +273,6 @@ export const useApp = create<State>()((set, get) => ({
         status: boot.status,
         autostart: boot.autostart,
         elevated: boot.elevated,
-        androidBuiltinVersion: boot.androidBuiltinVersion,
         appVersion: boot.appVersion,
         logs: boot.status.logs,
         selectedId:
@@ -176,8 +292,17 @@ export const useApp = create<State>()((set, get) => ({
   setTab: (tab) => set({ tab }),
   setTheme: (theme) => {
     localStorage.setItem("hppet-theme", theme);
-    document.documentElement.dataset.theme = resolveTheme(theme);
+    const resolved = resolveTheme(theme);
+    document.documentElement.dataset.theme = resolved;
+    applyAccent(get().accent, resolved);
     set({ theme });
+  },
+  setAccent: (accent) => {
+    const next = accent && /^#[0-9a-f]{6}$/i.test(accent) ? accent.toLowerCase() : null;
+    if (next) localStorage.setItem("hppet-accent", next);
+    else localStorage.removeItem("hppet-accent");
+    applyAccent(next, resolveTheme(get().theme) as ResolvedTheme);
+    set({ accent: next });
   },
   select: (id) => set({ selectedId: id }),
 
@@ -260,7 +385,11 @@ export const useApp = create<State>()((set, get) => ({
       const next = await api.start(selectedId);
       set((s) => ({
         status: { ...next, logs: s.status.logs },
-        settings: { ...s.settings, lastProfileId: selectedId },
+        settings: {
+          ...s.settings,
+          corePath: next.corePath || s.settings.corePath,
+          lastProfileId: selectedId,
+        },
       }));
       get().notify("ok", "内核已启动");
     } catch (err) {
@@ -433,25 +562,170 @@ export const useApp = create<State>()((set, get) => ({
     }
   },
 
-  resetAndroidKernel: async () => {
-    set({ androidDownloading: "builtin" });
-    try {
-      const settings = await api.resetAndroidKernel();
-      set({ settings, androidKernelRestartPending: true });
-      await get().loadAndroidKernels();
-      get().notify("ok", "已切回内置内核，退出并重新打开 hppet 后生效");
-    } catch (err) {
-      get().notify("err", String(err));
-    } finally {
-      set({ androidDownloading: null });
-    }
-  },
-
   restartAndroid: async () => {
     try {
       await api.restartAndroid();
     } catch (err) {
       get().notify("err", String(err));
+    }
+  },
+
+  checkAppUpdate: async (manual = false) => {
+    if (get().updateStage === "checking") return;
+    set({ updateStage: "checking", updateError: "" });
+    try {
+      if (isAndroid) {
+        const info = await api.appUpdateCheck();
+        if (!info) {
+          set({ updateStage: manual ? "up-to-date" : "idle", updateInfo: null });
+          if (manual) get().notify("ok", "已是最新版本");
+          return;
+        }
+        set({ updateInfo: info });
+        const status = await api.androidUpdateStatus(info.sha256);
+        applyAndroidUpdateStatus(status);
+        if (status.status === "downloading") beginAndroidUpdatePolling();
+        else if (status.status === "idle") set({ updateStage: "available" });
+
+        const stage = get().updateStage;
+        if (
+          !manual &&
+          (stage === "available" || stage === "downloaded") &&
+          notifiedUpdateVersion !== info.version
+        ) {
+          notifiedUpdateVersion = info.version;
+          get().notify(
+            "info",
+            stage === "downloaded"
+              ? `更新包 ${info.version} 已下载，可在设置中安装`
+              : `发现新版本 ${info.version}，可在设置中更新`,
+          );
+        }
+      } else {
+        if (desktopUpdate) {
+          await desktopUpdate.close().catch(() => {});
+          desktopUpdate = null;
+        }
+        const update = await checkDesktopUpdate();
+        if (!update) {
+          set({ updateStage: manual ? "up-to-date" : "idle", updateInfo: null });
+          if (manual) get().notify("ok", "已是最新版本");
+          return;
+        }
+        desktopUpdate = update;
+        set({
+          updateInfo: {
+            version: update.version,
+            url: "",
+            sha256: "",
+            size: 0,
+            notes: update.body ?? "",
+            publishedAt: update.date ?? "",
+            assetName: "",
+          },
+          updateStage: "available",
+        });
+        if (!manual && notifiedUpdateVersion !== update.version) {
+          notifiedUpdateVersion = update.version;
+          get().notify("info", `发现新版本 ${update.version}，可在设置中更新`);
+        }
+      }
+    } catch (err) {
+      set(
+        manual
+          ? { updateStage: "error", updateError: describeUpdateError(err) }
+          : { updateStage: "idle" },
+      );
+      console.warn("[hppet] 检查更新失败", err);
+    }
+  },
+
+  downloadAppUpdate: async () => {
+    const info = get().updateInfo;
+    if (!info) {
+      await get().checkAppUpdate(true);
+      return;
+    }
+    set({ updateStage: "downloading", updateProgress: 0, updateError: "" });
+    try {
+      if (isAndroid) {
+        const status = await api.androidUpdateStart(info.url, info.sha256);
+        applyAndroidUpdateStatus(status);
+        if (status.status === "downloading") beginAndroidUpdatePolling();
+      } else {
+        if (!desktopUpdate) throw new Error("更新信息已失效，请重新检查");
+        let total = 0;
+        let downloaded = 0;
+        await desktopUpdate.download((event) => {
+          if (event.event === "Started") {
+            total = event.data.contentLength ?? 0;
+            downloaded = 0;
+            set({ updateProgress: total > 0 ? 0 : -1 });
+          } else if (event.event === "Progress") {
+            downloaded += event.data.chunkLength;
+            set({
+              updateProgress:
+                total > 0
+                  ? Math.min(100, Math.round((downloaded * 100) / total))
+                  : -1,
+            });
+          } else {
+            set({ updateProgress: 100 });
+          }
+        });
+        set({ updateStage: "downloaded", updateProgress: 100 });
+      }
+    } catch (err) {
+      stopAndroidUpdatePolling();
+      set({ updateStage: "error", updateError: describeUpdateError(err) });
+    }
+  },
+
+  installAppUpdate: async () => {
+    const info = get().updateInfo;
+    set({ updateError: "" });
+    try {
+      if (isAndroid) {
+        if (!info) throw new Error("更新信息已失效，请重新检查");
+        const result = await api.androidUpdateInstall(info.sha256);
+        if (result.status === "permission-required") {
+          set({ updateStage: "permission", updateError: "请允许 hppet 安装未知应用" });
+          return;
+        }
+        set({ updateStage: "installing" });
+      } else {
+        if (!desktopUpdate) throw new Error("更新信息已失效，请重新检查");
+        set({ updateStage: "installing" });
+        await desktopUpdate.install();
+        get().notify("ok", "更新已启动，如应用未自动重启请手动打开");
+      }
+    } catch (err) {
+      set({ updateStage: "error", updateError: describeUpdateError(err) });
+    }
+  },
+
+  requestUpdatePermission: async () => {
+    try {
+      const result = await api.androidUpdateRequestPermission();
+      if (result.granted) {
+        await get().installAppUpdate();
+      } else {
+        set({ updateStage: "permission", updateError: "请允许 hppet 安装未知应用" });
+      }
+    } catch (err) {
+      set({ updateStage: "error", updateError: describeUpdateError(err) });
+    }
+  },
+
+  refreshAndroidUpdate: async () => {
+    const info = get().updateInfo;
+    if (!isAndroid || !info) return;
+    try {
+      const status = await api.androidUpdateStatus(info.sha256);
+      applyAndroidUpdateStatus(status);
+    } catch (err) {
+      stopAndroidUpdatePolling();
+      set({ updateStage: "error", updateError: describeUpdateError(err) });
     }
   },
 

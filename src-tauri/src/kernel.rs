@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -212,11 +213,12 @@ pub async fn download(
     Ok(core.to_string_lossy().to_string())
 }
 
-/// Android 内置的 EasyTier JNI 版本；升级内置库时同步修改。
-pub const ANDROID_BUILTIN_VERSION: &str = "2.7.1";
-
-const ANDROID_KERNEL_REPO: &str = "xhaoh94/hppet";
+const ANDROID_KERNEL_REPO: &str = "xhaoh94/hppet_kernel";
 const ANDROID_ASSET_PREFIX: &str = "libeasytier_android_jni-";
+const OFFICIAL_KERNEL_REPO: &str = "EasyTier/EasyTier";
+/// 官方 API 不可用时的稳定线；大于该 minor 的版本归为预览版。
+/// 更新 Android 稳定内核基线时同步修改。
+const ANDROID_STABLE_MINOR: (u32, u32) = (2, 6);
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -225,6 +227,7 @@ pub struct AndroidKernelRelease {
     pub version: String,
     pub name: String,
     pub prerelease: bool,
+    pub channel: String,
     pub published_at: String,
     pub download_url: String,
     pub asset_size: u64,
@@ -267,11 +270,60 @@ pub fn installed_android_path(data_dir: &Path, version: &str) -> PathBuf {
         .join("libeasytier_android_jni.so")
 }
 
+/// 以 EasyTier 官方 Release 的 prerelease 标记为准，保持桌面与 Android 的频道一致。
+async fn official_kernel_channels(client: &reqwest::Client) -> HashMap<String, String> {
+    let mut channels = HashMap::new();
+    let Ok(response) = client
+        .get(format!(
+            "https://api.github.com/repos/{OFFICIAL_KERNEL_REPO}/releases?per_page=100"
+        ))
+        .timeout(std::time::Duration::from_secs(3))
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "hppet/0.1")
+        .send()
+        .await
+    else {
+        return channels;
+    };
+    if !response.status().is_success() {
+        return channels;
+    }
+    let Ok(releases) = response.json::<Vec<serde_json::Value>>().await else {
+        return channels;
+    };
+
+    for release in releases {
+        let Some(tag) = release.get("tag_name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let version = tag.trim_start_matches('v');
+        if version.is_empty() {
+            continue;
+        }
+        let name = release.get("name").and_then(|v| v.as_str()).unwrap_or(tag);
+        let lower = format!("{tag} {name}").to_lowercase();
+        let prerelease = release
+            .get("prerelease")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let channel = if prerelease || lower.contains("nightly") || lower.contains("unstable") {
+            "preview"
+        } else {
+            "stable"
+        };
+        channels.insert(version.to_string(), channel.to_string());
+    }
+
+    channels
+}
+
 pub async fn list_android(
     client: &reqwest::Client,
     data_dir: &Path,
     current_version: &str,
 ) -> Result<Vec<AndroidKernelRelease>, String> {
+    let official_channels = official_kernel_channels(client).await;
+
     let res = client
         .get(format!(
             "https://api.github.com/repos/{ANDROID_KERNEL_REPO}/releases?per_page=60"
@@ -347,18 +399,39 @@ pub async fn list_android(
 
         let path = installed_android_path(data_dir, version);
         let installed = path.exists();
+        let name = rel
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&tag)
+            .to_string();
+        let prerelease = rel
+            .get("prerelease")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let channel = official_channels
+            .get(version.trim_start_matches('v'))
+            .cloned()
+            .unwrap_or_else(|| {
+                let lower = format!("{tag} {name}").to_lowercase();
+                let above_stable = android_version_parts(version)
+                    .map(|(major, minor, _)| (major, minor) > ANDROID_STABLE_MINOR)
+                    .unwrap_or(false);
+                if prerelease
+                    || above_stable
+                    || lower.contains("nightly")
+                    || lower.contains("unstable")
+                {
+                    "preview".to_string()
+                } else {
+                    "stable".to_string()
+                }
+            });
         out.push(AndroidKernelRelease {
             tag: tag.clone(),
             version: version.to_string(),
-            name: rel
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or(&tag)
-                .to_string(),
-            prerelease: rel
-                .get("prerelease")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+            name,
+            prerelease,
+            channel,
             published_at: rel
                 .get("published_at")
                 .and_then(|v| v.as_str())
@@ -386,7 +459,7 @@ async fn download_verified(
 ) -> Result<Vec<u8>, String> {
     let prefix = format!("https://github.com/{ANDROID_KERNEL_REPO}/releases/download/");
     if !url.starts_with(&prefix) {
-        return Err(format!("{label}下载地址不在 hppet 仓库 Release 中"));
+        return Err(format!("{label}下载地址不在 hppet_kernel 仓库 Release 中"));
     }
     let expected = expected_sha256
         .trim()
