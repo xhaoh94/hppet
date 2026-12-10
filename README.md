@@ -10,12 +10,28 @@ EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows、Linux �
 
 - 多套 EasyTier 网络配置，支持导入 / 导出
 - 社区公共节点监控与一键加入
-- 连接状态、虚拟 IP、节点列表、运行日志
+- 节点列表支持自定义显示列、NAT 类型中文显示，区分并统计普通节点 / 服务端节点
+- 连接状态、虚拟 IP、节点列表、运行日志；启动自动连接后会立即刷新一次状态
 - 内核版本管理（Windows / Linux / Android，稳定版 / 预览版）
 - Android 在线下载 / 切换 EasyTier 内核（2.6.0+）
 - 开机自启、启动后自动连接（Windows / Linux）
 - Android 8.0+（API 26），VpnService 组网，内核按需在线下载（稳定版 / 预览版）
 - 深色 / 浅色 / 跟随系统主题
+
+## 公共节点监控数据来源
+
+「节点」页展示的社区公共节点信息**并非本项目自建监控**，而是读取社区 Uptime Kuma 监控站
+[info.qtet.cn/uptime](https://info.qtet.cn/uptime) 的 status-page API，相关实现在
+[`src-tauri/src/monitor.rs`](src-tauri/src/monitor.rs)：
+
+| 用途 | 接口 |
+| --- | --- |
+| 节点分组与监控项列表 | `GET https://info.qtet.cn/uptime/api/status-page/easytier` |
+| 在线心跳、延迟与 24h 可用率 | `GET https://info.qtet.cn/uptime/api/status-page/heartbeat/easytier` |
+
+前端通过 Tauri command `fetch_monitor_nodes`（`src/lib/api.ts` 中的 `api.nodes()`）获取加工后的数据；
+后端会过滤官网 / 文档 / web 控制台分组、`[web]` 前缀项以及地址被打码的节点，
+只保留带 `tcp://` / `udp://` 地址的可连接节点。接口可用性由该监控站决定，站点不可用时节点列表会为空。
 
 ## 开发
 

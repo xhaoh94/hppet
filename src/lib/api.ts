@@ -252,6 +252,8 @@ export const api = {
   importProfiles: (path: string) => invoke<Profile[]>("profiles_import", { path }),
   killExternalCore: (pid: number) => invoke<void>("kill_external_core", { pid }),
   peers: () => invoke<PeerInfo[]>("fetch_peers"),
+  // 公共节点监控数据来自社区 Uptime Kuma 站点 info.qtet.cn/uptime，
+  // 由后端 fetch_monitor_nodes 读取并过滤，详见 README「公共节点监控数据来源」。
   nodes: () => invoke<MonitorGroup[]>("fetch_monitor_nodes"),
   kernels: () => invoke<KernelRelease[]>("kernel_list"),
   downloadKernel: (tag: string, url: string) =>

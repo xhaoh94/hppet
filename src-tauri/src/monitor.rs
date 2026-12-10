@@ -1,6 +1,8 @@
 use serde::Serialize;
 use serde_json::Value;
 
+/// 社区公共节点数据来自 info.qtet.cn 的 Uptime Kuma 监控站 status-page API，
+/// 本模块只做读取与过滤（详见 README「公共节点监控数据来源」），不自建监控。
 const BASE: &str = "https://info.qtet.cn/uptime/api/status-page/";
 
 #[derive(Serialize, Clone, Debug)]
@@ -55,6 +57,8 @@ fn extract_address(name: &str) -> Option<(String, String)> {
 }
 
 pub async fn fetch_nodes(client: &reqwest::Client) -> Result<Vec<MonitorGroup>, String> {
+    // status-page/easytier：分组与监控项列表（publicGroupList）
+    // status-page/heartbeat/easytier：在线心跳（heartbeatList）与 24h 可用率（uptimeList）
     let status_url = format!("{BASE}easytier");
     let beat_url = format!("{BASE}heartbeat/easytier");
 

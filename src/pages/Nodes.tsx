@@ -222,7 +222,7 @@ export function Nodes() {
           <div className="flex shrink-0 items-center gap-1.5 border-t border-line/60 px-4 py-1 text-[11.5px] text-muted">
             <Signal size={11} className="shrink-0" />
             <span className="truncate">
-              数据来自社区监控站，标「打码」的节点地址不完整，需自行补全后才能使用
+              数据来自社区监控站 info.qtet.cn/uptime，标「打码」的节点地址不完整，需自行补全后才能使用
             </span>
           </div>
         </Card>
