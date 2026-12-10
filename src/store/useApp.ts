@@ -286,7 +286,29 @@ export const useApp = create<State>()((set, get) => ({
           null,
       });
       if (!boot.status.running) {
-        get().loadExternal();
+        await get().loadExternal();
+        // 升级后首次启动：上一版被安装器强杀时可能留下内核进程，
+        // 如果它就是当前使用的内核文件，直接清理，避免卡在「外部内核」。
+        const previousVersion = localStorage.getItem("hppet-last-version");
+        if (boot.appVersion) localStorage.setItem("hppet-last-version", boot.appVersion);
+        const upgraded = !!previousVersion && previousVersion !== boot.appVersion;
+        const leftover = get().external;
+        if (
+          upgraded &&
+          leftover?.found &&
+          leftover.verified &&
+          leftover.corePath &&
+          boot.settings.corePath &&
+          leftover.corePath.toLowerCase() === boot.settings.corePath.toLowerCase()
+        ) {
+          try {
+            await api.killExternalCore(leftover.pid);
+            set({ external: null });
+            get().notify("info", "已清理上次升级遗留的内核进程");
+          } catch {
+            // 清理失败时保留「外部内核」提示，交给用户手动处理
+          }
+        }
       }
       const autoId = boot.settings.lastProfileId ?? boot.profiles[0]?.id ?? null;
       const coreReady = isAndroid

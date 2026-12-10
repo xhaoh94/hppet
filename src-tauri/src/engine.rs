@@ -258,6 +258,9 @@ pub struct Engine {
     pub android_starting: bool,
     #[cfg(not(target_os = "android"))]
     pub child: Option<Child>,
+    /// Windows Job 句柄：进程被杀时系统会连带结束内核子进程，避免残留成「外部内核」
+    #[cfg(windows)]
+    pub(crate) job: Option<isize>,
     pub profile_id: Option<String>,
     pub started_at: Option<u64>,
     pub core_path: String,
@@ -271,10 +274,60 @@ impl Default for Engine {
             android_starting: false,
             #[cfg(not(target_os = "android"))]
             child: None,
+            #[cfg(windows)]
+            job: None,
             profile_id: None,
             started_at: None,
             core_path: String::new(),
             logs: Arc::new(Mutex::new(VecDeque::new())),
+        }
+    }
+}
+
+/// 把子进程放进 Job Object，并设置「最后一个句柄关闭时结束全部进程」。
+/// 这样即使 hppet 被安装器 / 任务管理器强杀，内核也会跟着退出。
+#[cfg(windows)]
+fn attach_kill_on_close_job(child: &Child) -> Option<isize> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return None;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let configured = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const core::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        if configured == 0 {
+            CloseHandle(job);
+            return None;
+        }
+        let assigned = AssignProcessToJobObject(job, child.as_raw_handle() as HANDLE);
+        if assigned == 0 {
+            CloseHandle(job);
+            return None;
+        }
+        Some(job as isize)
+    }
+}
+
+#[cfg(windows)]
+fn close_job(job: Option<isize>) {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    if let Some(handle) = job {
+        unsafe {
+            CloseHandle(handle as HANDLE);
         }
     }
 }
@@ -359,6 +412,13 @@ impl Engine {
             spawn_reader(self.logs.clone(), app.clone(), stderr);
         }
 
+        #[cfg(windows)]
+        {
+            // 旧 Job 先释放（旧子进程已在上面 stop 时杀掉）
+            close_job(self.job.take());
+            self.job = attach_kill_on_close_job(&child);
+        }
+
         self.child = Some(child);
         self.profile_id = Some(profile.id.clone());
         self.started_at = Some(now_ms());
@@ -375,6 +435,8 @@ impl Engine {
             let _ = child.wait();
             push_log(&self.logs, app, format!("[hppet] 已停止内核（PID {pid}）：{reason}"));
         }
+        #[cfg(windows)]
+        close_job(self.job.take());
         self.profile_id = None;
         self.started_at = None;
     }
