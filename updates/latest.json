@@ -1,15 +1,15 @@
 {
-  "version": "0.1.1",
-  "notes": "hppet v0.1.1",
-  "pub_date": "2026-12-09T15:01:41Z",
+  "version": "0.1.2",
+  "notes": "hppet v0.1.2",
+  "pub_date": "2026-12-10T04:22:52Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWW9jU3RQSHpiUTkyTXk5U2hQcGVHS2RodElReHZSa2wzb3lDN0hXNUhHZFliaWlBYTE0OTBtYmpFTFkyRGJyZHlKWE5hNi9aa2ZpN1lpNEl5WXlwNGtDTWdVWjBkTEEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODI0OTg1CWZpbGU6aHBwZXRfMC4xLjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMS4xCklFQmVNVHhyZ2F1VERLRHJqdllEYXhwLzFyWGlHMWFLQXZ0anpPcGxBc3NwYUhWdjJobDArUXN1a2E3N1JzQkNhNTN6Ukl6NEJKNU93Z211ZktBWUJBPT0K",
-      "url": "https://github.com/xhaoh94/hppet/releases/download/app-v0.1.1/hppet-windows-x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWW9jU3RQSHpiUTdsQUgwajhRRHdiTWZXZzIreFk4UVhKanRkaFJQdHVsV2FmcjlJNTIyM0ZjMk1XR25RQXZmLzY2ZGZNSVhKUjBqWGN2T25ndHpXM1hqZkpmbGQvbXdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODc2MzE2CWZpbGU6aHBwZXRfMC4xLjJfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMS4yCnNQdi85RENCNXo1SXVxUXFxL09oU0U0ZTBIdGtMRVR0RjVMa2l6aFpzc2w1T3VPRG9PZW1URmVYZjh5dVpkUEdqVW1ldVZsT1pudVVIWkZpQ054d0F3PT0K",
+      "url": "https://github.com/xhaoh94/hppet/releases/download/app-v0.1.2/hppet-windows-x64-setup.exe"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWW9jU3RQSHpiUTlQVUtORlk2L3lkZ1g5ZUJkZy9IclA4RGoxU3RJNzNzNEtZTjlPSWxpQnNGK2Y0cThJMTh6a3BSd0VkMStSTUdENGp0WjNjRGpKaldDZk8reTh3Y2c0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODI0OTg4CWZpbGU6aHBwZXRfMC4xLjFfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjEuMQpoYTlwSmhHTC9rNFo5Y1doSWQyNXRNOEZ5NDRwQVhYODZNOWFlVkN2Z0pQT0NaNG10QXpBazI5MXlBMkFFQnhzTVpzb2dHR29TaG54TXIzTkRRWmpCUT09Cg==",
-      "url": "https://github.com/xhaoh94/hppet/releases/download/app-v0.1.1/hppet-linux-x86_64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWW9jU3RQSHpiUTQxVmpDL0V1R3FqSW93SzRrNDRjZkJvc2wvdnd5YXRsUFJ3OWJVbGp4RkZwOVhMRHZaRVM2eTdlU09RU1puT2Q1aUttRUVpZ3BwRS8wSE55M1VLc3cwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODc2MjU5CWZpbGU6aHBwZXRfMC4xLjJfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjowLjEuMgpXekFNTXlsK2pLNDhmbHkxVmVZcnl4NUdhMVhBbmNONnlDeGl1eEFEWTM5dmtGL2JzVEozM3J5Nnh3OWZlNk5uWkdmT1RaQ2JUVytBREdES0I4N2NCUT09Cg==",
+      "url": "https://github.com/xhaoh94/hppet/releases/download/app-v0.1.2/hppet-linux-x86_64.AppImage"
     }
   }
 }
