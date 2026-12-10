@@ -52,6 +52,10 @@ export type UpdateStage =
 let desktopUpdate: DesktopUpdate | null = null;
 let androidUpdateTimer: number | undefined;
 let notifiedUpdateVersion: string | null = null;
+/** 连续观察到「未运行」的次数，避免状态轮询偶发抖动清空节点列表 */
+let runningFalseStreak = 0;
+/** 节点拉取进行中，防止高频刷新堆积请求 */
+let peersFetching = false;
 
 const UPDATE_ERROR_MESSAGES: Record<string, string> = {
   CHECKSUM_MISMATCH: "安装包校验失败，请重新下载",
@@ -96,7 +100,8 @@ function beginAndroidUpdatePolling() {
     void useApp.getState().refreshAndroidUpdate();
   };
   void tick();
-  androidUpdateTimer = window.setInterval(tick, 800);
+  // 系统下载器进度变化不需要 1 秒内多次查询，1.5 秒兼硕流畅与耗电
+  androidUpdateTimer = window.setInterval(tick, 1500);
 }
 
 function applyAndroidUpdateStatus(status: AndroidUpdateStatus) {
@@ -153,7 +158,7 @@ const emptySettings: Settings = {
   minimizeToTray: true,
   lastProfileId: null,
   peerRefreshMs: 5000,
-  peerColumns: ["ipv4", "hostname", "tunnelProto", "lossRate", "latMs", "version", "cost"],
+  peerColumns: ["ipv4", "hostname", "cost", "latMs", "natType", "version", "tunnelProto", "lossRate"],
   hideServerPeers: false,
 };
 
@@ -321,14 +326,18 @@ export const useApp = create<State>()((set, get) => ({
     if (!get().ready) return;
     try {
       const status = await api.status();
+      runningFalseStreak = status.running ? 0 : runningFalseStreak + 1;
+      // 切后台/刚启动时 status 可能瞬时返回未运行，连续两次才认定已停止
+      const confirmedStopped = !status.running && runningFalseStreak >= 2;
       set((s) => ({
         status: { ...status, logs: s.status.logs },
-        peers: status.running ? s.peers : [],
-        peersAt: status.running ? s.peersAt : null,
-        peersError: status.running ? s.peersError : null,
-        settings: status.profileId
-          ? { ...s.settings, lastProfileId: status.profileId }
-          : s.settings,
+        peers: status.running || !confirmedStopped ? s.peers : [],
+        peersAt: status.running || !confirmedStopped ? s.peersAt : null,
+        peersError: status.running || !confirmedStopped ? s.peersError : null,
+        settings:
+          status.profileId && status.profileId !== s.settings.lastProfileId
+            ? { ...s.settings, lastProfileId: status.profileId }
+            : s.settings,
       }));
     } catch {
       // 内核尚未初始化时静默失败
@@ -352,6 +361,7 @@ export const useApp = create<State>()((set, get) => ({
     if (!external?.found) return;
     try {
       await api.killExternalCore(external.pid);
+      runningFalseStreak = 0;
       set({ external: null, peers: [], peersAt: null, peersError: null });
       get().notify("ok", "已结束外部内核");
     } catch (err) {
@@ -384,7 +394,13 @@ export const useApp = create<State>()((set, get) => ({
     try {
       if (status.running) {
         const next = await api.stop();
-        set((s) => ({ status: { ...next, logs: s.status.logs } }));
+        runningFalseStreak = 0;
+        set((s) => ({
+          status: { ...next, logs: s.status.logs },
+          peers: [],
+          peersAt: null,
+          peersError: null,
+        }));
         get().notify("info", "已断开连接");
         return;
       }
@@ -498,14 +514,30 @@ export const useApp = create<State>()((set, get) => ({
 
   refreshPeers: async () => {
     if (!get().status.running) {
-      set({ peers: [], peersAt: null });
+      const { peers, peersAt, peersError } = get();
+      // 已经是空状态时不要新建空数组，避免轮询触发无意义重渲染
+      if (peers.length || peersAt !== null || peersError !== null) {
+        set({ peers: [], peersAt: null, peersError: null });
+      }
       return;
     }
+    if (peersFetching) return;
+    peersFetching = true;
     try {
       const peers = await api.peers();
+      // 请求期间可能已经断开，别把结果写回去
+      if (!get().status.running) return;
+      // 内核瞬时无数据时会返回空列表（实例重建/RPC 忙）；
+      // 此时保留旧列表，避免界面闪成「等待其他节点加入」
+      if (peers.length === 0 && get().peers.length > 0) {
+        set({ peersError: null });
+        return;
+      }
       set({ peers, peersAt: Date.now(), peersError: null });
     } catch (err) {
       set({ peersError: String(err) });
+    } finally {
+      peersFetching = false;
     }
   },
 

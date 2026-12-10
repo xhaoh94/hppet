@@ -355,11 +355,13 @@ pub fn engine_status(app: AppHandle, state: State<'_, AppState>) -> Result<Engin
         .map(|e| e.is_running(&app))
         .unwrap_or(false);
     let mut e = state.engine.lock().map_err(|_| "读取内核状态失败")?;
-    let status = e.status(&app);
+    let mut status = e.status(&app);
     if was_running && !status.running {
         drop(e);
         sync_tray_toggle(&app, false);
     }
+    // 日志已通过 engine-log 事件实时推送，2 秒轮询不必重复传输整份日志
+    status.logs.clear();
     Ok(status)
 }
 

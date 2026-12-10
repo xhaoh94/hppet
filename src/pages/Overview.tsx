@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   ChevronDown,
@@ -16,6 +16,7 @@ import {
 
 import {
   DEFAULT_PEER_COLUMNS,
+  isLocalPeer,
   isServerPeer,
   PeerTable,
 } from "../components/PeerTable";
@@ -24,27 +25,216 @@ import { api } from "../lib/api";
 import { cn, formatDuration, isAndroid, isLinux } from "../lib/utils";
 import { useApp } from "../store/useApp";
 
+/** 文字在容器内自适应缩小，保证 IP / 路径等长文本完整显示 */
+function FitText({
+  text,
+  className,
+  minSize = 9.5,
+  maxSize = 15.5,
+  title,
+}: {
+  text: string;
+  className?: string;
+  minSize?: number;
+  maxSize?: number;
+  title?: string;
+}) {
+  const wrapRef = useRef<HTMLSpanElement>(null);
+  const probeRef = useRef<HTMLSpanElement>(null);
+  const [size, setSize] = useState(maxSize);
+
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    const probe = probeRef.current;
+    if (!wrap || !probe) return;
+
+    const measure = () => {
+      const available = wrap.clientWidth;
+      const needed = probe.getBoundingClientRect().width;
+      if (available <= 0 || needed <= 0) return;
+      const next =
+        needed <= available
+          ? maxSize
+          : Math.max(minSize, (maxSize * available) / needed - 0.3);
+      setSize(Math.round(next * 10) / 10);
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(wrap);
+    return () => observer.disconnect();
+  }, [text, maxSize, minSize]);
+
+  return (
+    <span ref={wrapRef} className="relative block">
+      <span
+        className={cn("block truncate font-medium text-body", className)}
+        style={{ fontSize: `${size}px`, lineHeight: 1.4 }}
+        title={title ?? text}
+      >
+        {text}
+      </span>
+      <span
+        ref={probeRef}
+        aria-hidden
+        className="pointer-events-none absolute left-0 top-0 whitespace-nowrap font-medium"
+        style={{ fontSize: `${maxSize}px`, visibility: "hidden" }}
+      >
+        {text}
+      </span>
+    </span>
+  );
+}
+
 function Stat({
   icon: Icon,
   label,
   value,
   hint,
+  className,
 }: {
   icon: typeof Cpu;
   label: string;
   value: string;
   hint?: string;
+  className?: string;
 }) {
   return (
-    <Card className="px-4 py-3">
+    <Card className={cn("px-4 py-3", className)}>
       <div className="flex items-center gap-1.5 text-[12px] text-muted">
         <Icon size={13} />
         {label}
       </div>
-      <div className="mt-2 truncate text-[15.5px] font-medium text-body" title={value}>
-        {value}
+      <div className="mt-2">
+        <FitText text={value} />
       </div>
       {hint && <div className="mt-0.5 truncate text-[11.5px] text-muted">{hint}</div>}
+    </Card>
+  );
+}
+
+function PeerCountCard({ normal, server }: { normal: number; server: number }) {
+  const rows = [
+    { label: "普通", value: normal, dot: "bg-ok" },
+    { label: "服务器", value: server, dot: "bg-brand" },
+  ];
+  return (
+    <Card className="px-4 py-3">
+      <div className="flex items-center gap-1.5 text-[12px] text-muted">
+        <Waypoints size={13} />
+        <span>节点数</span>
+        <span className="ml-auto font-mono text-[11.5px] tabular-nums text-muted/70">
+          {normal + server}
+        </span>
+      </div>
+      <div className="mt-2 space-y-[3px]">
+        {rows.map((row) => (
+          <div key={row.label} className="flex items-center justify-between gap-2">
+            <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-muted">
+              <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", row.dot)} />
+              <span className="truncate">{row.label}</span>
+            </span>
+            <span className="shrink-0 font-mono text-[13.5px] font-medium tabular-nums text-body">
+              {row.value}
+            </span>
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+function LogsCard() {
+  const logs = useApp((s) => s.logs);
+  const notify = useApp((s) => s.notify);
+  const [showLogs, setShowLogs] = useState(false);
+  const [copiedLogs, setCopiedLogs] = useState(false);
+  const logRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showLogs) return;
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [logs.length, showLogs]);
+
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex items-center justify-between gap-2 border-b border-line/70 px-4 py-2.5">
+        <button
+          onClick={() => setShowLogs((v) => !v)}
+          className="group flex min-w-0 flex-1 items-center gap-2 text-left text-[13px] text-dim transition-colors hover:text-body"
+          title={showLogs ? "收起日志" : "展开日志"}
+        >
+          <Terminal size={14} className="shrink-0" />
+          <span className="shrink-0">运行日志</span>
+          <span className="shrink-0 text-[11.5px] text-muted">{logs.length} 行</span>
+          <ChevronDown
+            size={13}
+            className={cn(
+              "shrink-0 text-muted transition-transform duration-200",
+              showLogs && "rotate-180",
+            )}
+          />
+        </button>
+        {showLogs && (
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(logs.join("\n"));
+                  setCopiedLogs(true);
+                  window.setTimeout(() => setCopiedLogs(false), 1400);
+                } catch {
+                  notify("err", "复制失败，剪贴板不可用");
+                }
+              }}
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-muted transition-colors hover:bg-hover hover:text-dim"
+            >
+              {copiedLogs ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
+              {copiedLogs ? "已复制" : "复制"}
+            </button>
+            <button
+              onClick={() => {
+                api.clearLogs().catch(() => {});
+                useApp.setState({ logs: [] });
+              }}
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-muted transition-colors hover:bg-hover hover:text-dim"
+            >
+              <Trash2 size={12} />
+              清空
+            </button>
+          </div>
+        )}
+      </div>
+      {showLogs && (
+        <div
+          ref={logRef}
+          className="h-[240px] overflow-y-auto bg-ink/40 p-3 font-mono text-[12px] leading-[1.7]"
+        >
+          {logs.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center gap-1 text-muted">
+              <Clock3 size={16} />
+              <span className="text-[12.5px]">还没有日志，连接后这里会实时显示内核输出</span>
+            </div>
+          ) : (
+            logs.map((line, index) => (
+              <div
+                key={index}
+                className={cn(
+                  "whitespace-pre-wrap break-all",
+                  /error|failed|panic/i.test(line)
+                    ? "text-danger/90"
+                    : line.startsWith("[hppet]")
+                      ? "text-brand/80"
+                      : "text-dim",
+                )}
+              >
+                {line}
+              </div>
+            ))
+          )}
+        </div>
+      )}
     </Card>
   );
 }
@@ -52,9 +242,8 @@ function Stat({
 export function Overview() {
   const profiles = useApp((s) => s.profiles);
   const selectedId = useApp((s) => s.selectedId);
-  const status = useApp((s) => s.status);
+  const statusProfileId = useApp((s) => s.status.profileId);
   const settings = useApp((s) => s.settings);
-  const logs = useApp((s) => s.logs);
   const busy = useApp((s) => s.busy);
   const elevated = useApp((s) => s.elevated);
   const peersAt = useApp((s) => s.peersAt);
@@ -70,38 +259,68 @@ export function Overview() {
 
   const peers = useApp((s) => s.peers);
   const [now, setNow] = useState(Date.now());
-  const [showLogs, setShowLogs] = useState(false);
-  const [copiedLogs, setCopiedLogs] = useState(false);
-  const logRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    // 运行时长仅在桌面端显示，移动端没必要每秒重建整棵组件树
+    if (isAndroid) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    if (!showLogs) return;
-    const el = logRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [logs.length, showLogs]);
-
   const profile = useMemo(
-    () => profiles.find((p) => p.id === (status.profileId ?? selectedId)) ?? null,
-    [profiles, status.profileId, selectedId],
+    () => profiles.find((p) => p.id === (statusProfileId ?? selectedId)) ?? null,
+    [profiles, statusProfileId, selectedId],
   );
 
-  const running = status.running;
-  const starting = status.starting && !running;
+  // 拆分 status 选择器，避免每次 2 秒轮询都让整页重渲染
+  const running = useApp((s) => s.status.running);
+  const starting = useApp((s) => s.status.starting) && !running;
+  const pid = useApp((s) => s.status.pid);
+  const startedAt = useApp((s) => s.status.startedAt);
   const externalActive = !running && !!external?.found;
-  const localPeer = peers.find((item) => item.cost === "Local");
-  const visiblePeerCount = useMemo(
-    () =>
-      settings.hideServerPeers
-        ? peers.filter((peer) => !isServerPeer(peer)).length
-        : peers.length,
-    [peers, settings.hideServerPeers],
-  );
+  const localPeer = peers.find((item) => isLocalPeer(item));
+  const peerCounts = useMemo(() => {
+    let normal = 0;
+    let server = 0;
+    for (const peer of peers) {
+      if (isServerPeer(peer)) server += 1;
+      else normal += 1;
+    }
+    return { normal, server };
+  }, [peers]);
   const kernelMissing = !isAndroid && !settings.corePath;
+
+  // 稳定引用，避免 PeerTable 的 memo 失效
+  const serverAddrs = useMemo(() => profile?.peers ?? [], [profile?.peers]);
+
+  const changeRefresh = useCallback(
+    (ms: number) => {
+      void updateSettings({ peerRefreshMs: ms });
+    },
+    [updateSettings],
+  );
+
+  const toggleHideServers = useCallback(
+    (next: boolean) => {
+      void updateSettings({ hideServerPeers: next });
+    },
+    [updateSettings],
+  );
+
+  const toggleColumn = useCallback(
+    (key: string) => {
+      const current = useApp.getState().settings.peerColumns;
+      const next = current.includes(key)
+        ? current.filter((item) => item !== key)
+        : [...current, key];
+      void updateSettings({ peerColumns: next });
+    },
+    [updateSettings],
+  );
+
+  const resetColumns = useCallback(() => {
+    void updateSettings({ peerColumns: DEFAULT_PEER_COLUMNS });
+  }, [updateSettings]);
 
   const connect = () => {
     if (!profile) {
@@ -225,7 +444,7 @@ export function Overview() {
               <div className="hidden text-right md:block">
                 <div className="text-[11.5px] text-muted">已运行</div>
                 <div className="mt-0.5 text-[13.5px] text-dim">
-                  {formatDuration(status.startedAt, now)}
+                  {formatDuration(startedAt, now)}
                 </div>
               </div>
             )}
@@ -262,11 +481,11 @@ export function Overview() {
         </div>
       </Card>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-3 gap-3 lg:grid-cols-4">
         <Stat
           icon={Cpu}
           label="进程 PID"
-          value={status.pid ? String(status.pid) : externalActive ? String(external?.pid) : "—"}
+          value={pid ? String(pid) : externalActive ? String(external?.pid) : "—"}
           hint={
             running
               ? isAndroid
@@ -276,24 +495,25 @@ export function Overview() {
                 ? "外部内核"
                 : "内核未运行"
           }
+          className="hidden lg:block"
         />
-        <Stat
-          icon={Waypoints}
-          label="节点数"
-          value={String(visiblePeerCount)}
-          hint="当前已组网节点"
-        />
+        <PeerCountCard normal={peerCounts.normal} server={peerCounts.server} />
         <Stat
           icon={Network}
           label="虚拟 IP"
           value={
-            isAndroid && running && localPeer?.ipv4
+            running && localPeer?.ipv4
               ? localPeer.ipv4
               : profile?.useDhcp
                 ? "DHCP"
                 : profile?.ipv4 || "—"
           }
-          hint={profile?.hostname || (isAndroid && running ? "系统自动分配" : "hostname 未设置")}
+          hint={
+            profile?.hostname ||
+            (running && localPeer?.ipv4
+              ? "当前实际分配"
+              : "hostname 未设置")
+          }
         />
         <Stat
           icon={ShieldCheck}
@@ -328,99 +548,14 @@ export function Overview() {
         refreshMs={settings.peerRefreshMs}
         hideServers={settings.hideServerPeers}
         onRefresh={refreshPeers}
-        onChangeRefresh={(ms) => updateSettings({ peerRefreshMs: ms })}
-        onToggleHideServers={(next) => updateSettings({ hideServerPeers: next })}
-        onToggleColumn={(key) => {
-          const current = settings.peerColumns;
-          const next = current.includes(key)
-            ? current.filter((item) => item !== key)
-            : [...current, key];
-          updateSettings({ peerColumns: next });
-        }}
-        onResetColumns={() =>
-          updateSettings({ peerColumns: DEFAULT_PEER_COLUMNS })
-        }
-        serverAddrs={profile?.peers ?? []}
+        onChangeRefresh={changeRefresh}
+        onToggleHideServers={toggleHideServers}
+        onToggleColumn={toggleColumn}
+        onResetColumns={resetColumns}
+        serverAddrs={serverAddrs}
       />
 
-      <Card className="overflow-hidden">
-        <div className="flex items-center justify-between gap-2 border-b border-line/70 px-4 py-2.5">
-          <button
-            onClick={() => setShowLogs((v) => !v)}
-            className="group flex min-w-0 flex-1 items-center gap-2 text-left text-[13px] text-dim transition-colors hover:text-body"
-            title={showLogs ? "收起日志" : "展开日志"}
-          >
-            <Terminal size={14} className="shrink-0" />
-            <span className="shrink-0">运行日志</span>
-            <span className="shrink-0 text-[11.5px] text-muted">{logs.length} 行</span>
-            <ChevronDown
-              size={13}
-              className={cn(
-                "shrink-0 text-muted transition-transform duration-200",
-                showLogs && "rotate-180",
-              )}
-            />
-          </button>
-          {showLogs && (
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(logs.join("\n"));
-                      setCopiedLogs(true);
-                      window.setTimeout(() => setCopiedLogs(false), 1400);
-                    } catch {
-                      notify("err", "复制失败，剪贴板不可用");
-                    }
-                  }}
-                  className="flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-muted transition-colors hover:bg-hover hover:text-dim"
-                >
-                  {copiedLogs ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
-                  {copiedLogs ? "已复制" : "复制"}
-                </button>
-                <button
-                  onClick={() => {
-                    api.clearLogs().catch(() => {});
-                    useApp.setState({ logs: [] });
-                  }}
-                  className="flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-muted transition-colors hover:bg-hover hover:text-dim"
-                >
-                  <Trash2 size={12} />
-                清空
-              </button>
-            </div>
-          )}
-        </div>
-        {showLogs && (
-          <div
-            ref={logRef}
-            className="h-[240px] overflow-y-auto bg-ink/40 p-3 font-mono text-[12px] leading-[1.7]"
-          >
-            {logs.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center gap-1 text-muted">
-                <Clock3 size={16} />
-                <span className="text-[12.5px]">还没有日志，连接后这里会实时显示内核输出</span>
-              </div>
-            ) : (
-              logs.map((line, index) => (
-                <div
-                  key={index}
-                  className={cn(
-                    "whitespace-pre-wrap break-all",
-                    /error|failed|panic/i.test(line)
-                      ? "text-danger/90"
-                      : line.startsWith("[hppet]")
-                        ? "text-brand/80"
-                        : "text-dim",
-                  )}
-                >
-                  {line}
-                </div>
-              ))
-            )}
-          </div>
-        )}
-      </Card>
+      <LogsCard />
 
       {!profile && (
         <Card className="flex items-center justify-between p-4">

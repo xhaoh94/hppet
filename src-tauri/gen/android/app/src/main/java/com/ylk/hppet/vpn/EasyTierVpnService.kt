@@ -38,8 +38,19 @@ class EasyTierVpnService : VpnService() {
         var lastError: String? = null
             private set
 
-        @Volatile
-        var startCallback: ((Boolean, String?) -> Unit)? = null
+        /** 启动结果回调。允许多个并发启动请求各自等待结果，避免互相覆盖。 */
+        private val startCallbacks =
+            java.util.concurrent.CopyOnWriteArrayList<(Boolean, String?) -> Unit>()
+
+        fun addStartCallback(callback: (Boolean, String?) -> Unit) {
+            startCallbacks.add(callback)
+        }
+
+        private fun notifyStartCallbacks(ok: Boolean, message: String?) {
+            val pending = startCallbacks.toList()
+            startCallbacks.clear()
+            pending.forEach { it(ok, message) }
+        }
 
         fun start(context: Context, params: VpnParams) {
             val intent = Intent(context, EasyTierVpnService::class.java).apply {
@@ -93,8 +104,7 @@ class EasyTierVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     private var running = false
     private var instanceName = ""
-    private var keepAlive: Thread? = null
-
+    private var currentParams: VpnParams? = null
     fun isRunning(): Boolean = running
 
     override fun onCreate() {
@@ -118,7 +128,13 @@ class EasyTierVpnService : VpnService() {
                     return Service.START_NOT_STICKY
                 }
                 try {
-                    startVpn(VpnParams.fromJson(JSONObject(raw)))
+                    val params = VpnParams.fromJson(JSONObject(raw))
+                    // 重复的启动请求（例如并发初始化）且参数完全一致时，不重建 TUN 与内核实例
+                    if (running && instanceName == params.instanceName && currentParams == params) {
+                        notifyStart(true, null)
+                    } else {
+                        startVpn(params)
+                    }
                 } catch (t: Throwable) {
                     fail("解析 VPN 参数失败: ${t.message}")
                 }
@@ -136,6 +152,7 @@ class EasyTierVpnService : VpnService() {
                 stopVpnLocked(deleteInstance = false)
             }
             instanceName = params.instanceName
+            currentParams = params
             try {
                 val builder = Builder()
                 builder.setSession("hppet - ${params.instanceName}")
@@ -171,24 +188,11 @@ class EasyTierVpnService : VpnService() {
                     NOTIFICATION_ID,
                     buildNotification(params.title, params.text),
                 )
-                startKeepAlive()
                 notifyStart(true, null)
             } catch (t: Throwable) {
                 fail("${t.message ?: t.javaClass.simpleName}")
             }
         }
-    }
-
-    private fun startKeepAlive() {
-        keepAlive?.interrupt()
-        keepAlive = Thread {
-            try {
-                while (running && vpnInterface != null) {
-                    Thread.sleep(1000)
-                }
-            } catch (_: InterruptedException) {
-            }
-        }.also { it.isDaemon = true; it.start() }
     }
 
     private fun stopVpn(deleteInstance: Boolean) {
@@ -201,9 +205,7 @@ class EasyTierVpnService : VpnService() {
 
     private fun stopVpnLocked(deleteInstance: Boolean) {
         running = false
-        keepAlive?.interrupt()
-        keepAlive = null
-
+        currentParams = null
         if (instanceName.isNotEmpty()) {
             runCatching { EasyTierJNI.setTunFd(instanceName, 0) }
             if (deleteInstance) {
@@ -216,15 +218,14 @@ class EasyTierVpnService : VpnService() {
     }
 
     private fun notifyStart(ok: Boolean, message: String?) {
-        val callback = startCallback
-        startCallback = null
-        callback?.invoke(ok, message)
+        notifyStartCallbacks(ok, message)
     }
 
     private fun fail(message: String) {
         lastError = message
         notifyStart(false, message)
         running = false
+        currentParams = null
         runCatching { vpnInterface?.close() }
         vpnInterface = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -279,6 +280,7 @@ class EasyTierVpnService : VpnService() {
         synchronized(this) {
             val name = instanceName
             running = false
+            currentParams = null
             runCatching { vpnInterface?.close() }
             vpnInterface = null
             if (name.isNotEmpty()) {
@@ -292,7 +294,8 @@ class EasyTierVpnService : VpnService() {
 
     override fun onDestroy() {
         synchronized(this) {
-            stopVpnLocked(deleteInstance = false)
+            // 服务被系统回收时也要删除内核实例，避免下次启动同名实例冲突
+            stopVpnLocked(deleteInstance = true)
             instance = null
         }
         super.onDestroy()

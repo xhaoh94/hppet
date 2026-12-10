@@ -38,3 +38,6 @@ local.properties
 # Local environment files
 .env
 .env.*
+
+# Kotlin daemon session files
+src-tauri/gen/android/.kotlin/

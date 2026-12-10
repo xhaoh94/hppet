@@ -496,6 +496,7 @@ pub fn peers(app: &AppHandle) -> Result<Vec<PeerInfo>, String> {
     let root: Value = serde_json::from_str(&raw).map_err(|e| format!("解析组网信息失败：{e}"))?;
     let root = root.get("map").cloned().unwrap_or(root);
     let Some(table) = root.as_object() else {
+        // 实例信息短暂为空（重建 / RPC 忙）时返回空列表，前端会保留上一份数据
         return Ok(Vec::new());
     };
     let Some((_name, info)) = table.iter().next() else {

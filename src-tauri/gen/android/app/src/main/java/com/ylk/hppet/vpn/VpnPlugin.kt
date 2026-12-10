@@ -105,7 +105,7 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
                 )
                 val latch = CountDownLatch(1)
                 var serviceError: String? = null
-                EasyTierVpnService.startCallback = { ok, error ->
+                EasyTierVpnService.addStartCallback { ok, error ->
                     if (!ok) serviceError = error ?: "VPN 服务启动失败"
                     latch.countDown()
                 }
@@ -122,7 +122,8 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
                 result.put("ipv4", ipv4)
                 activity.runOnUiThread { invoke.resolve(result) }
             } catch (t: Throwable) {
-                if (coreStarted) {
+                // 服务可能已被另一个并发启动请求拉起来，此时不要杀掉正在运行的内核
+                if (coreStarted && EasyTierVpnService.instance?.isRunning() != true) {
                     runCatching { EasyTierJNI.stopInstance(args.instanceName) }
                 }
                 val message = t.message ?: t.javaClass.simpleName

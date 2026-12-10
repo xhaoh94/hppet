@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Check, Columns3, RefreshCw, RotateCcw, Users } from "lucide-react";
 
 import type { PeerInfo } from "../lib/api";
@@ -12,36 +12,71 @@ export function isServerPeer(peer: PeerInfo) {
   return name.length > 0 && SERVER_RE.test(name);
 }
 
+/**
+ * 本机节点判定。
+ * Android 直接给出 Local；桌面 easytier-cli 的 cost_to_str 只有 p2p / relay(n)，
+ * 本机（cost = 0）会输出 relay(0)，两种写法都要识别。
+ */
+export function isLocalPeer(peer: PeerInfo) {
+  const cost = (peer.cost || "").trim().toLowerCase();
+  return cost === "local" || cost === "relay(0)";
+}
+
 interface ColumnMeta {
   key: keyof PeerInfo;
   label: string;
 }
 
 export const PEER_COLUMNS: ColumnMeta[] = [
+  { key: "cost", label: "链路" },
+  { key: "latMs", label: "延迟" },
+  { key: "natType", label: "NAT" },
   { key: "ipv4", label: "地址" },
   { key: "hostname", label: "主机名" },
   { key: "tunnelProto", label: "协议" },
   { key: "lossRate", label: "丢包率" },
-  { key: "latMs", label: "延迟" },
   { key: "version", label: "内核版本" },
-  { key: "natType", label: "NAT 类型" },
-  { key: "cost", label: "链路" },
   { key: "rxBytes", label: "接收" },
   { key: "txBytes", label: "发送" },
 ];
 
-/** 主机名是卡片的固定标题，不参与字段开关 */
-const MENU_COLUMNS = PEER_COLUMNS.filter((c) => c.key !== "hostname");
+/** 主机名是卡片的固定标题，不参与字段开关；地址固定放在菜单首位 */
+const MENU_COLUMNS = [
+  PEER_COLUMNS.find((column) => column.key === "ipv4")!,
+  ...PEER_COLUMNS.filter(
+    (column) => column.key !== "hostname" && column.key !== "ipv4",
+  ),
+];
 
 export const DEFAULT_PEER_COLUMNS = [
   "ipv4",
   "hostname",
+  "cost",
+  "latMs",
+  "natType",
+  "version",
   "tunnelProto",
   "lossRate",
-  "latMs",
-  "version",
-  "cost",
 ];
+
+/** EasyTier NAT 类型枚举 → 中文 */
+const NAT_LABELS: Record<string, string> = {
+  unknown: "未知",
+  openinternet: "开放互联网",
+  nopat: "无 NAT",
+  fullcone: "全锥形",
+  restricted: "地址受限",
+  portrestricted: "端口受限",
+  symmetric: "对称型",
+  symudpfirewall: "对称型 UDP 防火墙",
+  symmetriceasyinc: "对称型（易增）",
+  symmetriceasydec: "对称型（易减）",
+};
+
+function natLabel(value: string) {
+  const key = value.trim().toLowerCase();
+  return NAT_LABELS[key] ?? value;
+}
 
 const REFRESH_OPTIONS = [
   { value: 1000, label: "1 秒" },
@@ -121,6 +156,12 @@ function renderCell(
         );
       }
       return <Dash />;
+    case "natType":
+      return isBlank(peer.natType) ? (
+        <Dash />
+      ) : (
+        <span title={peer.natType}>{natLabel(peer.natType)}</span>
+      );
     case "tunnelProto":
       return isBlank(peer.tunnelProto) ? (
         <Dash />
@@ -166,7 +207,7 @@ function renderCell(
         <Dash />
       );
     case "cost":
-      if (peer.cost === "Local") return <span className="text-dim">本机</span>;
+      if (isLocalPeer(peer)) return <span className="text-dim">本机</span>;
       if (isBlank(peer.cost)) return <Dash />;
       return (
         <span
@@ -204,11 +245,11 @@ interface Props {
   onToggleColumn: (key: string) => void;
   onResetColumns: () => void;
   onToggleHideServers: (next: boolean) => void;
-  onRefresh: () => void;
+  onRefresh: () => Promise<void>;
   serverAddrs?: string[];
 }
 
-export function PeerTable({
+function PeerTableImpl({
   peers,
   running,
   updatedAt,
@@ -224,6 +265,7 @@ export function PeerTable({
   serverAddrs,
 }: Props) {
   const [open, setOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const showAddress = columns.includes("ipv4");
 
@@ -246,7 +288,7 @@ export function PeerTable({
     () =>
       [...listed].sort(
         (a, b) =>
-          Number(b.cost === "Local") - Number(a.cost === "Local") ||
+          Number(isLocalPeer(b)) - Number(isLocalPeer(a)) ||
           a.hostname.localeCompare(b.hostname),
       ),
     [listed],
@@ -266,18 +308,13 @@ export function PeerTable({
           {hiddenCount > 0 && (
             <span className="shrink-0 text-[11.5px] text-muted">隐藏 {hiddenCount}</span>
           )}
-          {updatedAt && (
-            <span className="truncate font-mono text-[11px] text-muted/70">
-              {new Date(updatedAt).toLocaleTimeString("zh-CN", { hour12: false })}
-            </span>
-          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
           <select
             value={refreshMs}
             onChange={(e) => onChangeRefresh(Number(e.target.value))}
-            className="h-7 cursor-pointer rounded-md border border-line bg-ink/60 px-1.5 text-[12px] text-dim outline-none hover:border-brand/40"
+            className="h-8 cursor-pointer rounded-md border border-line bg-ink/60 px-1.5 text-[12px] text-dim outline-none hover:border-brand/40"
             title="刷新频率"
           >
             {REFRESH_OPTIONS.map((option) => (
@@ -288,18 +325,28 @@ export function PeerTable({
           </select>
 
           <button
-            onClick={onRefresh}
+            onClick={async () => {
+              setRefreshing(true);
+              try {
+                await onRefresh();
+              } finally {
+                setRefreshing(false);
+              }
+            }}
             title="立即刷新"
-            className="grid h-7 w-7 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-body"
+            className="grid h-8 w-8 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-body"
           >
-            <RefreshCw size={13} />
+            <RefreshCw
+              size={14}
+              className={cn(refreshing && "animate-spin")}
+            />
           </button>
 
           <button
             onClick={() => setOpen((v) => !v)}
             title="显示设置"
             className={cn(
-              "grid h-7 w-7 place-items-center rounded-md transition-colors",
+              "grid h-8 w-8 place-items-center rounded-md transition-colors",
               open
                 ? "bg-brand/15 text-brand"
                 : "text-muted hover:bg-hover hover:text-body",
@@ -392,7 +439,7 @@ export function PeerTable({
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2 p-3">
           {sorted.map((peer, index) => {
-            const local = peer.cost === "Local";
+            const local = isLocalPeer(peer);
             // 没有值的字段不占位置；本机已有「本机」标记，链路也省略
             const cardFields = fields.filter(
               (f) => !(local && f.key === "cost") && !isBlank(peer[f.key] as string),
@@ -475,6 +522,16 @@ export function PeerTable({
           })}
         </div>
       )}
+
+      {updatedAt && (
+        <div className="flex justify-end border-t border-line/70 px-4 py-1.5">
+          <span className="font-mono text-[11px] text-muted/70">
+            更新于 {new Date(updatedAt).toLocaleTimeString("zh-CN", { hour12: false })}
+          </span>
+        </div>
+      )}
     </Card>
   );
 }
+
+export const PeerTable = memo(PeerTableImpl);

@@ -149,11 +149,12 @@ impl Default for Settings {
             peer_columns: [
                 "ipv4",
                 "hostname",
+                "cost",
+                "latMs",
+                "natType",
+                "version",
                 "tunnelProto",
                 "lossRate",
-                "latMs",
-                "version",
-                "cost",
             ]
                 .iter()
                 .map(|s| s.to_string())

@@ -35,10 +35,10 @@ function Toast() {
   const Icon = { ok: CheckCircle2, err: XCircle, info: Info }[toast.kind];
 
   return (
-    <div className="animate-rise fixed bottom-5 right-5 z-50">
+    <div className="animate-rise fixed inset-x-3 bottom-[calc(3.5rem+env(safe-area-inset-bottom)+0.75rem)] z-50 md:inset-x-auto md:bottom-5 md:right-5">
       <div
         className={cn(
-          "flex max-w-[380px] items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-[13px] shadow-2xl backdrop-blur",
+          "flex w-full max-w-[380px] items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-[13px] shadow-2xl backdrop-blur md:w-auto",
           styles,
         )}
       >
@@ -107,7 +107,12 @@ export default function App() {
 
   useForegroundInterval(refreshStatus, 2000);
 
-  useForegroundInterval(refreshPeers, peerRefreshMs, running || externalFound);
+  // 节点列表只在总览页展示，其它页面不必持续拉取
+  useForegroundInterval(
+    refreshPeers,
+    peerRefreshMs,
+    tab === "overview" && (running || externalFound),
+  );
 
   useEffect(() => {
     const offLog = listen<string>("engine-log", (event) => {

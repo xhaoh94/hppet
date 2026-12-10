@@ -378,10 +378,10 @@ export function Profiles() {
       {modalOpen && draft && (
         <div
           className={cn(
-            "fixed inset-0 z-50 flex bg-black/55 backdrop-blur-sm",
+            "fixed inset-0 z-50 flex",
             isAndroid
-              ? "items-center justify-center p-3 pb-[max(12px,env(safe-area-inset-bottom))]"
-              : "items-center justify-center p-4 md:p-6",
+              ? "items-center justify-center bg-black/70 p-3 pb-[max(12px,env(safe-area-inset-bottom))]"
+              : "items-center justify-center bg-black/55 p-4 backdrop-blur-sm md:p-6",
           )}
         >
           <div
@@ -889,7 +889,12 @@ export function Profiles() {
       )}
 
       {restartPrompt && (
-        <div className="fixed inset-0 z-[60] grid place-items-center bg-black/55 p-4 backdrop-blur-sm">
+        <div
+          className={cn(
+            "fixed inset-0 z-[60] grid place-items-center p-4",
+            isAndroid ? "bg-black/70" : "bg-black/55 backdrop-blur-sm",
+          )}
+        >
           <Card className="w-full max-w-sm p-5">
             <div className="text-[14px] font-medium text-body">重启组网？</div>
             <p className="mt-2 text-[12.5px] leading-relaxed text-muted">

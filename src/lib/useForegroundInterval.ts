@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 
+import { isAndroid } from "./utils";
+
 /**
  * 仅在应用处于前台时执行的轮询。
  * 窗口失焦、最小化、隐藏到托盘或 Android 切后台时停止计时器；
@@ -19,8 +21,10 @@ export function useForegroundInterval(
     let timer: number | undefined;
     let disposed = false;
 
-    const inForeground = () =>
-      document.visibilityState === "visible" && document.hasFocus();
+    // Android Tauri webview 的 document.hasFocus() 不可靠，只依赖 visibilityState
+    const inForeground = isAndroid
+      ? () => document.visibilityState === "visible"
+      : () => document.visibilityState === "visible" && document.hasFocus();
 
     const stop = () => {
       if (timer !== undefined) {
