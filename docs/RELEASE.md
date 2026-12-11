@@ -2,6 +2,22 @@
 
 本文说明如何通过 GitHub Actions 构建 **Windows / Linux / Android** 三个平台的发布产物，以及如何手动创建 GitHub Release。
 
+## 0.1 自动发布（推荐，0.1.5 起）
+
+`Build All Platforms` 现在支持直接发布，**本地不需要下载任何构建产物**：
+
+1. 同步版本号并推送（见 1.1）
+2. `gh workflow run build-all.yml -f signed=true -f release=true -f draft=true -f version=x.y.z`
+3. 构建完成后，每个平台 job 会把产物重命名并直接上传到 `app-vx.y.z` Release；
+   `summary` job 会从 Release 取回 `.sig`，生成 `latest.json` 上传到同一 Release
+4. 核对 Release 资产无误后：`gh release edit app-vx.y.z --draft=false`
+
+`draft=false` 时 workflow 会直接发布 Release（不经过草稿）。客户端桌面更新优先读取
+`https://github.com/xhaoh94/hppet/releases/latest/download/latest.json`（Release 资产），
+raw main 分支的 `updates/latest.json` 仅作为旧版本的备用端点。
+
+补发历史版本可以使用独立的 `Publish Release` workflow（输入构建 run id 与版本号）。
+
 ## 0. 发布原则
 
 - GitHub Actions 的 `Build All Platforms` workflow **只构建并上传 artifact**，不会自动创建 Release。
