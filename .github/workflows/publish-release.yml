@@ -1,0 +1,71 @@
+name: Publish Release
+
+# 在云端直接下载 Build All Platforms 的产物并创建 GitHub Release，
+# 维护者本地不再需要下载 / 重新上传安装包。
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Build All Platforms 的 run ID"
+        required: true
+      version:
+        description: "版本号，例如 0.1.4"
+        required: true
+      notes:
+        description: "Release 说明，留空则自动生成"
+        required: false
+        default: ""
+      draft:
+        description: "先创建为草稿（确认后再发布）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "${{ inputs.run_id }}" -D out
+
+      - name: Stage release assets
+        run: |
+          set -euo pipefail
+          V="${{ inputs.version }}"
+          mkdir -p release
+          cp "out/hppet-windows-x64/hppet_${V}_x64-setup.exe" release/hppet-windows-x64-setup.exe
+          cp "out/hppet-windows-x64/hppet_${V}_x64-setup.exe.sig" release/hppet-windows-x64-setup.exe.sig
+          cp "out/hppet-linux-x64/appimage/hppet_${V}_amd64.AppImage" release/hppet-linux-x86_64.AppImage
+          cp "out/hppet-linux-x64/appimage/hppet_${V}_amd64.AppImage.sig" release/hppet-linux-x86_64.AppImage.sig
+          cp "out/hppet-linux-x64/deb/hppet_${V}_amd64.deb" release/hppet-linux-x86_64.deb
+          cp "out/hppet-linux-x64/deb/hppet_${V}_amd64.deb.sig" release/hppet-linux-x86_64.deb.sig
+          cp out/hppet-android/hppet-android-arm64-release.apk release/
+          cp out/hppet-android/hppet-android-x86_64-release.apk release/
+          cd release
+          sha256sum hppet-* > SHA256SUMS.txt
+          ls -la
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          V="${{ inputs.version }}"
+          ARGS=(--title "hppet v${V}")
+          if [ -n "${NOTES}" ]; then
+            ARGS+=(--notes "${NOTES}")
+          else
+            ARGS+=(--generate-notes)
+          fi
+          if [ "${{ inputs.draft }}" = "true" ]; then
+            ARGS+=(--draft)
+          fi
+          gh release create "app-v${V}" "${ARGS[@]}" release/*
