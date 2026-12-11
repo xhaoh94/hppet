@@ -291,7 +291,7 @@ pub fn prepare_core(
 }
 
 #[tauri::command]
-pub fn engine_start(
+pub async fn engine_start(
     app: AppHandle,
     state: State<'_, AppState>,
     profile_id: String,
@@ -340,7 +340,7 @@ pub fn engine_start(
 }
 
 #[tauri::command]
-pub fn engine_stop(app: AppHandle, state: State<'_, AppState>) -> Result<EngineStatus, String> {
+pub async fn engine_stop(app: AppHandle, state: State<'_, AppState>) -> Result<EngineStatus, String> {
     let mut e = state.engine.lock().map_err(|_| "读取内核状态失败")?;
     e.stop(&app, "手动断开");
     sync_tray_toggle(&app, false);
@@ -348,7 +348,7 @@ pub fn engine_stop(app: AppHandle, state: State<'_, AppState>) -> Result<EngineS
 }
 
 #[tauri::command]
-pub fn engine_status(app: AppHandle, state: State<'_, AppState>) -> Result<EngineStatus, String> {
+pub async fn engine_status(app: AppHandle, state: State<'_, AppState>) -> Result<EngineStatus, String> {
     let was_running = state
         .engine
         .lock()
@@ -510,7 +510,7 @@ fn text_field(value: &serde_json::Value, key: &str) -> String {
 }
 
 #[tauri::command]
-pub fn fetch_peers(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<PeerInfo>, String> {
+pub async fn fetch_peers(app: AppHandle, state: State<'_, AppState>) -> Result<Vec<PeerInfo>, String> {
     #[cfg(target_os = "android")]
     {
         let _ = &state;
@@ -727,7 +727,7 @@ pub async fn probe_external_core(
 }
 
 #[tauri::command]
-pub fn kill_external_core(state: State<'_, AppState>, pid: u32) -> Result<(), String> {
+pub async fn kill_external_core(state: State<'_, AppState>, pid: u32) -> Result<(), String> {
     probe::kill(pid)?;
     if let Ok(mut slot) = state.external.lock() {
         *slot = None;

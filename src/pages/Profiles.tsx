@@ -1,15 +1,17 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ChevronDown,
   Download,
   Eye,
   EyeOff,
   Gauge,
+  Globe2,
   Layers,
   Monitor,
   Network,
   Plus,
   Radio,
+  RefreshCw,
   Save,
   Server,
   Share2,
@@ -35,6 +37,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 
 import { api, emptyProfile, type Profile } from "../lib/api";
 import { cn, isAndroid, isWindows } from "../lib/utils";
+import { registerBackHandler } from "../lib/mobileGestures";
 import { useApp } from "../store/useApp";
 
 type BoolKey = {
@@ -111,6 +114,16 @@ const toLines = (value: string) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
+/** "PublicServer hzh-sh-101 tcp://host:11010" → "PublicServer hzh-sh-101" */
+function cleanNodeName(name: string, address: string) {
+  const cleaned = name
+    .replace(address, "")
+    .replace(/^[\s（(·\-—]+/, "")
+    .replace(/[\s）)]+$/, "")
+    .trim();
+  return cleaned || address;
+}
+
 export function Profiles() {
   const profiles = useApp((s) => s.profiles);
   const selectedId = useApp((s) => s.selectedId);
@@ -162,11 +175,36 @@ export function Profiles() {
   const [creating, setCreating] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
+  const [showPublic, setShowPublic] = useState(false);
   const [restartPrompt, setRestartPrompt] = useState<{
     id: string;
     name: string;
   } | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
+
+  const nodes = useApp((s) => s.nodes);
+  const nodesLoading = useApp((s) => s.nodesLoading);
+  const nodesAt = useApp((s) => s.nodesAt);
+  const pullNodes = useApp((s) => s.pullNodes);
+
+  // 弹窗打开时，Android 返回键先关弹窗，而不是直接退到后台
+  useEffect(() => {
+    if (!modalOpen) return;
+    return registerBackHandler(() => {
+      closeEditor();
+      return true;
+    });
+    // closeEditor 只改本地状态，闭包内引用稳定
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modalOpen]);
+
+  useEffect(() => {
+    if (!restartPrompt) return;
+    return registerBackHandler(() => {
+      setRestartPrompt(null);
+      return true;
+    });
+  }, [restartPrompt]);
 
   useEffect(() => {
     if (!modalOpen) return;
@@ -208,6 +246,47 @@ export function Profiles() {
   const addPeer = () =>
     setDraft((prev) => (prev ? { ...prev, peers: [...prev.peers, ""] } : prev));
 
+  /** 社区监控里的在线公共节点（地址完整、未打码） */
+  const publicPeers = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Array<{
+      group: string;
+      name: string;
+      address: string;
+      ping: number | null;
+    }> = [];
+    for (const group of nodes) {
+      for (const monitor of group.monitors) {
+        if (!monitor.online || monitor.masked || !monitor.address) continue;
+        if (seen.has(monitor.address)) continue;
+        seen.add(monitor.address);
+        out.push({
+          group: group.name,
+          name: monitor.name,
+          address: monitor.address,
+          ping: monitor.ping,
+        });
+      }
+    }
+    return out.slice(0, 30);
+  }, [nodes]);
+
+  const togglePublic = () => {
+    const next = !showPublic;
+    setShowPublic(next);
+    if (next && (!nodesAt || Date.now() - nodesAt > 60_000)) {
+      void pullNodes();
+    }
+  };
+
+  const addPublicPeer = (address: string) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      if (prev.peers.some((peer) => peer.trim() === address)) return prev;
+      return { ...prev, peers: [...prev.peers, address] };
+    });
+  };
+
   const startCreate = () => {
     setCreating(true);
     setDraft(emptyProfile());
@@ -227,6 +306,7 @@ export function Profiles() {
     setModalOpen(false);
     setCreating(false);
     setShowSecret(false);
+    setShowPublic(false);
     setDraft(null);
   };
 
@@ -496,8 +576,93 @@ export function Profiles() {
                 <div className="col-span-full">
                   <div className="mb-1.5 flex items-center justify-between text-[12.5px] font-medium text-dim">
                     <span>初始节点 peers</span>
-                    <span className="text-[11.5px] font-normal text-muted">可选</span>
+                    <button
+                      type="button"
+                      onClick={togglePublic}
+                      className={cn(
+                        "flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-normal transition-colors",
+                        showPublic
+                          ? "bg-brand/10 text-brand"
+                          : "text-muted hover:bg-hover hover:text-dim",
+                      )}
+                    >
+                      <Globe2 size={12} />
+                      公共节点
+                      <ChevronDown
+                        size={11}
+                        className={cn("transition-transform", showPublic && "rotate-180")}
+                      />
+                    </button>
                   </div>
+
+                  {showPublic && (
+                    <div className="mb-2 rounded-lg border border-line/70 bg-ink/30 p-2">
+                      <div className="flex items-center justify-between px-1 pb-1">
+                        <span className="text-[11.5px] text-muted">
+                          {nodesLoading
+                            ? "正在获取公共节点…"
+                            : `在线公共节点 ${publicPeers.length}`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void pullNodes()}
+                          title="刷新公共节点"
+                          className="grid h-6 w-6 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-body"
+                        >
+                          <RefreshCw size={11} className={nodesLoading ? "animate-spin" : ""} />
+                        </button>
+                      </div>
+                      <div className="max-h-52 overflow-y-auto">
+                        {publicPeers.length === 0 && !nodesLoading && (
+                          <div className="px-2 py-3 text-center text-[11.5px] text-muted">
+                            没有拿到在线公共节点，可稍后刷新或手动填写地址
+                          </div>
+                        )}
+                        {publicPeers.map((node) => {
+                          const added = draft.peers.some(
+                            (peer) => peer.trim() === node.address,
+                          );
+                          const label = cleanNodeName(node.name, node.address);
+                          return (
+                            <div
+                              key={node.address}
+                              className="flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-hover"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div
+                                  className="truncate text-[12.5px] text-body"
+                                  title={node.group}
+                                >
+                                  {label}
+                                </div>
+                                <div
+                                  className="truncate font-mono text-[11px] text-muted"
+                                  title={node.address}
+                                >
+                                  {node.address}
+                                </div>
+                              </div>
+                              {node.ping != null && (
+                                <span className="shrink-0 font-mono text-[11px] text-muted">
+                                  {node.ping} ms
+                                </span>
+                              )}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={added ? "ghost" : "outline"}
+                                disabled={added}
+                                onClick={() => addPublicPeer(node.address)}
+                              >
+                                {added ? "已添加" : "添加"}
+                              </Button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="space-y-2">
                     {draft.peers.map((peer, index) => (
                       <div key={index} className="flex items-center gap-2">

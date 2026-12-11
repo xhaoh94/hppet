@@ -253,6 +253,8 @@ export function Overview() {
   const loadExternal = useApp((s) => s.loadExternal);
   const killExternal = useApp((s) => s.killExternal);
   const updateSettings = useApp((s) => s.updateSettings);
+  const selectProfile = useApp((s) => s.select);
+  const startProfile = useApp((s) => s.startProfile);
   const toggleConnection = useApp((s) => s.toggleConnection);
   const setTab = useApp((s) => s.setTab);
   const notify = useApp((s) => s.notify);
@@ -321,6 +323,30 @@ export function Overview() {
   const resetColumns = useCallback(() => {
     void updateSettings({ peerColumns: DEFAULT_PEER_COLUMNS });
   }, [updateSettings]);
+
+  /** 顶部配置下拉框：未连接时只切选中；运行中切换则需确认并重启组网 */
+  const switchProfile = (event: React.ChangeEvent<HTMLSelectElement>) => {
+    const id = event.target.value;
+    const target = profiles.find((item) => item.id === id);
+    if (!target || id === profile?.id) {
+      event.target.value = profile?.id ?? "";
+      return;
+    }
+    if (running) {
+      const label = target.name || target.networkName || "未命名配置";
+      if (
+        !window.confirm(
+          `切换到「${label}」会重启组网，当前连接将断开。继续？`,
+        )
+      ) {
+        event.target.value = profile?.id ?? "";
+        return;
+      }
+      void startProfile(id);
+      return;
+    }
+    selectProfile(id);
+  };
 
   const connect = () => {
     if (!profile) {
@@ -424,7 +450,23 @@ export function Overview() {
               </div>
             ) : (
               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
-                <span className="text-dim">{profile?.name ?? "未选择配置"}</span>
+                {profiles.length > 1 ? (
+                  <select
+                    value={profile?.id ?? ""}
+                    onChange={switchProfile}
+                    title="切换配置"
+                    className="h-7 max-w-[200px] cursor-pointer rounded-md border border-line bg-ink/60 px-1.5 text-[12.5px] text-dim outline-none transition-colors hover:border-brand/40"
+                  >
+                    {!profile && <option value="">未选择配置</option>}
+                    {profiles.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name || item.networkName || "未命名配置"}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-dim">{profile?.name ?? "未选择配置"}</span>
+                )}
                 {profile?.networkName && (
                   <>
                     <span className="h-3 w-px bg-line" />

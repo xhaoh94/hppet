@@ -103,61 +103,6 @@ fn setup_tray(_app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-fn auto_connect(app: &tauri::AppHandle) {
-    let state = app.state::<AppState>();
-
-    let (enabled, profile, core_path) = {
-        let Ok(s) = state.store.lock() else {
-            return;
-        };
-        let profile = s
-            .settings
-            .last_profile_id
-            .as_ref()
-            .and_then(|id| s.profiles.iter().find(|p| &p.id == id).cloned());
-        (
-            s.settings.auto_connect,
-            profile,
-            s.settings.core_path.clone(),
-        )
-    };
-
-    if !enabled {
-        return;
-    }
-    let Some(profile) = profile else {
-        return;
-    };
-    #[cfg(not(target_os = "android"))]
-    if core_path.is_empty() {
-        return;
-    }
-
-    #[cfg(target_os = "android")]
-    {
-        let _ = &core_path;
-        if crate::engine::start_android(app, &state.engine, &profile).is_ok() {
-            sync_tray_toggle(app, true);
-        }
-    }
-
-    #[cfg(not(target_os = "android"))]
-    {
-        let core_path = match crate::commands::prepare_core(app, &core_path, profile.no_tun) {
-            Ok(path) => path,
-            Err(error) => {
-                eprintln!("[hppet] 自动连接前准备内核权限失败：{error}");
-                return;
-            }
-        };
-        if let Ok(mut engine) = state.engine.lock() {
-            if engine.start(app, &profile, &core_path).is_ok() {
-                sync_tray_toggle(app, true);
-            }
-        }
-    }
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[allow(unused_mut)]
@@ -209,22 +154,8 @@ pub fn run() {
                 eprintln!("[hppet] 托盘初始化失败：{error}");
             }
             sync_tray_toggle(app.handle(), false);
-            #[cfg(target_os = "android")]
-            {
-                let auto_connect_handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(1));
-                    auto_connect(&auto_connect_handle);
-                });
-            }
-            #[cfg(not(target_os = "android"))]
-            {
-                let auto_connect_handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(1));
-                    auto_connect(&auto_connect_handle);
-                });
-            }
+            // 自动连接统一由前端 init() 触发：那里有内核就绪判断、界面即时刷新，
+            // 也避免与前端同时启动造成内核启动竞争、主线程卡死。
 
             if std::env::args().any(|arg| arg == "--autostart") {
                 if let Some(window) = app.get_webview_window("main") {

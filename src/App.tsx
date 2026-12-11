@@ -8,6 +8,7 @@ import { TitleBar } from "./components/TitleBar";
 import { applyAccent } from "./lib/accent";
 import { cn, isLinux } from "./lib/utils";
 import { useForegroundInterval } from "./lib/useForegroundInterval";
+import { useSwipeTabs } from "./lib/mobileGestures";
 import { Nodes } from "./pages/Nodes";
 import { Overview } from "./pages/Overview";
 import { Profiles } from "./pages/Profiles";
@@ -106,6 +107,9 @@ export default function App() {
   }, [ready, checkAppUpdate]);
 
   useForegroundInterval(refreshStatus, 2000);
+
+  // 移动端左右滑动切换底部页签
+  useSwipeTabs();
 
   // 节点列表只在总览页展示，其它页面不必持续拉取
   useForegroundInterval(
