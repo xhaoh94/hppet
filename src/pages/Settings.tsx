@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Cpu,
   Download,
+  EyeOff,
   FolderOpen,
   FolderSearch,
   Info,
@@ -217,6 +218,7 @@ function AppUpdateCard() {
   const download = useApp((s) => s.downloadAppUpdate);
   const install = useApp((s) => s.installAppUpdate);
   const permission = useApp((s) => s.requestUpdatePermission);
+  const restart = useApp((s) => s.restartApp);
 
   const action = (() => {
     switch (stage) {
@@ -238,6 +240,8 @@ function AppUpdateCard() {
         return { label: "安装更新", primary: true, onClick: () => void install() };
       case "permission":
         return { label: "去授权", primary: true, onClick: () => void permission() };
+      case "installed":
+        return { label: "重启应用", primary: true, onClick: () => void restart() };
       case "installing":
         return { label: "正在安装", loading: true, disabled: true, onClick: () => {} };
       default:
@@ -250,8 +254,12 @@ function AppUpdateCard() {
       ? `新版本 ${info.version} 已发布`
       : stage === "downloading"
         ? "正在后台下载，可暂时离开此页面"
-        : stage === "downloaded"
-          ? "更新包已下载，安装时会打开系统安装器"
+        : stage === "installed"
+          ? "安装完成，重启应用后生效"
+          : stage === "downloaded"
+            ? isAndroid
+              ? "更新包已下载，安装时会打开系统安装器"
+              : "更新包已下载，点击「安装更新」替换当前 AppImage"
           : stage === "permission"
             ? "需要允许 hppet 安装未知应用"
             : stage === "error"
@@ -568,13 +576,31 @@ export function Settings() {
           )}
 
           {!isAndroid && (
-            <div className="flex items-center justify-between py-2">
-              <div className="flex items-center gap-3">
-                <Power size={15} className="shrink-0 text-dim" />
-                <div className="text-[13px] text-body">开机自启</div>
+            <>
+              <div className="flex items-center justify-between py-2">
+                <div className="flex items-center gap-3">
+                  <Power size={15} className="shrink-0 text-dim" />
+                  <div className="text-[13px] text-body">开机自启</div>
+                </div>
+                <Switch checked={autostart} onChange={toggleAutostart} />
               </div>
-              <Switch checked={autostart} onChange={toggleAutostart} />
-            </div>
+
+              <div className="flex items-center justify-between py-2">
+                <div className="flex items-center gap-3">
+                  <EyeOff size={15} className="shrink-0 text-dim" />
+                  <div>
+                    <div className="text-[13px] text-body">静默启动</div>
+                    <div className="text-[11px] text-muted">
+                      开机自启时不显示主窗口，只驻留托盘
+                    </div>
+                  </div>
+                </div>
+                <Switch
+                  checked={settings.silentStart}
+                  onChange={(next) => updateSettings({ silentStart: next })}
+                />
+              </div>
+            </>
           )}
 
           <div className="flex items-center justify-between py-2">

@@ -128,6 +128,8 @@ pub struct Settings {
     pub android_kernel_version: String,
     pub auto_start: bool,
     pub auto_connect: bool,
+    /// 开机自启时不显示主窗口，只驻留托盘
+    pub silent_start: bool,
     pub minimize_to_tray: bool,
     pub last_profile_id: Option<String>,
     pub peer_refresh_ms: u64,
@@ -143,6 +145,7 @@ impl Default for Settings {
             android_kernel_version: String::new(),
             auto_start: false,
             auto_connect: false,
+            silent_start: true,
             minimize_to_tray: true,
             last_profile_id: None,
             peer_refresh_ms: 5000,

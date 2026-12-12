@@ -62,6 +62,7 @@ export interface Settings {
   androidKernelVersion: string;
   autoStart: boolean;
   autoConnect: boolean;
+  silentStart: boolean;
   minimizeToTray: boolean;
   lastProfileId: string | null;
   peerRefreshMs: number;
@@ -96,6 +97,7 @@ export interface AppUpdateInfo {
   notes: string;
   publishedAt: string;
   assetName: string;
+  signature?: string;
 }
 
 export interface AndroidUpdateStatus {
@@ -265,6 +267,11 @@ export const api = {
     invoke<Settings>("android_kernel_use", { version }),
   restartAndroid: () => invoke<void>("android_restart"),
   appUpdateCheck: () => invoke<AppUpdateInfo | null>("app_update_check"),
+  desktopUpdateDownload: (url: string, version: string, signature: string) =>
+    invoke<string>("desktop_update_download", { url, version, signature }),
+  desktopUpdateInstall: (version: string) =>
+    invoke<string>("desktop_update_install", { version }),
+  restartApp: () => invoke<void>("restart_app"),
   androidUpdateStart: (url: string, sha256: string) =>
     invoke<AndroidUpdateStatus>("android_update_start", { url, sha256 }),
   androidUpdateStatus: (sha256: string) =>

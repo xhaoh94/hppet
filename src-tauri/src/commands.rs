@@ -775,3 +775,29 @@ pub fn profiles_import(state: State<'_, AppState>, path: String) -> Result<Vec<P
     s.save_profiles();
     Ok(s.profiles.clone())
 }
+
+#[tauri::command]
+pub async fn desktop_update_download(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    version: String,
+    signature: String,
+) -> Result<String, String> {
+    updater::download_desktop(&app, &state.http, &url, &version, &signature).await
+}
+
+#[tauri::command]
+pub fn desktop_update_install(app: AppHandle, version: String) -> Result<String, String> {
+    updater::install_desktop(&app, &version)
+}
+
+#[tauri::command]
+pub fn restart_app(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    if let Ok(mut engine) = state.engine.lock() {
+        engine.stop(&app, "更新重启");
+    }
+    updater::restart_desktop()?;
+    app.exit(0);
+    Ok(())
+}

@@ -1,11 +1,12 @@
 import { create } from "zustand";
+import { listen } from "@tauri-apps/api/event";
 import {
   check as checkDesktopUpdate,
   type Update as DesktopUpdate,
 } from "@tauri-apps/plugin-updater";
 
 import { applyAccent, readAccent, type ResolvedTheme } from "../lib/accent";
-import { isAndroid } from "../lib/utils";
+import { isAndroid, isLinux } from "../lib/utils";
 import {
   api,
   emptyProfile,
@@ -45,6 +46,7 @@ export type UpdateStage =
   | "up-to-date"
   | "downloading"
   | "downloaded"
+  | "installed"
   | "installing"
   | "permission"
   | "error";
@@ -155,6 +157,7 @@ const emptySettings: Settings = {
   androidKernelVersion: "",
   autoStart: false,
   autoConnect: false,
+  silentStart: true,
   minimizeToTray: true,
   lastProfileId: null,
   peerRefreshMs: 5000,
@@ -225,6 +228,7 @@ interface State {
   downloadAppUpdate: () => Promise<void>;
   installAppUpdate: () => Promise<void>;
   requestUpdatePermission: () => Promise<void>;
+  restartApp: () => Promise<void>;
   refreshAndroidUpdate: () => Promise<void>;
   pushLog: (line: string) => void;
   appendPeer: (address: string) => Promise<void>;
@@ -680,15 +684,20 @@ export const useApp = create<State>()((set, get) => ({
           return;
         }
         desktopUpdate = update;
+        const raw = (update.rawJson ?? {}) as {
+          platforms?: Record<string, { url?: string; signature?: string }>;
+        };
+        const platform = isLinux ? raw.platforms?.["linux-x86_64"] : undefined;
         set({
           updateInfo: {
             version: update.version,
-            url: "",
+            url: platform?.url ?? "",
             sha256: "",
             size: 0,
             notes: update.body ?? "",
             publishedAt: update.date ?? "",
             assetName: "",
+            signature: platform?.signature ?? "",
           },
           updateStage: "available",
         });
@@ -721,6 +730,28 @@ export const useApp = create<State>()((set, get) => ({
         if (status.status === "downloading") beginAndroidUpdatePolling();
       } else {
         if (!desktopUpdate) throw new Error("更新信息已失效，请重新检查");
+        if (isLinux && info.url && info.signature) {
+          let total = 0;
+          const unlisten = await listen<{ downloaded: number; total: number }>(
+            "update-progress",
+            (event) => {
+              total = event.payload.total;
+              set({
+                updateProgress:
+                  total > 0
+                    ? Math.min(100, Math.round((event.payload.downloaded * 100) / total))
+                    : -1,
+              });
+            },
+          );
+          try {
+            await api.desktopUpdateDownload(info.url, info.version, info.signature);
+          } finally {
+            unlisten();
+          }
+          set({ updateStage: "downloaded", updateProgress: 100 });
+          return;
+        }
         let total = 0;
         let downloaded = 0;
         await desktopUpdate.download((event) => {
@@ -763,11 +794,24 @@ export const useApp = create<State>()((set, get) => ({
       } else {
         if (!desktopUpdate) throw new Error("更新信息已失效，请重新检查");
         set({ updateStage: "installing" });
+        if (isLinux && info) {
+          await api.desktopUpdateInstall(info.version);
+          set({ updateStage: "installed" });
+          return;
+        }
         await desktopUpdate.install();
         get().notify("ok", "更新已启动，如应用未自动重启请手动打开");
       }
     } catch (err) {
       set({ updateStage: "error", updateError: describeUpdateError(err) });
+    }
+  },
+
+  restartApp: async () => {
+    try {
+      await api.restartApp();
+    } catch (err) {
+      get().notify("err", String(err));
     }
   },
 

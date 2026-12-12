@@ -272,3 +272,178 @@ pub fn request_install_permission(app: &AppHandle) -> Result<AndroidPermissionRe
         .run_mobile_plugin("requestInstallPermission", serde_json::json!({}))
         .map_err(|e| format!("请求安装权限失败：{e}"))
 }
+
+// ---------------------------------------------------------------------------
+// 桌面（AppImage）自更新：自己下载、验签、替换，安装完成后由前端提示重启。
+// Tauri plugin updater 的 install() 在 Linux 上替换文件后直接退出进程，
+// 前端拿不到结果，也无法显示“安装完成 / 重启”。
+// ---------------------------------------------------------------------------
+
+#[cfg(not(target_os = "android"))]
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopUpdateProgress {
+    pub downloaded: u64,
+    pub total: u64,
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn appimage_path() -> Result<std::path::PathBuf, String> {
+    std::env::var_os("APPIMAGE")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.exists())
+        .ok_or_else(|| "当前不是以 AppImage 方式运行，无法自动安装".to_string())
+}
+
+#[cfg(not(target_os = "android"))]
+fn updater_pubkey() -> Result<String, String> {
+    const CONF: &str = include_str!("../tauri.conf.json");
+    let value: serde_json::Value =
+        serde_json::from_str(CONF).map_err(|e| format!("读取更新配置失败：{e}"))?;
+    value["plugins"]["updater"]["pubkey"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| "缺少更新公钥".to_string())
+}
+
+#[cfg(not(target_os = "android"))]
+fn update_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("定位数据目录失败：{e}"))?
+        .join("updates");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建更新目录失败：{e}"))?;
+    Ok(dir)
+}
+
+#[cfg(not(target_os = "android"))]
+fn verify_signature(path: &std::path::Path, signature: &str) -> Result<(), String> {
+    use base64::Engine;
+    let key = updater_pubkey()?;
+    let public_key = minisign_verify::PublicKey::from_base64(key.trim())
+        .map_err(|e| format!("更新公钥无效：{e:?}"))?;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(signature.trim().as_bytes())
+        .map_err(|e| format!("更新签名解码失败：{e}"))?;
+    let signature_text =
+        String::from_utf8(decoded).map_err(|e| format!("更新签名格式无效：{e}"))?;
+    let sig = minisign_verify::Signature::decode(&signature_text)
+        .map_err(|e| format!("更新签名无效：{e:?}"))?;
+    let data = std::fs::read(path).map_err(|e| format!("读取更新包失败：{e}"))?;
+    public_key
+        .verify(&data, &sig, false)
+        .map_err(|e| format!("更新包签名校验失败：{e:?}"))
+}
+
+#[cfg(not(target_os = "android"))]
+pub async fn download_desktop(
+    app: &tauri::AppHandle,
+    http: &reqwest::Client,
+    url: &str,
+    version: &str,
+    signature: &str,
+) -> Result<String, String> {
+    use futures_util::StreamExt;
+    use std::io::Write;
+    use tauri::Emitter;
+
+    if !url.starts_with("https://") {
+        return Err("更新地址不是 HTTPS".into());
+    }
+
+    let dir = update_dir(app)?;
+    let dest = dir.join(format!("hppet-{version}.AppImage"));
+    let tmp = dir.join(format!("hppet-{version}.AppImage.part"));
+    let _ = std::fs::remove_file(&tmp);
+
+    let response = http
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("下载更新失败：{e}"))?;
+    if !response.status().is_success() {
+        return Err(format!("下载更新失败：HTTP {}", response.status()));
+    }
+
+    let total = response.content_length().unwrap_or(0);
+    let mut file = std::fs::File::create(&tmp).map_err(|e| format!("创建更新文件失败：{e}"))?;
+    let mut downloaded: u64 = 0;
+    let mut stream = response.bytes_stream();
+    let _ = app.emit("update-progress", DesktopUpdateProgress { downloaded, total });
+
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("下载更新失败：{e}"))?;
+        file.write_all(&chunk)
+            .map_err(|e| format!("写入更新文件失败：{e}"))?;
+        downloaded += chunk.len() as u64;
+        let _ = app.emit("update-progress", DesktopUpdateProgress { downloaded, total });
+    }
+    file.flush().ok();
+    drop(file);
+
+    verify_signature(&tmp, signature)?;
+    let _ = std::fs::remove_file(&dest);
+    std::fs::rename(&tmp, &dest).map_err(|e| format!("保存更新文件失败：{e}"))?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn install_desktop(app: &tauri::AppHandle, version: &str) -> Result<String, String> {
+    let target = appimage_path()?;
+    let src = update_dir(app)?.join(format!("hppet-{version}.AppImage"));
+    if !src.exists() {
+        return Err("更新包不存在，请重新下载".into());
+    }
+
+    let backup = std::path::PathBuf::from(format!("{}.bak", target.to_string_lossy()));
+    let staging = std::path::PathBuf::from(format!("{}.new", target.to_string_lossy()));
+    let _ = std::fs::remove_file(&staging);
+    std::fs::copy(&src, &staging).map_err(|e| format!("写入新版本失败：{e}"))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("设置执行权限失败：{e}"))?;
+    }
+
+    let _ = std::fs::remove_file(&backup);
+    let _ = std::fs::copy(&target, &backup);
+    std::fs::rename(&staging, &target).map_err(|e| format!("替换 AppImage 失败：{e}"))?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn restart_desktop() -> Result<(), String> {
+    let target = appimage_path()?;
+    std::process::Command::new(&target)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("启动新版本失败：{e}"))?;
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
+pub async fn download_desktop(
+    _app: &tauri::AppHandle,
+    _http: &reqwest::Client,
+    _url: &str,
+    _version: &str,
+    _signature: &str,
+) -> Result<String, String> {
+    Err("Android 请使用应用内更新".into())
+}
+
+#[cfg(target_os = "android")]
+pub fn install_desktop(_app: &tauri::AppHandle, _version: &str) -> Result<String, String> {
+    Err("Android 请使用应用内更新".into())
+}
+
+#[cfg(target_os = "android")]
+pub fn restart_desktop() -> Result<(), String> {
+    Err("Android 请使用应用内更新".into())
+}

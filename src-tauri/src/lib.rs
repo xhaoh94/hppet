@@ -158,8 +158,20 @@ pub fn run() {
             // 也避免与前端同时启动造成内核启动竞争、主线程卡死。
 
             if std::env::args().any(|arg| arg == "--autostart") {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.hide();
+                let silent_start = app
+                    .try_state::<AppState>()
+                    .and_then(|state| {
+                        state
+                            .store
+                            .lock()
+                            .ok()
+                            .map(|store| store.settings.silent_start)
+                    })
+                    .unwrap_or(true);
+                if silent_start {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.hide();
+                    }
                 }
             }
 
@@ -207,6 +219,9 @@ pub fn run() {
             commands::android_kernel_use,
             commands::android_restart,
             commands::app_update_check,
+            commands::desktop_update_download,
+            commands::desktop_update_install,
+            commands::restart_app,
             commands::android_update_start,
             commands::android_update_status,
             commands::android_update_install,
