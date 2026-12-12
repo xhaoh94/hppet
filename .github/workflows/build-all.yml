@@ -451,6 +451,12 @@ jobs:
           fs.writeFileSync("latest.json", JSON.stringify(manifest, null, 2) + "\n");
           NODE
           gh release upload "$TAG" latest.json --clobber
+
+          mkdir -p checksums
+          gh release download "$TAG" -D checksums
+          ( cd checksums && ls -1 | grep -v '^SHA256SUMS.txt$' | xargs -r sha256sum > SHA256SUMS.txt )
+          gh release upload "$TAG" checksums/SHA256SUMS.txt --clobber
+
           if [ "${{ inputs.draft }}" != "true" ]; then
             gh release edit "$TAG" --draft=false
           fi
