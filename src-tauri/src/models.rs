@@ -139,7 +139,6 @@ pub struct Settings {
     pub last_profile_id: Option<String>,
     pub peer_refresh_ms: u64,
     pub peer_columns: Vec<String>,
-    pub hide_server_peers: bool,
 }
 
 impl Default for Settings {
@@ -167,7 +166,6 @@ impl Default for Settings {
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
-            hide_server_peers: false,
         }
     }
 }

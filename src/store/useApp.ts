@@ -162,7 +162,6 @@ const emptySettings: Settings = {
   lastProfileId: null,
   peerRefreshMs: 5000,
   peerColumns: ["ipv4", "hostname", "cost", "latMs", "natType", "version", "tunnelProto", "lossRate"],
-  hideServerPeers: false,
 };
 
 interface State {

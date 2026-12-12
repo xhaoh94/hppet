@@ -1,5 +1,5 @@
-import { memo, useMemo, useState } from "react";
-import { Check, Columns3, RefreshCw, RotateCcw, Users } from "lucide-react";
+import { memo, useEffect, useMemo, useState } from "react";
+import { Check, Columns3, Eye, EyeOff, RefreshCw, RotateCcw, Users } from "lucide-react";
 
 import type { PeerInfo } from "../lib/api";
 import { cn, formatBytes } from "../lib/utils";
@@ -47,6 +47,13 @@ const MENU_COLUMNS = [
     (column) => column.key !== "hostname" && column.key !== "ipv4",
   ),
 ];
+
+const HIDDEN_PEERS_KEY = "hppet-hidden-peers";
+
+/** 隐藏节点用主机名作为稳定标识；主机名为空时退回节点 ID */
+function peerHideKey(peer: PeerInfo) {
+  return (peer.hostname || peer.id || "").trim();
+}
 
 export const DEFAULT_PEER_COLUMNS = [
   "ipv4",
@@ -240,11 +247,9 @@ interface Props {
   error: string | null;
   columns: string[];
   refreshMs: number;
-  hideServers: boolean;
   onChangeRefresh: (ms: number) => void;
   onToggleColumn: (key: string) => void;
   onResetColumns: () => void;
-  onToggleHideServers: (next: boolean) => void;
   onRefresh: () => Promise<void>;
   serverAddrs?: string[];
 }
@@ -256,16 +261,34 @@ function PeerTableImpl({
   error,
   columns,
   refreshMs,
-  hideServers,
   onChangeRefresh,
   onToggleColumn,
   onResetColumns,
-  onToggleHideServers,
   onRefresh,
   serverAddrs,
 }: Props) {
   const [open, setOpen] = useState(false);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [hiddenKeys, setHiddenKeys] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(HIDDEN_PEERS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((value): value is string => typeof value === "string")
+        : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HIDDEN_PEERS_KEY, JSON.stringify(hiddenKeys));
+    } catch {
+      // 忽略隐私模式下的写入失败
+    }
+  }, [hiddenKeys]);
 
   const showAddress = columns.includes("ipv4");
 
@@ -277,21 +300,37 @@ function PeerTableImpl({
     [columns],
   );
 
-  const listed = useMemo(
-    () => (hideServers ? peers.filter((p) => !isServerPeer(p)) : peers),
-    [peers, hideServers],
+  const hiddenSet = useMemo(() => new Set(hiddenKeys), [hiddenKeys]);
+
+  const visible = useMemo(
+    () => peers.filter((peer) => !hiddenSet.has(peerHideKey(peer))),
+    [peers, hiddenSet],
   );
 
-  const hiddenCount = peers.length - listed.length;
+  const hiddenPeers = useMemo(
+    () => peers.filter((peer) => hiddenSet.has(peerHideKey(peer))),
+    [peers, hiddenSet],
+  );
+
+  const hidePeer = (peer: PeerInfo) => {
+    const key = peerHideKey(peer);
+    if (!key) return;
+    setHiddenKeys((keys) => (keys.includes(key) ? keys : [...keys, key]));
+  };
+
+  const unhidePeer = (peer: PeerInfo) => {
+    const key = peerHideKey(peer);
+    setHiddenKeys((keys) => keys.filter((item) => item !== key));
+  };
 
   const sorted = useMemo(
     () =>
-      [...listed].sort(
+      [...visible].sort(
         (a, b) =>
           Number(isLocalPeer(b)) - Number(isLocalPeer(a)) ||
           a.hostname.localeCompare(b.hostname),
       ),
-    [listed],
+    [visible],
   );
 
   const serverAddrByPeer = useServerAddrByPeer(sorted, serverAddrs);
@@ -305,8 +344,20 @@ function PeerTableImpl({
           <span className="shrink-0 rounded-md bg-hover-weak px-1.5 py-0.5 text-[11.5px] text-muted">
             {sorted.length}
           </span>
-          {hiddenCount > 0 && (
-            <span className="shrink-0 text-[11.5px] text-muted">隐藏 {hiddenCount}</span>
+          {hiddenPeers.length > 0 && (
+            <button
+              onClick={() => setHiddenOpen((v) => !v)}
+              title="查看已隐藏节点"
+              className={cn(
+                "flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] transition-colors",
+                hiddenOpen
+                  ? "bg-brand/10 text-brand"
+                  : "text-muted hover:bg-hover-weak hover:text-dim",
+              )}
+            >
+              <EyeOff size={11} />
+              隐藏 {hiddenPeers.length}
+            </button>
           )}
         </div>
 
@@ -395,31 +446,49 @@ function PeerTableImpl({
 
             <div className="my-1 h-px bg-line/60" />
 
-            <div className="grid grid-cols-2 gap-x-1">
-              <button
-                onClick={() => onToggleHideServers(!hideServers)}
-                className="flex w-full items-center gap-1.5 rounded-md px-2 py-[5px] text-left text-[12px] text-dim transition-colors hover:bg-hover hover:text-body"
-              >
-                <span
-                  className={cn(
-                    "grid h-[13px] w-[13px] shrink-0 place-items-center rounded-[3px] border transition-colors",
-                    hideServers
-                      ? "border-brand bg-brand"
-                      : "border-muted/50 bg-transparent",
-                  )}
-                >
-                  {hideServers && <Check size={9} className="text-white" strokeWidth={3.5} />}
-                </span>
-                <span className="truncate">隐藏服务器</span>
-              </button>
+            <button
+              onClick={onResetColumns}
+              className="flex w-full items-center gap-1.5 rounded-md px-2 py-[5px] text-left text-[12px] text-muted transition-colors hover:bg-hover hover:text-body"
+            >
+              <RotateCcw size={12} className="shrink-0" />
+              <span className="truncate">恢复默认</span>
+            </button>
+          </div>
+        </>
+      )}
 
-              <button
-                onClick={onResetColumns}
-                className="flex w-full items-center gap-1.5 rounded-md px-2 py-[5px] text-left text-[12px] text-muted transition-colors hover:bg-hover hover:text-body"
-              >
-                <RotateCcw size={12} className="shrink-0" />
-                <span className="truncate">恢复默认</span>
-              </button>
+      {hiddenOpen && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={() => setHiddenOpen(false)} />
+          <div className="animate-fade absolute left-4 top-10 z-20 w-[268px] rounded-lg border border-line bg-card p-1.5 shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)]">
+            <div className="flex items-center justify-between px-2 py-1">
+              <span className="text-[11.5px] font-medium text-muted">已隐藏节点</span>
+              <span className="font-mono text-[11px] text-muted/70">
+                {hiddenPeers.length}
+              </span>
+            </div>
+            <div className="max-h-[240px] overflow-y-auto">
+              {hiddenPeers.map((peer) => (
+                <div
+                  key={peerHideKey(peer)}
+                  className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-hover-weak"
+                >
+                  <span
+                    className="min-w-0 flex-1 truncate text-[12px] text-dim"
+                    title={peer.hostname || peer.ipv4}
+                  >
+                    {peer.hostname || peer.ipv4 || "未知主机"}
+                  </span>
+                  <button
+                    onClick={() => unhidePeer(peer)}
+                    title="取消隐藏"
+                    className="flex shrink-0 items-center gap-1 rounded-md border border-line px-1.5 py-0.5 text-[11px] text-muted transition-colors hover:border-brand/40 hover:text-brand"
+                  >
+                    <Eye size={11} />
+                    取消隐藏
+                  </button>
+                </div>
+              ))}
             </div>
           </div>
         </>
@@ -428,8 +497,8 @@ function PeerTableImpl({
       {sorted.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-1 py-6 text-center">
           <div className="text-[13px] text-muted">
-            {hiddenCount > 0
-              ? `${hiddenCount} 个服务器节点已隐藏，关掉列设置里的过滤可恢复显示`
+            {hiddenPeers.length > 0
+              ? `所有节点都已隐藏（${hiddenPeers.length} 个），点击「隐藏 ${hiddenPeers.length}」可恢复`
               : running
                 ? "已连接，正在等待其他节点加入"
                 : "连接后这里会显示已组网的节点"}
@@ -448,13 +517,20 @@ function PeerTableImpl({
               <div
                 key={`${peer.hostname}-${peer.ipv4}-${index}`}
                 className={cn(
-                  "min-w-0 overflow-hidden rounded-lg border px-3 py-2.5 transition-colors",
+                  "group relative min-w-0 overflow-hidden rounded-lg border px-3 py-2.5 transition-colors",
                   local
                     ? "border-brand/35 bg-brand/[0.06]"
                     : "border-line/60 bg-hover-weak hover:border-brand/25",
                 )}
               >
-                <div className="flex min-w-0 items-center gap-1.5">
+                <button
+                  onClick={() => hidePeer(peer)}
+                  title="隐藏此节点"
+                  className="absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-md text-muted/60 transition-colors hover:bg-hover hover:text-body"
+                >
+                  <EyeOff size={13} />
+                </button>
+                <div className="flex min-w-0 items-center gap-1.5 pr-7">
                   <span
                     className={cn(
                       "h-1.5 w-1.5 shrink-0 rounded-full",

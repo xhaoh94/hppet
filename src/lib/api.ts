@@ -67,7 +67,6 @@ export interface Settings {
   lastProfileId: string | null;
   peerRefreshMs: number;
   peerColumns: string[];
-  hideServerPeers: boolean;
 }
 
 export interface EngineStatus {

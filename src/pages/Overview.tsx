@@ -302,13 +302,6 @@ export function Overview() {
     [updateSettings],
   );
 
-  const toggleHideServers = useCallback(
-    (next: boolean) => {
-      void updateSettings({ hideServerPeers: next });
-    },
-    [updateSettings],
-  );
-
   const toggleColumn = useCallback(
     (key: string) => {
       const current = useApp.getState().settings.peerColumns;
@@ -591,10 +584,8 @@ export function Overview() {
         error={peersError}
         columns={settings.peerColumns}
         refreshMs={settings.peerRefreshMs}
-        hideServers={settings.hideServerPeers}
         onRefresh={refreshPeers}
         onChangeRefresh={changeRefresh}
-        onToggleHideServers={toggleHideServers}
         onToggleColumn={toggleColumn}
         onResetColumns={resetColumns}
         serverAddrs={serverAddrs}
