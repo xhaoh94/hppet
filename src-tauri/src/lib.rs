@@ -150,9 +150,13 @@ pub fn run() {
                 external: Mutex::new(None),
             });
 
-            if let Err(error) = setup_tray(app) {
-                eprintln!("[hppet] 托盘初始化失败：{error}");
-            }
+            let tray_ready = match setup_tray(app) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!("[hppet] 托盘初始化失败：{error}");
+                    false
+                }
+            };
             sync_tray_toggle(app.handle(), false);
             // 自动连接统一由前端 init() 触发：那里有内核就绪判断、界面即时刷新，
             // 也避免与前端同时启动造成内核启动竞争、主线程卡死。
@@ -168,7 +172,7 @@ pub fn run() {
                             .map(|store| store.settings.silent_start)
                     })
                     .unwrap_or(true);
-                if silent_start {
+                if silent_start && tray_ready {
                     if let Some(window) = app.get_webview_window("main") {
                         let _ = window.hide();
                     }

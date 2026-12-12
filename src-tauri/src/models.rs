@@ -120,6 +120,10 @@ impl Default for Profile {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -129,6 +133,7 @@ pub struct Settings {
     pub auto_start: bool,
     pub auto_connect: bool,
     /// 开机自启时不显示主窗口，只驻留托盘
+    #[serde(default = "default_true")]
     pub silent_start: bool,
     pub minimize_to_tray: bool,
     pub last_profile_id: Option<String>,

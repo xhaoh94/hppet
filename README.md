@@ -73,7 +73,7 @@ npx tauri build --bundles appimage       # Arch / 其他发行版
 
 Linux 下下载内核会自动选择 `easytier-linux-<arch>-*.zip`，并给 `easytier-core`、`easytier-cli` 设置可执行权限。创建 TUN 需要 `CAP_NET_ADMIN`：首次连接时 hppet 会通过一次 `pkexec` 把内核安装到 `/usr/local/lib/hppet/engines/`，设置 `cap_net_admin+ep`，之后启动应用和连接都不再询问密码；切换内核版本时需要重新授权一次。没有权限时也可以使用配置里的「无 TUN 模式」。
 
-Linux 同时支持 X11 和 Wayland，GTK/WebKit 会自动选择当前桌面后端；开机自启使用 `~/.config/autostart/hppet.desktop`。托盘依赖桌面环境提供 AppIndicator，缺少托盘支持时应用窗口和组网功能仍可正常使用。
+Linux 同时支持 X11 和 Wayland，GTK/WebKit 会自动选择当前桌面后端；开机自启使用 `~/.config/autostart/hppet.desktop`，默认静默启动，可在「设置 → 启动与常驻」关闭。托盘依赖桌面环境提供 AppIndicator，缺少托盘支持时应用窗口和组网功能仍可正常使用。
 
 ## Android 构建
 
