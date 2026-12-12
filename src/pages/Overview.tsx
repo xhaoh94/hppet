@@ -370,20 +370,23 @@ export function Overview() {
     toggleConnection();
   };
 
+  // 用径向渐变代替 filter: blur()：WebKitGTK（尤其 niri/Wayland）会把大半径
+  // blur 的合成层渲染成黑色矩形并溢出裁剪，盖住左侧导航。
+  const glowColor = running
+    ? "var(--c-ok)"
+    : externalActive
+      ? "var(--c-warn)"
+      : "var(--c-brand)";
+
   return (
     <div className="space-y-4">
       <Card className="relative overflow-hidden p-5">
         <div
-          className={cn(
-            "pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full blur-[90px]",
-            running
-              ? "bg-ok/15"
-              : starting
-                ? "bg-brand/[0.07]"
-                : externalActive
-                  ? "bg-warn/15"
-                  : "bg-brand/15",
-          )}
+          className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full"
+          style={{
+            background: `radial-gradient(circle closest-side, ${glowColor}, transparent 72%)`,
+            opacity: starting ? 0.07 : 0.15,
+          }}
         />
         <div className="relative flex flex-wrap items-center gap-4 md:gap-5">
           <div
