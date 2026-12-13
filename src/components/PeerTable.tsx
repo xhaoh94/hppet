@@ -5,13 +5,6 @@ import type { PeerInfo } from "../lib/api";
 import { cn, formatBytes } from "../lib/utils";
 import { Card } from "./ui";
 
-const SERVER_RE = /(^|[-_])(server|publicserver)([-_]|$)/;
-
-export function isServerPeer(peer: PeerInfo) {
-  const name = (peer.hostname || "").trim().toLowerCase();
-  return name.length > 0 && SERVER_RE.test(name);
-}
-
 /**
  * 本机节点判定。
  * Android 直接给出 Local；桌面 easytier-cli 的 cost_to_str 只有 p2p / relay(n)，

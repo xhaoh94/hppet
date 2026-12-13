@@ -10,9 +10,9 @@ EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows、Linux �
 
 - 多套 EasyTier 网络配置，支持导入 / 导出
 - 社区公共节点监控与一键加入
-- 节点列表支持自定义显示列、NAT 类型中文显示，区分并统计普通节点 / 服务端节点
+- 节点列表支持自定义显示列、NAT 类型中文显示，统一统计已组网节点数
 - 连接状态、虚拟 IP、节点列表、运行日志；启动自动连接后会立即刷新一次状态
-- 内核版本管理（Windows / Linux / Android，稳定版 / 预览版）
+- 内核版本管理（Windows / Linux / Android，稳定版 / 预览版），桌面端可自定义内核下载目录，切换目录时自动迁移已下载内核
 - Android 在线下载 / 切换 EasyTier 内核（2.6.0+）
 - 开机自启、静默启动、启动后自动连接（Windows / Linux）
 - Android 8.0+（API 26），VpnService 组网，内核按需在线下载（稳定版 / 预览版）

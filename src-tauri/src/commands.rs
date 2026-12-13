@@ -634,6 +634,61 @@ pub async fn kernel_download(
     Ok(path)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KernelDirResult {
+    pub settings: Settings,
+    /// 迁移到新目录的已下载内核版本数
+    pub migrated: usize,
+    /// 迁移成功但旧目录未能删除时的提示（例如内核正在运行）
+    pub warning: Option<String>,
+}
+
+/// 切换桌面端内核下载目录，并把已下载的内核版本迁移到新目录。
+#[tauri::command]
+pub fn kernel_dir_set(
+    state: State<'_, AppState>,
+    dir: String,
+) -> Result<KernelDirResult, String> {
+    let text = dir.trim();
+    if text.is_empty() {
+        return Err("内核目录不能为空".into());
+    }
+    let target = std::path::PathBuf::from(text);
+
+    let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
+    let current = s.engines_dir();
+    if current == target {
+        return Ok(KernelDirResult {
+            settings: s.settings.clone(),
+            migrated: 0,
+            warning: None,
+        });
+    }
+    if target.starts_with(&current) || current.starts_with(&target) {
+        return Err("新目录不能是当前内核目录本身、子目录或父目录".into());
+    }
+
+    let (migrated, warning) = kernel::migrate(&current, &target)?;
+
+    // 当前内核如果位于旧目录，同步改为新目录里的副本，避免重启后指回已删除的旧路径。
+    let old_core = std::path::PathBuf::from(&s.settings.core_path);
+    if let Ok(rel) = old_core.strip_prefix(&current) {
+        let new_core = target.join(rel);
+        if new_core.exists() {
+            s.settings.core_path = new_core.to_string_lossy().to_string();
+        }
+    }
+
+    s.settings.engines_dir = target.to_string_lossy().to_string();
+    s.save_settings();
+    Ok(KernelDirResult {
+        settings: s.settings.clone(),
+        migrated,
+        warning,
+    })
+}
+
 
 fn stop_engine_for_android_kernel(app: &AppHandle, state: &State<'_, AppState>) {
     if let Ok(mut engine) = state.engine.lock() {

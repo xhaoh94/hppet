@@ -332,6 +332,7 @@ export function Settings() {
   const loadKernels = useApp((s) => s.loadKernels);
   const downloading = useApp((s) => s.downloading);
   const installKernel = useApp((s) => s.installKernel);
+  const setKernelDir = useApp((s) => s.setKernelDir);
   const notify = useApp((s) => s.notify);
   const corePrepared =
     isLinux &&
@@ -370,6 +371,17 @@ export function Settings() {
     }
   };
 
+  const pickEnginesDir = async () => {
+    try {
+      const picked = await open({ multiple: false, directory: true });
+      if (typeof picked === "string") {
+        await setKernelDir(picked);
+      }
+    } catch (err) {
+      notify("err", String(err));
+    }
+  };
+
   return (
     <div className="space-y-3">
       <PageHeader title="设置" />
@@ -387,28 +399,65 @@ export function Settings() {
           )}
         </div>
 
-        <div className="mt-2.5 flex gap-2">
-          <Input
-            readOnly
-            value={settings.corePath}
-            placeholder={isWindows ? "尚未选择 easytier-core.exe" : "尚未选择 easytier-core"}
-            className="h-9 font-mono text-[12px]"
-          />
-          <Button icon={<FolderOpen size={14} />} onClick={pickCore}>
-            选择
-          </Button>
-          {settings.corePath && (
-            <Button
-              icon={<FolderSearch size={14} />}
-              onClick={() =>
-                revealItemInDir(settings.corePath).catch((err) =>
-                  notify("err", String(err)),
-                )
-              }
-            >
-              目录
-            </Button>
-          )}
+        <div className="mt-3 space-y-2.5">
+          <div>
+            <div className="mb-1 text-[11.5px] text-muted">内核程序</div>
+            <div className="flex gap-2">
+              <Input
+                readOnly
+                value={settings.corePath}
+                placeholder={isWindows ? "尚未选择 easytier-core.exe" : "尚未选择 easytier-core"}
+                className="h-9 font-mono text-[12px]"
+              />
+              <Button icon={<FolderOpen size={14} />} onClick={pickCore}>
+                选择
+              </Button>
+              {settings.corePath && (
+                <Button
+                  icon={<FolderSearch size={14} />}
+                  onClick={() =>
+                    revealItemInDir(settings.corePath).catch((err) =>
+                      notify("err", String(err)),
+                    )
+                  }
+                >
+                  目录
+                </Button>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-1 flex items-center gap-1.5 text-[11.5px] text-muted">
+              <span>下载目录</span>
+              <span className="text-[11px] text-muted/70">
+                切换时会迁移已下载的内核
+              </span>
+            </div>
+            <div className="flex gap-2">
+              <Input
+                readOnly
+                value={settings.enginesDir}
+                placeholder="默认使用应用数据目录下的 engines"
+                className="h-9 font-mono text-[12px]"
+              />
+              <Button icon={<FolderOpen size={14} />} onClick={pickEnginesDir}>
+                选择
+              </Button>
+              {settings.enginesDir && (
+                <Button
+                  icon={<FolderSearch size={14} />}
+                  onClick={() =>
+                    revealItemInDir(settings.enginesDir).catch((err) =>
+                      notify("err", String(err)),
+                    )
+                  }
+                >
+                  打开
+                </Button>
+              )}
+            </div>
+          </div>
         </div>
       </Card>
 

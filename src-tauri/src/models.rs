@@ -128,6 +128,8 @@ fn default_true() -> bool {
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub core_path: String,
+    /// 桌面端内核下载 / 安装目录；为空时回退到数据目录下的 engines
+    pub engines_dir: String,
     pub android_kernel_path: String,
     pub android_kernel_version: String,
     pub auto_start: bool,
@@ -145,6 +147,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             core_path: String::new(),
+            engines_dir: String::new(),
             android_kernel_path: String::new(),
             android_kernel_version: String::new(),
             auto_start: false,

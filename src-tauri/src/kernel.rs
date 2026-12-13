@@ -213,6 +213,53 @@ pub async fn download(
     Ok(core.to_string_lossy().to_string())
 }
 
+fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let target = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_all(&entry.path(), &target)?;
+        } else if file_type.is_file() {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// 把 old 下已下载的版本目录复制到 new，随后删除 old。
+///
+/// 返回 `(迁移的版本数, 警告)`。删除失败通常是因为内核正在运行、
+/// exe 被系统占用，此时旧目录保留但新目录已可用。
+pub fn migrate(old: &Path, new: &Path) -> Result<(usize, Option<String>), String> {
+    if old == new || !old.exists() {
+        return Ok((0, None));
+    }
+    fs::create_dir_all(new).map_err(|e| format!("创建内核目录失败：{e}"))?;
+
+    let mut migrated = 0usize;
+    for entry in fs::read_dir(old)
+        .map_err(|e| format!("读取内核目录失败：{e}"))?
+        .flatten()
+    {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        copy_dir_all(&path, &new.join(&name))
+            .map_err(|e| format!("迁移 {} 失败：{e}", name.to_string_lossy()))?;
+        migrated += 1;
+    }
+
+    let warning = match fs::remove_dir_all(old) {
+        Ok(()) => None,
+        Err(e) => Some(format!("已复制到新目录，但旧目录未能删除（可能内核正在运行）：{e}")),
+    };
+    Ok((migrated, warning))
+}
+
 const ANDROID_KERNEL_REPO: &str = "xhaoh94/hppet_kernel";
 const ANDROID_ASSET_PREFIX: &str = "libeasytier_android_jni-";
 const OFFICIAL_KERNEL_REPO: &str = "EasyTier/EasyTier";

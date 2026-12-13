@@ -218,6 +218,7 @@ pub fn run() {
             commands::fetch_peers,
             commands::kernel_list,
             commands::kernel_download,
+            commands::kernel_dir_set,
             commands::android_kernel_list,
             commands::android_kernel_install,
             commands::android_kernel_use,

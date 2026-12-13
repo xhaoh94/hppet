@@ -153,6 +153,7 @@ const emptyStatus: EngineStatus = {
 
 const emptySettings: Settings = {
   corePath: "",
+  enginesDir: "",
   androidKernelPath: "",
   androidKernelVersion: "",
   autoStart: false,
@@ -219,6 +220,7 @@ interface State {
   refreshPeers: () => Promise<void>;
   loadKernels: () => Promise<void>;
   installKernel: (tag: string, url: string) => Promise<void>;
+  setKernelDir: (dir: string) => Promise<void>;
   loadAndroidKernels: () => Promise<void>;
   installAndroidKernel: (version: string, url: string, sha256: string) => Promise<void>;
   useAndroidKernel: (version: string) => Promise<void>;
@@ -589,6 +591,22 @@ export const useApp = create<State>()((set, get) => ({
       get().notify("err", String(err));
     } finally {
       set({ downloading: null });
+    }
+  },
+
+  setKernelDir: async (dir) => {
+    try {
+      const result = await api.setKernelDir(dir);
+      set({ settings: result.settings });
+      await get().loadKernels();
+      const detail = result.migrated > 0 ? `，已迁移 ${result.migrated} 个内核版本` : "";
+      if (result.warning) {
+        get().notify("info", `${result.warning}`);
+      } else {
+        get().notify("ok", `内核目录已切换${detail}`);
+      }
+    } catch (err) {
+      get().notify("err", String(err));
     }
   },
 

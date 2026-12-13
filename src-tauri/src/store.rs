@@ -26,6 +26,10 @@ impl Store {
         let _ = fs::create_dir_all(&dir);
         let profiles = read_json(dir.join("profiles.json"));
         let mut settings: Settings = read_json(dir.join("settings.json"));
+        // 桌面端内核下载目录：旧配置没有该字段时落到默认的 <数据目录>/engines
+        if settings.engines_dir.trim().is_empty() {
+            settings.engines_dir = dir.join("engines").to_string_lossy().to_string();
+        }
         // 旧版本默认列里没有「链路」；仅迁移仍使用旧默认组合的配置，
         // 避免用户主动取消勾选后每次启动又被加回来。
         const OLD_DEFAULT_COLUMNS: [&str; 6] =
@@ -55,6 +59,11 @@ impl Store {
     }
 
     pub fn engines_dir(&self) -> PathBuf {
-        self.dir.join("engines")
+        let custom = self.settings.engines_dir.trim();
+        if custom.is_empty() {
+            self.dir.join("engines")
+        } else {
+            PathBuf::from(custom)
+        }
     }
 }

@@ -17,7 +17,6 @@ import {
 import {
   DEFAULT_PEER_COLUMNS,
   isLocalPeer,
-  isServerPeer,
   PeerTable,
 } from "../components/PeerTable";
 import { Badge, Button, Card } from "../components/ui";
@@ -109,37 +108,6 @@ function Stat({
         <FitText text={value} />
       </div>
       {hint && <div className="mt-0.5 truncate text-[11.5px] text-muted">{hint}</div>}
-    </Card>
-  );
-}
-
-function PeerCountCard({ normal, server }: { normal: number; server: number }) {
-  const rows = [
-    { label: "普通", value: normal, dot: "bg-ok" },
-    { label: "服务器", value: server, dot: "bg-brand" },
-  ];
-  return (
-    <Card className="px-4 py-3">
-      <div className="flex items-center gap-1.5 text-[12px] text-muted">
-        <Waypoints size={13} />
-        <span>节点数</span>
-        <span className="ml-auto font-mono text-[11.5px] tabular-nums text-muted/70">
-          {normal + server}
-        </span>
-      </div>
-      <div className="mt-2 space-y-[3px]">
-        {rows.map((row) => (
-          <div key={row.label} className="flex items-center justify-between gap-2">
-            <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-muted">
-              <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", row.dot)} />
-              <span className="truncate">{row.label}</span>
-            </span>
-            <span className="shrink-0 font-mono text-[13.5px] font-medium tabular-nums text-body">
-              {row.value}
-            </span>
-          </div>
-        ))}
-      </div>
     </Card>
   );
 }
@@ -281,15 +249,6 @@ export function Overview() {
   const startedAt = useApp((s) => s.status.startedAt);
   const externalActive = !running && !!external?.found;
   const localPeer = peers.find((item) => isLocalPeer(item));
-  const peerCounts = useMemo(() => {
-    let normal = 0;
-    let server = 0;
-    for (const peer of peers) {
-      if (isServerPeer(peer)) server += 1;
-      else normal += 1;
-    }
-    return { normal, server };
-  }, [peers]);
   const kernelMissing = !isAndroid && !settings.corePath;
 
   // 稳定引用，避免 PeerTable 的 memo 失效
@@ -535,7 +494,12 @@ export function Overview() {
           }
           className="hidden lg:block"
         />
-        <PeerCountCard normal={peerCounts.normal} server={peerCounts.server} />
+        <Stat
+          icon={Waypoints}
+          label="节点数"
+          value={String(peers.length)}
+          hint={running ? "已组网节点" : "未连接"}
+        />
         <Stat
           icon={Network}
           label="虚拟 IP"

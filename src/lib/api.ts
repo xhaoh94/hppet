@@ -58,6 +58,7 @@ export interface Profile {
 
 export interface Settings {
   corePath: string;
+  enginesDir: string;
   androidKernelPath: string;
   androidKernelVersion: string;
   autoStart: boolean;
@@ -170,6 +171,12 @@ export interface KernelRelease {
   localDir: string | null;
 }
 
+export interface KernelDirResult {
+  settings: Settings;
+  migrated: number;
+  warning: string | null;
+}
+
 export interface AndroidKernelRelease {
   tag: string;
   version: string;
@@ -259,6 +266,8 @@ export const api = {
   kernels: () => invoke<KernelRelease[]>("kernel_list"),
   downloadKernel: (tag: string, url: string) =>
     invoke<string>("kernel_download", { tag, url }),
+  setKernelDir: (dir: string) =>
+    invoke<KernelDirResult>("kernel_dir_set", { dir }),
   androidKernels: () => invoke<AndroidKernelRelease[]>("android_kernel_list"),
   installAndroidKernel: (version: string, url: string, sha256: string) =>
     invoke<Settings>("android_kernel_install", { version, url, sha256 }),
