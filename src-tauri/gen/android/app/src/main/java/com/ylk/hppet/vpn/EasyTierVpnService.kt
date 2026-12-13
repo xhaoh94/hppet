@@ -13,6 +13,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.easytier.jni.EasyTierJNI
+import java.net.InetAddress
 import com.ylk.hppet.MainActivity
 import com.ylk.hppet.R
 import org.json.JSONObject
@@ -160,7 +161,17 @@ class EasyTierVpnService : VpnService() {
 
                 params.ipv4s.forEach { addAddress(builder, it) }
                 params.ipv6s.forEach { addAddress(builder, it) }
-                params.routes.forEach { addRoute(builder, it) }
+
+                // 虚拟 IP 所在的网段必须显式加入 VPN 路由。
+                // addAddress 只会把地址配到 TUN 上（并放行该地址族），并不会生成
+                // 让应用流量进入 TUN 的路由；缺了这条路由时，即使 EasyTier 已和
+                // 对端建立 p2p，访问 10.x.x.x 的虚拟 IP 仍会走物理网络而超时。
+                val routeSet = linkedSetOf<String>()
+                params.routes.map { it.trim() }.filter { it.isNotEmpty() }.forEach { routeSet.add(it) }
+                (params.ipv4s + params.ipv6s).forEach { cidr ->
+                    networkCidr(cidr)?.let { routeSet.add(it) }
+                }
+                routeSet.forEach { addRoute(builder, it) }
                 params.dnsServers.forEach { dns ->
                     runCatching { builder.addDnsServer(dns) }
                 }
@@ -170,7 +181,7 @@ class EasyTierVpnService : VpnService() {
                     runCatching { builder.addDisallowedApplication(app) }
                 }
 
-                Log.d(TAG, "establishing TUN ipv4=${params.ipv4s} routes=${params.routes}")
+                Log.d(TAG, "establishing TUN ipv4=${params.ipv4s} routes=${routeSet.toList()}")
                 val pfd = builder.establish()
                     ?: throw IllegalStateException("建立 TUN 网卡失败，可能 VPN 权限未授权")
 
@@ -247,10 +258,31 @@ class EasyTierVpnService : VpnService() {
         if (text.isEmpty()) throw IllegalArgumentException("空的 CIDR")
         val parts = text.split("/")
         val ip = parts[0].trim()
-        val defaultPrefix = if (ip.contains(':')) 128 else 32
+        // 与 EasyTier 保持一致：IPv4 不写前缀时按 /24 处理，而不是 /32。
+        // 否则 TUN 上只有单个地址，内核却按 /24 组网，两端语义不一致。
+        val defaultPrefix = if (ip.contains(':')) 128 else 24
         val prefix = parts.getOrNull(1)?.toIntOrNull() ?: defaultPrefix
         return ip to prefix
     }
+
+    /** 把 10.144.0.1/24 这样的地址换算成网段 10.144.0.0/24，用于 addRoute。 */
+    private fun networkCidr(cidr: String): String? = runCatching {
+        val (ip, prefix) = parseCidr(cidr)
+        val bytes = InetAddress.getByName(ip).address.copyOf()
+        val bits = bytes.size * 8
+        require(prefix in 0..bits) { "非法前缀：$cidr" }
+        val full = prefix / 8
+        val rest = prefix % 8
+        val mask = if (rest > 0) ((0xff shl (8 - rest)) and 0xff) else 0
+        for (i in bytes.indices) {
+            bytes[i] = when {
+                i < full -> bytes[i]
+                i == full && rest > 0 -> (bytes[i].toInt() and mask).toByte()
+                else -> 0.toByte()
+            }
+        }
+        "${InetAddress.getByAddress(bytes).hostAddress}/$prefix"
+    }.getOrNull()
 
     private fun buildNotification(title: String, text: String): Notification {
         val intent = Intent(this, MainActivity::class.java).apply {

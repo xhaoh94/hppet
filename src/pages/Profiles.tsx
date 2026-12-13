@@ -562,7 +562,7 @@ export function Profiles() {
                   )}
                   {!draft.useDhcp && (
                     <div className="mt-3">
-                      <Field label="虚拟 IPv4">
+                      <Field label="虚拟 IPv4" hint="需与网络内其它节点同网段">
                         <Input
                           value={draft.ipv4}
                           placeholder="例如 10.144.144.1/24"

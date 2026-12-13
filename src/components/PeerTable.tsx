@@ -460,7 +460,7 @@ function PeerTableImpl({
       {hiddenOpen && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setHiddenOpen(false)} />
-          <div className="animate-fade absolute left-4 top-10 z-20 w-[268px] rounded-lg border border-line bg-card p-1.5 shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)]">
+          <div className="animate-fade absolute left-4 top-10 z-20 w-max min-w-[136px] max-w-[260px] rounded-lg border border-line bg-card p-1.5 shadow-[0_16px_48px_-12px_rgba(0,0,0,0.7)]">
             <div className="flex items-center justify-between px-2 py-1">
               <span className="text-[11.5px] font-medium text-muted">已隐藏节点</span>
               <span className="font-mono text-[11px] text-muted/70">
@@ -474,7 +474,7 @@ function PeerTableImpl({
                   className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-hover-weak"
                 >
                   <span
-                    className="min-w-0 flex-1 truncate text-[12px] text-dim"
+                    className="min-w-0 max-w-[180px] flex-1 truncate text-[12px] text-dim"
                     title={peer.hostname || peer.ipv4}
                   >
                     {peer.hostname || peer.ipv4 || "未知主机"}
@@ -482,10 +482,9 @@ function PeerTableImpl({
                   <button
                     onClick={() => unhidePeer(peer)}
                     title="取消隐藏"
-                    className="flex shrink-0 items-center gap-1 rounded-md border border-line px-1.5 py-0.5 text-[11px] text-muted transition-colors hover:border-brand/40 hover:text-brand"
+                    className="grid h-6 w-6 shrink-0 place-items-center rounded-md border border-line text-muted transition-colors hover:border-brand/40 hover:text-brand"
                   >
-                    <Eye size={11} />
-                    取消隐藏
+                    <Eye size={13} />
                   </button>
                 </div>
               ))}
