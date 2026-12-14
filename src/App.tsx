@@ -61,6 +61,7 @@ export default function App() {
   const init = useApp((s) => s.init);
   const pushLog = useApp((s) => s.pushLog);
   const refreshStatus = useApp((s) => s.refreshStatus);
+  const refreshVpnService = useApp((s) => s.refreshVpnService);
   const ready = useApp((s) => s.ready);
   const elevated = useApp((s) => s.elevated);
   const relaunch = useApp((s) => s.relaunch);
@@ -107,6 +108,8 @@ export default function App() {
   }, [ready, checkAppUpdate]);
 
   useForegroundInterval(refreshStatus, 2000);
+  // 从系统安装器返回、或应用重新回到前台时，立即刷新服务组件状态
+  useForegroundInterval(refreshVpnService, 0);
 
   // 移动端左右滑动切换底部页签
   useSwipeTabs();

@@ -2,6 +2,7 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use serde::Serialize;
@@ -213,6 +214,16 @@ pub async fn download(
     Ok(core.to_string_lossy().to_string())
 }
 
+fn files_equal(left: &Path, right: &Path) -> bool {
+    let (Ok(left_meta), Ok(right_meta)) = (fs::metadata(left), fs::metadata(right)) else {
+        return false;
+    };
+    if left_meta.len() != right_meta.len() {
+        return false;
+    }
+    matches!((fs::read(left), fs::read(right)), (Ok(a), Ok(b)) if a == b)
+}
+
 fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
@@ -222,10 +233,26 @@ fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
         if file_type.is_dir() {
             copy_dir_all(&entry.path(), &target)?;
         } else if file_type.is_file() {
+            // 目标版本可能已经完整存在，尤其是切回默认目录时。
+            // 正在运行的 WinDivert64.sys 无法被覆盖，但内容一致时
+            // 根本不需要覆盖，跳过即可避免 os error 32。
+            if target.is_file() && files_equal(&entry.path(), &target) {
+                continue;
+            }
             fs::copy(entry.path(), &target)?;
         }
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn is_file_in_use(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(32) | Some(33))
+}
+
+#[cfg(not(windows))]
+fn is_file_in_use(_error: &std::io::Error) -> bool {
+    false
 }
 
 /// 把 old 下已下载的版本目录复制到 new，随后删除 old。
@@ -248,8 +275,41 @@ pub fn migrate(old: &Path, new: &Path) -> Result<(usize, Option<String>), String
             continue;
         }
         let name = entry.file_name();
-        copy_dir_all(&path, &new.join(&name))
-            .map_err(|e| format!("迁移 {} 失败：{e}", name.to_string_lossy()))?;
+        let target = new.join(&name);
+        let mut last_error = None;
+        // Windows 上刚结束的 easytier-core.exe 可能还有短暂的句柄残留，
+        // 对 os error 32/33 重试几次，避免目录切换直接失败。
+        for _ in 0..8 {
+            if target.exists() {
+                let _ = fs::remove_dir_all(&target);
+            }
+            match copy_dir_all(&path, &target) {
+                Ok(()) => {
+                    last_error = None;
+                    break;
+                }
+                Err(error) => {
+                    let retry = is_file_in_use(&error);
+                    last_error = Some(error);
+                    if !retry {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+            }
+        }
+        if let Some(error) = last_error {
+            let _ = fs::remove_dir_all(&target);
+            let hint = if cfg!(windows) && error.raw_os_error() == Some(32) {
+                "；如果目标是默认目录且 WinDivert 驱动正在运行，可在管理员终端执行 `sc stop WinDivert` 后重试"
+            } else {
+                ""
+            };
+            return Err(format!(
+                "迁移 {} 失败：{error}{hint}",
+                name.to_string_lossy()
+            ));
+        }
         migrated += 1;
     }
 

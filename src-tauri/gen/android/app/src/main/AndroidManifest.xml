@@ -10,6 +10,11 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="com.ylk.hppet.vpn.permission.BIND_VPN_BRIDGE" />
 
+    <!-- Android 11+ 包可见性：允许主包查询独立 VPN 服务组件是否已安装 -->
+    <queries>
+        <package android:name="com.ylk.hppet.vpn" />
+    </queries>
+
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 

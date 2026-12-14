@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -111,6 +113,28 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         activity.packageManager.getPackageInfo(SERVICE_PACKAGE, 0).versionName.orEmpty()
     }.getOrDefault("")
 
+    private fun signaturesOf(packageName: String): List<Signature> = runCatching {
+        val pm = activity.packageManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                .signingInfo?.apkContentsSigners?.toList().orEmpty()
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+                .signatures?.toList().orEmpty()
+        }
+    }.getOrDefault(emptyList())
+
+    /** 服务包必须和主应用同签名，否则 BIND_VPN_BRIDGE 权限会拒绝绑定。 */
+    private fun serviceSignatureMatches(): Boolean {
+        val main = signaturesOf(activity.packageName)
+        val service = signaturesOf(SERVICE_PACKAGE)
+        if (main.isEmpty() || service.isEmpty()) return true
+        return main.size == service.size && main.all { a ->
+            service.any { b -> a.toByteArray().contentEquals(b.toByteArray()) }
+        }
+    }
+
     @Synchronized
     private fun bindService() {
         if (bound) return
@@ -130,15 +154,32 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Synchronized
+    private fun resetBinding() {
+        if (bound) {
+            runCatching { activity.applicationContext.unbindService(connection) }
+        }
+        bound = false
+        service = null
+        serviceLatch = CountDownLatch(1)
+    }
+
+    @Synchronized
     private fun withService(timeoutMs: Long = 4_000): IVpnService? {
         service?.let { return it }
         if (!isInstalled()) return null
         bindService()
-        return try {
-            if (serviceLatch.await(timeoutMs, TimeUnit.MILLISECONDS)) service else null
+        val connected = try {
+            serviceLatch.await(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
-            null
+            false
         }
+        if (!connected) {
+            // 服务包刚重装、签名不匹配或进程启动失败时，旧的 binding 可能永远
+            // 等不到 onServiceConnected。释放后让下一次调用重新绑定，避免卡死。
+            Log.w(TAG, "bind vpn service timeout, reset binding")
+            resetBinding()
+        }
+        return if (connected) service else null
     }
 
     private fun resolveOnUi(invoke: Invoke, result: JSObject) {
@@ -159,9 +200,16 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    private fun requireService(timeoutMs: Long = 2_000): IVpnService =
-        withService(timeoutMs)
+    private fun requireService(timeoutMs: Long = 8_000): IVpnService {
+        if (!isInstalled()) {
+            throw IllegalStateException("VPN 服务组件未安装，请先在设置中安装服务组件")
+        }
+        if (!serviceSignatureMatches()) {
+            throw IllegalStateException("VPN 服务组件签名与当前应用不一致，请在设置中卸载后重新安装")
+        }
+        return withService(timeoutMs)
             ?: throw IllegalStateException("VPN 服务组件未连接，请稍后重试")
+    }
 
     @Command
     fun start(invoke: Invoke) {
@@ -303,6 +351,19 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun installService(invoke: Invoke) {
         runAsync(invoke) {
+            if (isInstalled() && !serviceSignatureMatches()) {
+                val intent = Intent(
+                    Intent.ACTION_DELETE,
+                    Uri.parse("package:$SERVICE_PACKAGE"),
+                )
+                activity.runOnUiThread { activity.startActivity(intent) }
+                rejectOnUi(
+                    invoke,
+                    "服务组件签名与当前应用不一致，已打开卸载界面；卸载后再重新安装",
+                )
+                return@runAsync
+            }
+
             val output = File(activity.cacheDir, SERVICE_ASSET)
             activity.assets.open(SERVICE_ASSET).use { input ->
                 output.outputStream().use { input.copyTo(it) }

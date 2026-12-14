@@ -782,9 +782,22 @@ fn switch_engines_dir(
     })
 }
 
+fn ensure_kernel_dir_change_allowed(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+) -> Result<(), String> {
+    if let Ok(engine) = state.engine.lock() {
+        if engine.is_running(app) {
+            return Err("组网运行中，请先断开连接再更换内核目录".into());
+        }
+    }
+    Ok(())
+}
+
 /// 切换桌面端内核下载目录，并把已下载的内核版本迁移到新目录。
 #[tauri::command]
 pub fn kernel_dir_set(
+    app: AppHandle,
     state: State<'_, AppState>,
     dir: String,
 ) -> Result<KernelDirResult, String> {
@@ -792,6 +805,8 @@ pub fn kernel_dir_set(
     if text.is_empty() {
         return Err("内核目录不能为空".into());
     }
+    ensure_kernel_dir_change_allowed(&app, &state)?;
+
     let target = std::path::PathBuf::from(text);
     std::fs::create_dir_all(&target).map_err(|e| format!("创建内核目录失败：{e}"))?;
 
@@ -801,7 +816,12 @@ pub fn kernel_dir_set(
 
 /// 恢复到应用数据目录下的 engines，并把已下载内核迁移回去。
 #[tauri::command]
-pub fn kernel_dir_reset(state: State<'_, AppState>) -> Result<KernelDirResult, String> {
+pub fn kernel_dir_reset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<KernelDirResult, String> {
+    ensure_kernel_dir_change_allowed(&app, &state)?;
+
     let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
     let target = s.default_engines_dir();
     std::fs::create_dir_all(&target).map_err(|e| format!("创建默认内核目录失败：{e}"))?;

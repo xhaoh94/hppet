@@ -623,26 +623,37 @@ export const useApp = create<State>()((set, get) => ({
   },
 
   setKernelDir: async (dir) => {
+    if (get().status.running) {
+      get().notify("err", "组网运行中，请先断开连接再更换内核目录");
+      return;
+    }
     try {
       const result = await api.setKernelDir(dir);
       set({ settings: result.settings });
       await get().loadKernels();
+      await get().refreshStatus();
       const detail = result.migrated > 0 ? `，已迁移 ${result.migrated} 个内核版本` : "";
       if (result.warning) {
-        get().notify("info", `${result.warning}`);
+        get().notify("info", result.warning);
       } else {
         get().notify("ok", `内核目录已切换${detail}`);
       }
     } catch (err) {
+      void get().refreshStatus();
       get().notify("err", String(err));
     }
   },
 
   resetKernelDir: async () => {
+    if (get().status.running) {
+      get().notify("err", "组网运行中，请先断开连接再重置内核目录");
+      return;
+    }
     try {
       const result = await api.resetKernelDir();
       set({ settings: result.settings });
       await get().loadKernels();
+      await get().refreshStatus();
       const detail = result.migrated > 0 ? `，已迁移 ${result.migrated} 个内核版本` : "";
       if (result.warning) {
         get().notify("info", result.warning);
@@ -650,6 +661,7 @@ export const useApp = create<State>()((set, get) => ({
         get().notify("ok", `已恢复默认内核目录${detail}`);
       }
     } catch (err) {
+      void get().refreshStatus();
       get().notify("err", String(err));
     }
   },
@@ -734,9 +746,29 @@ export const useApp = create<State>()((set, get) => ({
   installVpnService: async () => {
     set({ vpnServiceLoading: true });
     try {
+      const wasInstalled = get().vpnService.installed;
       await api.installVpnService();
       get().notify("info", "请在系统安装界面确认安装 VPN 服务组件");
-      window.setTimeout(() => void get().refreshVpnService(), 3000);
+
+      // 系统安装器是异步的，不能只查一次；安装完成后立即刷新界面。
+      // 从安装器返回时 App 的前台监听还会再刷新一次。
+      const retryDelays = [1000, 2000, 3000, 5000, 8000];
+      const checkInstalled = async (index: number) => {
+        await get().refreshVpnService();
+        if (get().vpnService.installed) {
+          if (!wasInstalled) {
+            get().notify("ok", "VPN 服务组件已安装");
+          }
+          return;
+        }
+        if (index + 1 < retryDelays.length) {
+          window.setTimeout(
+            () => void checkInstalled(index + 1),
+            retryDelays[index + 1],
+          );
+        }
+      };
+      window.setTimeout(() => void checkInstalled(0), retryDelays[0]);
     } catch (err) {
       get().notify("err", String(err));
     } finally {

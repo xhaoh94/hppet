@@ -393,6 +393,7 @@ export function Settings() {
   const setKernelDir = useApp((s) => s.setKernelDir);
   const resetKernelDir = useApp((s) => s.resetKernelDir);
   const notify = useApp((s) => s.notify);
+  const vpnRunning = useApp((s) => s.status.running);
   const corePrepared =
     isLinux &&
     settings.corePath
@@ -431,6 +432,10 @@ export function Settings() {
   };
 
   const pickEnginesDir = async () => {
+    if (vpnRunning) {
+      notify("err", "组网运行中，请先断开连接再更换内核目录");
+      return;
+    }
     try {
       const picked = await open({ multiple: false, directory: true });
       if (typeof picked === "string") {
@@ -507,7 +512,13 @@ export function Settings() {
               {settings.enginesDirCustom && (
                 <Button
                   icon={<RotateCcw size={14} />}
-                  onClick={() => void resetKernelDir()}
+                  onClick={() => {
+                    if (vpnRunning) {
+                      notify("err", "组网运行中，请先断开连接再重置内核目录");
+                      return;
+                    }
+                    void resetKernelDir();
+                  }}
                   title="恢复到应用数据目录下的 engines"
                 >
                   重置
