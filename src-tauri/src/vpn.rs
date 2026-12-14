@@ -38,6 +38,8 @@ struct StartPayload {
     wait_for_ip_ms: u64,
     #[serde(rename = "kernelPath")]
     kernel_path: Option<String>,
+    #[serde(rename = "followAppExit")]
+    follow_app_exit: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -68,6 +70,16 @@ fn plugin(app: &AppHandle) -> Result<tauri::State<'_, VpnHandle<Wry>>, String> {
 pub fn start(app: &AppHandle, profile: &Profile, kernel_path: Option<&str>) -> Result<(), String> {
     let prepared = prepare(profile)?;
     let handle = plugin(app)?;
+    let follow_app_exit = app
+        .try_state::<crate::commands::AppState>()
+        .and_then(|state| {
+            state
+                .store
+                .lock()
+                .ok()
+                .map(|s| s.settings.vpn_follow_app_exit)
+        })
+        .unwrap_or(false);
     let payload = StartPayload {
         instance_name: prepared.instance_name.clone(),
         config: prepared.config,
@@ -80,6 +92,7 @@ pub fn start(app: &AppHandle, profile: &Profile, kernel_path: Option<&str>) -> R
         text: "组网运行中".into(),
         wait_for_ip_ms: 30_000,
         kernel_path: kernel_path.map(|path| path.to_string()),
+        follow_app_exit,
     };
     let response: StartResponse = handle
         .handle
@@ -129,6 +142,16 @@ pub fn collect_info(app: &AppHandle) -> Result<String, String> {
         .run_mobile_plugin("info", serde_json::json!({}))
         .map_err(|e| format!("读取组网信息失败：{e:?}"))?;
     Ok(response.info.unwrap_or_else(|| "{}".into()))
+}
+
+/// 把「服务跟随应用退出」设置同步给 :vpn 服务，运行中的服务立即生效。
+pub fn set_follow_app_exit(app: &AppHandle, value: bool) -> Result<(), String> {
+    let handle = plugin(app)?;
+    let _: Value = handle
+        .handle
+        .run_mobile_plugin("setFollowAppExit", serde_json::json!({ "value": value }))
+        .map_err(|e| format!("同步 VPN 服务设置失败：{e:?}"))?;
+    Ok(())
 }
 
 struct Prepared {
@@ -197,9 +220,10 @@ fn prepare(profile: &Profile) -> Result<Prepared, String> {
             None => (item, None),
         };
         if !cidr.is_empty() {
-            if !routes.iter().any(|r| r == cidr) {
-                routes.push(cidr.to_string());
-            }
+            // 本机配置的 proxy_network 是“本机要代理出去的 LAN 网段”，
+            // 本机直接走物理网络即可，不应加入 VpnService 路由（否则会把自己
+            // 的局域网流量绕进 TUN）。其它节点发布的代理网段（包括映射后的
+            // mapped 网段）会在运行期从 proxy_cidrs 学习后加入。
             proxy_network.push(ProxyNetworkCfg {
                 cidr: cidr.to_string(),
                 mapped_cidr: mapped,

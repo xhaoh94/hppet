@@ -236,11 +236,33 @@ pub fn profile_delete(
     Ok(s.profiles.clone())
 }
 
+/// 按前端拖拽后的 id 顺序重排配置卡片，未列出的保持原相对顺序。
+#[tauri::command]
+pub fn profile_reorder(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> Result<Vec<Profile>, String> {
+    let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
+    let mut ordered: Vec<Profile> = Vec::with_capacity(s.profiles.len());
+    for id in &ids {
+        if let Some(index) = s.profiles.iter().position(|p| &p.id == id) {
+            ordered.push(s.profiles.remove(index));
+        }
+    }
+    ordered.append(&mut s.profiles);
+    s.profiles = ordered;
+    s.save_profiles();
+    Ok(s.profiles.clone())
+}
+
 #[tauri::command]
 pub fn settings_save(
+    app: AppHandle,
     state: State<'_, AppState>,
     patch: serde_json::Value,
 ) -> Result<Settings, String> {
+    #[cfg(not(target_os = "android"))]
+    let _ = &app;
     let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
     let mut current = serde_json::to_value(&s.settings).map_err(|e| e.to_string())?;
     if let (Some(dst), Some(src)) = (current.as_object_mut(), patch.as_object()) {
@@ -252,7 +274,18 @@ pub fn settings_save(
     }
     s.settings = serde_json::from_value(current).map_err(|e| e.to_string())?;
     s.save_settings();
-    Ok(s.settings.clone())
+    let settings = s.settings.clone();
+    drop(s);
+
+    // Android：运行中的 :vpn 服务需要立即知道「服务跟随应用退出」的新值。
+    #[cfg(target_os = "android")]
+    {
+        if let Err(error) = crate::vpn::set_follow_app_exit(&app, settings.vpn_follow_app_exit) {
+            eprintln!("[hppet] 同步 VPN 服务设置失败：{error}");
+        }
+    }
+
+    Ok(settings)
 }
 
 /// Linux：首次连接前把内核安装到 root 管理的目录并授予 CAP_NET_ADMIN。
@@ -644,29 +677,40 @@ pub struct KernelDirResult {
     pub warning: Option<String>,
 }
 
-/// 切换桌面端内核下载目录，并把已下载的内核版本迁移到新目录。
-#[tauri::command]
-pub fn kernel_dir_set(
-    state: State<'_, AppState>,
-    dir: String,
+/// 把当前内核目录切换到 target，并按需迁移已下载内核。
+fn switch_engines_dir(
+    s: &mut Store,
+    target: std::path::PathBuf,
+    custom: bool,
 ) -> Result<KernelDirResult, String> {
-    let text = dir.trim();
-    if text.is_empty() {
-        return Err("内核目录不能为空".into());
-    }
-    let target = std::path::PathBuf::from(text);
-
-    let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
     let current = s.engines_dir();
-    if current == target {
+    // 用实际路径比较，避免通过符号链接或尾部斜杠选了同一个目录导致自复制。
+    let current_real = current.canonicalize().unwrap_or_else(|_| current.clone());
+    let target_real = target.canonicalize().unwrap_or_else(|_| target.clone());
+    if current_real == target_real {
+        s.settings.engines_dir = target.to_string_lossy().to_string();
+        s.settings.engines_dir_custom = custom;
+        s.save_settings();
         return Ok(KernelDirResult {
             settings: s.settings.clone(),
             migrated: 0,
             warning: None,
         });
     }
-    if target.starts_with(&current) || current.starts_with(&target) {
-        return Err("新目录不能是当前内核目录本身、子目录或父目录".into());
+    if target_real.starts_with(&current_real) || current_real.starts_with(&target_real) {
+        if custom {
+            return Err("新目录不能是当前内核目录本身、子目录或父目录".into());
+        }
+        // 重置到默认目录时，默认目录可能与用户自定义目录互相包含。
+        // 此时不迁移，避免把目录复制进自身；旧目录文件保留。
+        s.settings.engines_dir = target.to_string_lossy().to_string();
+        s.settings.engines_dir_custom = false;
+        s.save_settings();
+        return Ok(KernelDirResult {
+            settings: s.settings.clone(),
+            migrated: 0,
+            warning: Some("默认目录与旧目录存在包含关系，已保留旧目录文件，未自动迁移".into()),
+        });
     }
 
     let (migrated, warning) = kernel::migrate(&current, &target)?;
@@ -681,12 +725,39 @@ pub fn kernel_dir_set(
     }
 
     s.settings.engines_dir = target.to_string_lossy().to_string();
+    s.settings.engines_dir_custom = custom;
     s.save_settings();
     Ok(KernelDirResult {
         settings: s.settings.clone(),
         migrated,
         warning,
     })
+}
+
+/// 切换桌面端内核下载目录，并把已下载的内核版本迁移到新目录。
+#[tauri::command]
+pub fn kernel_dir_set(
+    state: State<'_, AppState>,
+    dir: String,
+) -> Result<KernelDirResult, String> {
+    let text = dir.trim();
+    if text.is_empty() {
+        return Err("内核目录不能为空".into());
+    }
+    let target = std::path::PathBuf::from(text);
+    std::fs::create_dir_all(&target).map_err(|e| format!("创建内核目录失败：{e}"))?;
+
+    let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
+    switch_engines_dir(&mut s, target, true)
+}
+
+/// 恢复到应用数据目录下的 engines，并把已下载内核迁移回去。
+#[tauri::command]
+pub fn kernel_dir_reset(state: State<'_, AppState>) -> Result<KernelDirResult, String> {
+    let mut s = state.store.lock().map_err(|_| "读取配置失败")?;
+    let target = s.default_engines_dir();
+    std::fs::create_dir_all(&target).map_err(|e| format!("创建默认内核目录失败：{e}"))?;
+    switch_engines_dir(&mut s, target, false)
 }
 
 
@@ -855,4 +926,38 @@ pub fn restart_app(app: AppHandle, state: State<'_, AppState>) -> Result<(), Str
     updater::restart_desktop()?;
     app.exit(0);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_engines_dir_migrates_back() {
+        let root = std::env::temp_dir().join(format!(
+            "hppet-kernel-dir-test-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let app = root.join("app");
+        let custom = root.join("custom");
+        std::fs::create_dir_all(app.join("engines").join("v1")).unwrap();
+        std::fs::write(app.join("engines").join("v1").join("kernel.bin"), b"x").unwrap();
+
+        let mut store = Store::load(app.clone());
+        switch_engines_dir(&mut store, custom.clone(), true).unwrap();
+        assert!(custom.join("v1").join("kernel.bin").exists());
+        assert!(store.settings.engines_dir_custom);
+
+        let default = store.default_engines_dir();
+        switch_engines_dir(&mut store, default.clone(), false).unwrap();
+        assert!(!store.settings.engines_dir_custom);
+        assert_eq!(
+            store.settings.engines_dir,
+            default.to_string_lossy().to_string()
+        );
+        assert!(default.join("v1").join("kernel.bin").exists());
+
+        std::fs::remove_dir_all(&root).ok();
+    }
 }

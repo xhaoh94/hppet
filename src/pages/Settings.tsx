@@ -14,6 +14,7 @@ import {
   Power,
   RefreshCw,
   Rocket,
+  RotateCcw,
   ShieldCheck,
 } from "lucide-react";
 
@@ -196,7 +197,24 @@ function AndroidKernelCard() {
                       >
                         下载
                       </Button>
-                    ) : null}
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        loading={busy}
+                        disabled={!!downloading && !busy}
+                        icon={<Download size={13} />}
+                        onClick={() =>
+                          installKernel(
+                            kernel.version,
+                            kernel.downloadUrl,
+                            kernel.sha256,
+                          )
+                        }
+                      >
+                        重新下载
+                      </Button>
+                    )}
                   </div>
                 </div>
               );
@@ -333,6 +351,7 @@ export function Settings() {
   const downloading = useApp((s) => s.downloading);
   const installKernel = useApp((s) => s.installKernel);
   const setKernelDir = useApp((s) => s.setKernelDir);
+  const resetKernelDir = useApp((s) => s.resetKernelDir);
   const notify = useApp((s) => s.notify);
   const corePrepared =
     isLinux &&
@@ -432,6 +451,7 @@ export function Settings() {
               <span>下载目录</span>
               <span className="text-[11px] text-muted/70">
                 切换时会迁移已下载的内核
+                {isLinux ? "，首次连接需重新授权" : ""}
               </span>
             </div>
             <div className="flex gap-2">
@@ -444,6 +464,15 @@ export function Settings() {
               <Button icon={<FolderOpen size={14} />} onClick={pickEnginesDir}>
                 选择
               </Button>
+              {settings.enginesDirCustom && (
+                <Button
+                  icon={<RotateCcw size={14} />}
+                  onClick={() => void resetKernelDir()}
+                  title="恢复到应用数据目录下的 engines"
+                >
+                  重置
+                </Button>
+              )}
               {settings.enginesDir && (
                 <Button
                   icon={<FolderSearch size={14} />}
@@ -593,7 +622,7 @@ export function Settings() {
 
       {isAndroid && <AndroidKernelCard />}
 
-      <Card className="p-4">
+      <Card className="p-4 pb-0">
         <div className="mb-2 flex items-center gap-2 text-[13.5px] font-medium text-body">
           <Rocket size={15} className="text-brand" />
           启动与常驻
@@ -662,6 +691,19 @@ export function Settings() {
               onChange={(next) => updateSettings({ autoConnect: next })}
             />
           </div>
+
+          {isAndroid && (
+            <div className="flex items-center justify-between py-2">
+              <div className="flex items-center gap-3">
+                <Power size={15} className="shrink-0 text-dim" />
+                <div className="text-[13px] text-body">服务跟随应用退出</div>
+              </div>
+              <Switch
+                checked={settings.vpnFollowAppExit}
+                onChange={(next) => updateSettings({ vpnFollowAppExit: next })}
+              />
+            </div>
+          )}
 
           {!isAndroid && (
             <div className="flex items-center justify-between py-2">

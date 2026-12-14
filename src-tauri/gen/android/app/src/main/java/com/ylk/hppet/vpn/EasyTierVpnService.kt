@@ -7,29 +7,39 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
+import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.easytier.jni.EasyTierJNI
 import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import com.ylk.hppet.MainActivity
 import com.ylk.hppet.R
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 使用 Android VpnService 创建 TUN，并把 fd 交给内置 EasyTier 实例。
- * EasyTier 内核在 VpnPlugin 中先启动，这里只负责网卡生命周期。
+ * 使用 Android VpnService 创建 TUN，并持有内置 EasyTier 实例。
+ *
+ * 这个服务运行在独立的 :vpn 进程里：UI/WebView 进程被系统回收时，
+ * 前台服务和组网连接仍然继续；重新打开 App 后通过 IVpnService
+ * 查询状态并接回。只有 UI 的「断开连接」或通知栏的「断开」会主动停止。
  */
 class EasyTierVpnService : VpnService() {
     companion object {
         private const val TAG = "hppet-vpn"
         const val CHANNEL_ID = "hppet_vpn"
         const val NOTIFICATION_ID = 6
-        const val ACTION_START = "com.ylk.hppet.vpn.START"
+        const val ACTION_PREPARE = "com.ylk.hppet.vpn.PREPARE"
         const val ACTION_STOP = "com.ylk.hppet.vpn.STOP"
-        private const val EXTRA_PARAMS = "params"
 
         @Volatile
         var instance: EasyTierVpnService? = null
@@ -38,42 +48,6 @@ class EasyTierVpnService : VpnService() {
         @Volatile
         var lastError: String? = null
             private set
-
-        /** 启动结果回调。允许多个并发启动请求各自等待结果，避免互相覆盖。 */
-        private val startCallbacks =
-            java.util.concurrent.CopyOnWriteArrayList<(Boolean, String?) -> Unit>()
-
-        fun addStartCallback(callback: (Boolean, String?) -> Unit) {
-            startCallbacks.add(callback)
-        }
-
-        private fun notifyStartCallbacks(ok: Boolean, message: String?) {
-            val pending = startCallbacks.toList()
-            startCallbacks.clear()
-            pending.forEach { it(ok, message) }
-        }
-
-        fun start(context: Context, params: VpnParams) {
-            val intent = Intent(context, EasyTierVpnService::class.java).apply {
-                action = ACTION_START
-                putExtra(EXTRA_PARAMS, params.toJson().toString())
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
-        }
-
-        fun stop(context: Context) {
-            val intent = Intent(context, EasyTierVpnService::class.java).apply {
-                action = ACTION_STOP
-            }
-            try {
-                context.startService(intent)
-            } catch (_: Throwable) {
-            }
-        }
 
         fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -90,6 +64,17 @@ class EasyTierVpnService : VpnService() {
             nm.createNotificationChannel(channel)
         }
 
+        /** 启动失败等场景下，从主进程请求停止服务。 */
+        fun requestStop(context: Context) {
+            runCatching {
+                context.startService(
+                    Intent(context, EasyTierVpnService::class.java).apply {
+                        action = ACTION_STOP
+                    },
+                )
+            }
+        }
+
         private val DISALLOWED_APPS = listOf(
             "com.android.phone",
             "com.android.ims",
@@ -102,50 +87,435 @@ class EasyTierVpnService : VpnService() {
         )
     }
 
+    private val startLock = Any()
+    private val monitorToken = AtomicInteger(0)
+
+    @Volatile
+    private var startThread: Thread? = null
+
+    @Volatile
+    private var routeMonitor: Thread? = null
+
+    @Volatile
+    private var followAppExit = false
+
+    /** 原生事件到达时唤醒路由监测线程；旧内核只靠超时轮询。 */
+    private val routeSignal = Semaphore(0)
+
     private var vpnInterface: ParcelFileDescriptor? = null
     private var running = false
     private var instanceName = ""
     private var currentParams: VpnParams? = null
+    private var currentRoutes: List<String> = emptyList()
+
     fun isRunning(): Boolean = running
+
+    /** 当前已生效的 TUN 路由（含自动补上的虚拟网段） */
+    fun activeRoutes(): List<String> = synchronized(this) { currentRoutes }
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         ensureChannel(this)
-        startForeground(NOTIFICATION_ID, buildNotification("hppet", "正在准备组网…"))
+        // 不在 onCreate 里 startForeground：主进程绑定服务只是为了查询状态，
+        // 没连接时不应该弹出常驻通知。
+    }
+
+    internal fun setFollowAppExit(value: Boolean) {
+        followAppExit = value
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(TAG, "onStartCommand action=${intent?.action}")
         when (intent?.action) {
-            ACTION_STOP -> {
-                stopVpn(deleteInstance = false)
-                return Service.START_NOT_STICKY
+            ACTION_PREPARE -> {
+                // VpnPlugin 在 Binder 启动前会先 startForegroundService，
+                // 这里必须立刻进入前台，满足 Android 的 5 秒限制。
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification("hppet", "正在准备组网…"),
+                )
             }
-            ACTION_START -> {
-                val raw = intent.getStringExtra(EXTRA_PARAMS)
-                if (raw.isNullOrBlank()) {
-                    stopVpn(deleteInstance = false)
-                    return Service.START_NOT_STICKY
-                }
-                try {
-                    val params = VpnParams.fromJson(JSONObject(raw))
-                    // 重复的启动请求（例如并发初始化）且参数完全一致时，不重建 TUN 与内核实例
-                    if (running && instanceName == params.instanceName && currentParams == params) {
-                        notifyStart(true, null)
-                    } else {
-                        startVpn(params)
-                    }
+            ACTION_STOP -> stopVpn(deleteInstance = true)
+            else -> if (!running) stopSelf()
+        }
+        return Service.START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // 以服务内存里的设置为准；settings_save 会通过 Binder 同步最新值。
+        if (followAppExit) {
+            Log.i(TAG, "task removed, followAppExit=true, stopping vpn")
+            stopVpn(deleteInstance = true)
+        } else {
+            Log.i(TAG, "task removed, followAppExit=false, keeping vpn alive")
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
+    /**
+     * Binder 线程同步等待启动结果。DHCP 等待最长 30 秒，
+     * 这里给 35 秒兜底，避免 UI 一直转圈。
+     */
+    internal fun startFromBinder(argsJson: String, followAppExit: Boolean): String {
+        val args = try {
+            ServiceStartArgs.fromJson(JSONObject(argsJson))
+        } catch (t: Throwable) {
+            return errorJson("解析 VPN 参数失败：${t.message}")
+        }
+
+        synchronized(startLock) {
+            this.followAppExit = followAppExit
+            if (running && instanceName == args.instanceName && currentParams != null) {
+                return successJson(currentParams?.ipv4s?.firstOrNull().orEmpty())
+            }
+
+            startForeground(
+                NOTIFICATION_ID,
+                buildNotification(args.title, "正在准备组网…"),
+            )
+
+            val latch = CountDownLatch(1)
+            val result = AtomicReference<String?>(null)
+            val thread = Thread {
+                val value = try {
+                    doStart(args)
                 } catch (t: Throwable) {
-                    fail("解析 VPN 参数失败: ${t.message}")
+                    val message = when (t) {
+                        is InterruptedException -> "连接已取消"
+                        else -> t.message ?: t.javaClass.simpleName
+                    }
+                    fail(message)
+                    errorJson(message)
+                }
+                result.set(value)
+                latch.countDown()
+            }
+            thread.isDaemon = true
+            thread.name = "hppet-start"
+            startThread = thread
+            thread.start()
+
+            val finished = try {
+                latch.await(35, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                thread.interrupt()
+                false
+            }
+            if (startThread === thread) startThread = null
+            if (!finished) {
+                thread.interrupt()
+                return errorJson("启动超时")
+            }
+            return result.get() ?: errorJson("启动失败")
+        }
+    }
+
+    private fun doStart(args: ServiceStartArgs): String {
+        stopRouteMonitor()
+        synchronized(this) {
+            if (running) stopVpnLocked(deleteInstance = true)
+            instanceName = args.instanceName
+            lastError = null
+        }
+
+        var coreStarted = false
+        try {
+            EasyTierJNI.ensureLoaded(args.kernelPath)
+            if (EasyTierJNI.parseConfig(args.config) != 0) {
+                throw RuntimeException(EasyTierJNI.getLastError() ?: "配置解析失败")
+            }
+            if (EasyTierJNI.runNetworkInstance(args.config) != 0) {
+                throw RuntimeException(EasyTierJNI.getLastError() ?: "EasyTier 启动失败")
+            }
+            coreStarted = true
+            val eventsEnabled = enableInstanceEvents(args.instanceName)
+
+            var ipv4 = args.ipv4.orEmpty()
+            var initialProxyRoutes: List<String> = emptyList()
+            if (ipv4.isEmpty()) {
+                val (resolvedIpv4, proxyRoutes) =
+                    waitForNetwork(args.instanceName, args.waitForIpMs)
+                ipv4 = resolvedIpv4.ifEmpty {
+                    throw RuntimeException("等待虚拟 IP 超时，请在配置中设置固定虚拟 IP")
+                }
+                initialProxyRoutes = proxyRoutes
+            }
+
+            val routes = (args.routes + initialProxyRoutes)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+
+            val params = VpnParams(
+                instanceName = args.instanceName,
+                ipv4s = listOf(ipv4),
+                ipv6s = listOfNotNull(args.ipv6?.trim()?.takeIf { it.isNotEmpty() }),
+                routes = routes,
+                dnsServers = args.dns,
+                mtu = args.mtu,
+                title = args.title,
+                text = args.text,
+            )
+
+            synchronized(this) {
+                currentParams = params
+                establishLocked(params)
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification(args.title, args.text),
+                )
+            }
+
+            startRouteMonitor(args.instanceName, routes, eventsEnabled)
+            return successJson(ipv4)
+        } catch (t: Throwable) {
+            if (coreStarted && !running) {
+                runCatching { EasyTierJNI.stopInstance(args.instanceName) }
+            }
+            val message = when (t) {
+                is InterruptedException -> "连接已取消"
+                else -> t.message ?: t.javaClass.simpleName
+            }
+            fail(message)
+            return errorJson(message)
+        }
+    }
+
+    private data class NetworkSnapshot(
+        val ipv4: String,
+        val proxyRoutes: List<String>,
+    )
+
+    /** DHCP 模式启动内核后等待虚拟 IP 就绪。 */
+    private fun waitForNetwork(
+        instanceName: String,
+        timeoutMs: Long,
+    ): Pair<String, List<String>> {
+        val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(1_000)
+        var ipv4 = ""
+        var proxyRoutes: List<String> = emptyList()
+        var ipReadyAt = 0L
+
+        while (true) {
+            val snapshot = collectSnapshot(instanceName)
+            if (snapshot.ipv4.isNotEmpty()) ipv4 = snapshot.ipv4
+            if (snapshot.proxyRoutes.isNotEmpty() && ipv4.isNotEmpty()) {
+                proxyRoutes = snapshot.proxyRoutes
+                break
+            }
+            val now = System.currentTimeMillis()
+            if (ipv4.isNotEmpty() && ipReadyAt == 0L) {
+                ipReadyAt = now + 1_500
+            }
+            if (ipv4.isNotEmpty() && ipReadyAt > 0 && now >= ipReadyAt) break
+            if (now >= deadline) break
+            Thread.sleep(300)
+        }
+        return ipv4 to proxyRoutes
+    }
+
+    private fun collectSnapshot(instanceName: String): NetworkSnapshot {
+        val raw = runCatching { EasyTierJNI.collectNetworkInfos(64) }.getOrNull()
+            ?: return NetworkSnapshot("", emptyList())
+        return runCatching {
+            val root = JSONObject(raw)
+            val map = root.optJSONObject("map") ?: root
+            val key = when {
+                map.has(instanceName) -> instanceName
+                map.keys().hasNext() -> map.keys().next()
+                else -> return NetworkSnapshot("", emptyList())
+            }
+            val info = map.optJSONObject(key)
+                ?: return NetworkSnapshot("", emptyList())
+
+            val v4 = info.optJSONObject("my_node_info")?.optJSONObject("virtual_ipv4")
+            val addr = v4?.optJSONObject("address")?.optLong("addr", 0L)
+                ?: v4?.optLong("addr", 0L)
+                ?: 0L
+            val prefix = v4?.optInt("network_length", 24) ?: 24
+            val ipv4 = if (addr == 0L) "" else "${formatIpv4(addr)}/$prefix"
+
+            val proxyRoutes = linkedSetOf<String>()
+            val pairs = info.optJSONArray("peer_route_pairs")
+            if (pairs != null) {
+                for (i in 0 until pairs.length()) {
+                    val route = pairs.optJSONObject(i)?.optJSONObject("route") ?: continue
+                    val cidrs = route.optJSONArray("proxy_cidrs") ?: continue
+                    for (j in 0 until cidrs.length()) {
+                        val cidr = cidrs.optString(j, "").trim()
+                        if (cidr.isNotEmpty()) proxyRoutes.add(cidr)
+                    }
                 }
             }
-            else -> {
-                if (!running) stopSelf()
+            NetworkSnapshot(ipv4, proxyRoutes.toList())
+        }.getOrElse { NetworkSnapshot("", emptyList()) }
+    }
+
+    private fun formatIpv4(addr: Long): String = listOf(
+        (addr shr 24) and 0xff,
+        (addr shr 16) and 0xff,
+        (addr shr 8) and 0xff,
+        addr and 0xff,
+    ).joinToString(".")
+
+    /**
+     * 启动原生事件订阅。返回 true 表示事件可用，运行期不再轮询；
+     * 旧内核没有这两个 JNI 方法，runCatching 失败后回退到轮询。
+     */
+    private fun enableInstanceEvents(instanceName: String): Boolean {
+        val callback = object : EasyTierJNI.InstanceEventCallback {
+            override fun onEvent(eventInstanceName: String, event: String) {
+                if (eventInstanceName != instanceName) return
+                when (event) {
+                    "proxy_cidrs_updated",
+                    "dhcp_ip_changed",
+                    "event_lagged",
+                    -> routeSignal.release()
+                }
             }
         }
-        return Service.START_STICKY
+        val setResult = runCatching {
+            EasyTierJNI.setInstanceEventCallback(callback)
+        }.getOrDefault(-1)
+        if (setResult != 0) {
+            Log.i(TAG, "instance event callback unavailable, fallback to polling")
+            return false
+        }
+        val subscribeResult = runCatching {
+            EasyTierJNI.subscribeInstanceEvents(instanceName)
+        }.getOrDefault(-1)
+        if (subscribeResult != 0) {
+            Log.w(TAG, "subscribe instance events failed: $instanceName")
+            return false
+        }
+        Log.i(TAG, "instance events enabled: $instanceName")
+        return true
     }
+
+    /**
+     * 路由更新：事件驱动模式只响应原生事件，不再轮询网络信息；
+     * 旧内核保持 800ms → 60s 的退避轮询。
+     */
+    private fun startRouteMonitor(
+        instanceName: String,
+        baseRoutes: List<String>,
+        eventDriven: Boolean,
+    ) {
+        stopRouteMonitor()
+        val token = monitorToken.incrementAndGet()
+        val thread = Thread {
+            var knownRoutes: Set<String> = emptySet()
+            var knownIpv4 = ""
+            var delayMs = 800L
+
+            fun applySnapshot(): Boolean {
+                if (!isRunning()) return false
+                val snapshot = collectSnapshot(instanceName)
+                // 实例信息还没就绪或读取失败时跳过本轮，
+                // 否则会把已经生效的代理路由误判为“已消失”而重建。
+                if (snapshot.ipv4.isNotEmpty()) {
+                    val remote = snapshot.proxyRoutes.toSet()
+                    val ipv4Changed = snapshot.ipv4 != knownIpv4
+                    if (remote != knownRoutes || ipv4Changed) {
+                        knownRoutes = remote
+                        knownIpv4 = snapshot.ipv4
+                        updateRoutes(
+                            (baseRoutes + remote).distinct(),
+                            snapshot.ipv4,
+                        )
+                        delayMs = 800L
+                    }
+                }
+                return true
+            }
+
+            if (!applySnapshot()) return@Thread
+
+            if (eventDriven) {
+                // 只在原生事件到达时读快照；60 秒超时仅检查服务是否存活。
+                while (!Thread.currentThread().isInterrupted && token == monitorToken.get()) {
+                    val signaled = try {
+                        routeSignal.tryAcquire(60_000L, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    if (!signaled) {
+                        if (!isRunning()) break
+                        continue
+                    }
+                    if (!applySnapshot()) break
+                }
+                return@Thread
+            }
+
+            // 旧内核：退避轮询，事件（如果有）也可以提前唤醒。
+            while (!Thread.currentThread().isInterrupted && token == monitorToken.get()) {
+                try {
+                    routeSignal.tryAcquire(delayMs, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                delayMs = (delayMs * 2).coerceAtMost(60_000L)
+                if (!applySnapshot()) break
+            }
+        }
+        thread.isDaemon = true
+        thread.name = "hppet-route-monitor"
+        routeMonitor = thread
+        thread.start()
+    }
+
+    private fun stopRouteMonitor() {
+        monitorToken.incrementAndGet()
+        routeMonitor?.interrupt()
+        routeMonitor = null
+    }
+
+    internal fun statusJson(): String {
+        // 首次连接时通知权限弹窗可能比 startForeground 晚授予；
+        // status 会被前端定时轮询，授权后在这里补发一次前台通知。
+        if (running && hasNotificationPermission()) {
+            runCatching {
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification(
+                        currentParams?.title ?: "hppet",
+                        currentParams?.text ?: "组网运行中",
+                    ),
+                )
+            }
+        }
+        return JSONObject().apply {
+            put("running", running)
+            put("error", lastError ?: "")
+            put("instanceName", instanceName)
+            put("ipv4", currentParams?.ipv4s?.firstOrNull() ?: "")
+            put("followAppExit", followAppExit)
+        }.toString()
+    }
+
+    private fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    internal fun networkInfoJson(): String {
+        if (!EasyTierJNI.isLoaded()) return "{}"
+        return runCatching { EasyTierJNI.collectNetworkInfos(64) ?: "{}" }
+            .getOrDefault("{}")
+    }
+
+    private fun successJson(ipv4: String): String = JSONObject().apply {
+        put("ok", true)
+        put("ipv4", ipv4)
+    }.toString()
+
+    private fun errorJson(message: String): String = JSONObject().apply {
+        put("ok", false)
+        put("error", message)
+        put("ipv4", message)
+    }.toString()
 
     private fun startVpn(params: VpnParams) {
         synchronized(this) {
@@ -155,58 +525,124 @@ class EasyTierVpnService : VpnService() {
             instanceName = params.instanceName
             currentParams = params
             try {
-                val builder = Builder()
-                builder.setSession("hppet - ${params.instanceName}")
-                builder.setMtu(params.mtu)
-
-                params.ipv4s.forEach { addAddress(builder, it) }
-                params.ipv6s.forEach { addAddress(builder, it) }
-
-                // 虚拟 IP 所在的网段必须显式加入 VPN 路由。
-                // addAddress 只会把地址配到 TUN 上（并放行该地址族），并不会生成
-                // 让应用流量进入 TUN 的路由；缺了这条路由时，即使 EasyTier 已和
-                // 对端建立 p2p，访问 10.x.x.x 的虚拟 IP 仍会走物理网络而超时。
-                val routeSet = linkedSetOf<String>()
-                params.routes.map { it.trim() }.filter { it.isNotEmpty() }.forEach { routeSet.add(it) }
-                (params.ipv4s + params.ipv6s).forEach { cidr ->
-                    networkCidr(cidr)?.let { routeSet.add(it) }
-                }
-                routeSet.forEach { addRoute(builder, it) }
-                params.dnsServers.forEach { dns ->
-                    runCatching { builder.addDnsServer(dns) }
-                }
-
-                runCatching { builder.addDisallowedApplication(packageName) }
-                for (app in DISALLOWED_APPS) {
-                    runCatching { builder.addDisallowedApplication(app) }
-                }
-
-                Log.d(TAG, "establishing TUN ipv4=${params.ipv4s} routes=${routeSet.toList()}")
-                val pfd = builder.establish()
-                    ?: throw IllegalStateException("建立 TUN 网卡失败，可能 VPN 权限未授权")
-
-                vpnInterface = pfd
-                Log.d(TAG, "TUN established fd=${pfd.fd}")
-                val ret = EasyTierJNI.setTunFd(params.instanceName, pfd.fd)
-                if (ret != 0) {
-                    val error = EasyTierJNI.getLastError() ?: "未知错误"
-                    throw IllegalStateException("绑定 TUN 到 EasyTier 失败: $error")
-                }
-
-                running = true
-                lastError = null
+                establishLocked(params)
                 startForeground(
                     NOTIFICATION_ID,
                     buildNotification(params.title, params.text),
                 )
-                notifyStart(true, null)
             } catch (t: Throwable) {
                 fail("${t.message ?: t.javaClass.simpleName}")
             }
         }
     }
 
-    private fun stopVpn(deleteInstance: Boolean) {
+    /** 建立 TUN 并绑定到 EasyTier，调用方需持有实例锁。 */
+    private fun establishLocked(params: VpnParams) {
+        val builder = Builder()
+        builder.setSession("hppet - ${params.instanceName}")
+        builder.setMtu(params.mtu)
+
+        params.ipv4s.forEach { addAddress(builder, it) }
+        params.ipv6s.forEach { addAddress(builder, it) }
+
+        // 虚拟 IP 所在的网段必须显式加入 VPN 路由。
+        // addAddress 只会把地址配到 TUN 上（并放行该地址族），并不会生成
+        // 让应用流量进入 TUN 的路由；缺了这条路由时，即使 EasyTier 已和
+        // 对端建立 p2p，访问 10.x.x.x 的虚拟 IP 仍会走物理网络而超时。
+        val routeSet = buildRouteSet(params)
+        routeSet.forEach { addRoute(builder, it) }
+        params.dnsServers.forEach { dns ->
+            runCatching { builder.addDnsServer(dns) }
+        }
+
+        runCatching { builder.addDisallowedApplication(packageName) }
+        for (app in DISALLOWED_APPS) {
+            runCatching { builder.addDisallowedApplication(app) }
+        }
+
+        Log.d(TAG, "establishing TUN ipv4=${params.ipv4s} routes=${routeSet.toList()}")
+        val pfd = builder.establish()
+            ?: throw IllegalStateException("建立 TUN 网卡失败，可能 VPN 权限未授权")
+
+        vpnInterface = pfd
+        Log.d(TAG, "TUN established fd=${pfd.fd}")
+        val ret = EasyTierJNI.setTunFd(params.instanceName, pfd.fd)
+        if (ret != 0) {
+            val error = EasyTierJNI.getLastError() ?: "未知错误"
+            throw IllegalStateException("绑定 TUN 到 EasyTier 失败: $error")
+        }
+
+        currentRoutes = routeSet.toList()
+        running = true
+        lastError = null
+    }
+
+    private fun buildRouteSet(params: VpnParams): LinkedHashSet<String> {
+        val routeSet = linkedSetOf<String>()
+        val hasIpv6 = params.ipv6s.isNotEmpty()
+        params.routes
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            // TUN 没有 IPv6 地址时不添加 IPv6 路由，避免只走 IPv4 的 TUN 被无效路由干扰
+            .filter { hasIpv6 || !it.contains(':') }
+            .forEach { routeSet.add(it) }
+        (params.ipv4s + params.ipv6s).forEach { cidr ->
+            networkCidr(cidr)?.let { routeSet.add(it) }
+        }
+        return routeSet
+    }
+
+    /**
+     * 运行期更新路由。VpnService 不支持动态 addRoute，
+     * 只能在路由变化时重建 TUN 并重新 setTunFd。
+     */
+    fun updateRoutes(routes: List<String>, ipv4: String? = null) {
+        synchronized(this) {
+            if (!running) return
+            val params = currentParams ?: return
+            val merged = routes
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            val nextIpv4s = ipv4
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { listOf(it) }
+                ?: params.ipv4s
+            val next = params.copy(routes = merged, ipv4s = nextIpv4s)
+            val nextRoutes = buildRouteSet(next)
+            if (
+                nextRoutes.toSet() == currentRoutes.toSet() &&
+                sameAddress(next.ipv4s, params.ipv4s)
+            ) {
+                return
+            }
+
+            Log.d(TAG, "updating VPN routes -> ${nextRoutes.toList()}")
+            runCatching { vpnInterface?.close() }
+            vpnInterface = null
+            if (instanceName.isNotEmpty()) {
+                runCatching { EasyTierJNI.setTunFd(instanceName, 0) }
+            }
+            currentParams = next
+            try {
+                establishLocked(next)
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification(next.title, next.text),
+                )
+            } catch (t: Throwable) {
+                fail("更新 VPN 路由失败：${t.message ?: t.javaClass.simpleName}")
+            }
+        }
+    }
+
+    internal fun stopVpn(deleteInstance: Boolean) {
+        Log.i(TAG, "stopVpn deleteInstance=$deleteInstance")
+        startThread?.interrupt()
+        startThread = null
+        stopRouteMonitor()
+        runCatching { EasyTierJNI.setInstanceEventCallback(null) }
         synchronized(this) {
             stopVpnLocked(deleteInstance)
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -217,6 +653,7 @@ class EasyTierVpnService : VpnService() {
     private fun stopVpnLocked(deleteInstance: Boolean) {
         running = false
         currentParams = null
+        currentRoutes = emptyList()
         if (instanceName.isNotEmpty()) {
             runCatching { EasyTierJNI.setTunFd(instanceName, 0) }
             if (deleteInstance) {
@@ -228,17 +665,19 @@ class EasyTierVpnService : VpnService() {
         instanceName = ""
     }
 
-    private fun notifyStart(ok: Boolean, message: String?) {
-        notifyStartCallbacks(ok, message)
-    }
-
     private fun fail(message: String) {
+        Log.w(TAG, "fail: $message")
         lastError = message
-        notifyStart(false, message)
-        running = false
-        currentParams = null
-        runCatching { vpnInterface?.close() }
-        vpnInterface = null
+        stopRouteMonitor()
+        runCatching { EasyTierJNI.setInstanceEventCallback(null) }
+        synchronized(this) {
+            running = false
+            currentParams = null
+            currentRoutes = emptyList()
+            runCatching { vpnInterface?.close() }
+            vpnInterface = null
+            instanceName = ""
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -246,6 +685,15 @@ class EasyTierVpnService : VpnService() {
     private fun addAddress(builder: Builder, cidr: String) {
         val (ip, prefix) = parseCidr(cidr)
         builder.addAddress(ip, prefix)
+    }
+
+    /** 10.144.0.1 与 10.144.0.1/24 视为同一个地址，避免无意义重建。 */
+    private fun sameAddress(left: List<String>, right: List<String>): Boolean {
+        if (left.size != right.size) return false
+        return left.indices.all { index ->
+            runCatching { parseCidr(left[index]) == parseCidr(right[index]) }
+                .getOrDefault(false)
+        }
     }
 
     private fun addRoute(builder: Builder, cidr: String) {
@@ -296,6 +744,15 @@ class EasyTierVpnService : VpnService() {
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val stopIntent = Intent(this, EasyTierVpnService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPending = PendingIntent.getService(
+            this,
+            1,
+            stopIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)
@@ -304,15 +761,21 @@ class EasyTierVpnService : VpnService() {
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .addAction(R.drawable.ic_notification, "断开", stopPending)
             .build()
     }
 
     override fun onRevoke() {
+        Log.i(TAG, "onRevoke")
         super.onRevoke()
+        startThread?.interrupt()
+        stopRouteMonitor()
+        runCatching { EasyTierJNI.setInstanceEventCallback(null) }
         synchronized(this) {
             val name = instanceName
             running = false
             currentParams = null
+            currentRoutes = emptyList()
             runCatching { vpnInterface?.close() }
             vpnInterface = null
             if (name.isNotEmpty()) {
@@ -325,6 +788,10 @@ class EasyTierVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        Log.i(TAG, "onDestroy")
+        startThread?.interrupt()
+        stopRouteMonitor()
+        runCatching { EasyTierJNI.setInstanceEventCallback(null) }
         synchronized(this) {
             // 服务被系统回收时也要删除内核实例，避免下次启动同名实例冲突
             stopVpnLocked(deleteInstance = true)
@@ -332,4 +799,47 @@ class EasyTierVpnService : VpnService() {
         }
         super.onDestroy()
     }
+}
+
+private data class ServiceStartArgs(
+    val instanceName: String,
+    val config: String,
+    val ipv4: String?,
+    val ipv6: String?,
+    val routes: List<String>,
+    val dns: List<String>,
+    val mtu: Int,
+    val title: String,
+    val text: String,
+    val waitForIpMs: Long,
+    val kernelPath: String?,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): ServiceStartArgs = ServiceStartArgs(
+            instanceName = json.optString("instanceName"),
+            config = json.optString("config"),
+            ipv4 = json.optStringOrNull("ipv4"),
+            ipv6 = json.optStringOrNull("ipv6"),
+            routes = json.optJSONArray("routes").toList(),
+            dns = json.optJSONArray("dns").toList(),
+            mtu = json.optInt("mtu", 1300),
+            title = json.optString("title", "hppet"),
+            text = json.optString("text", "组网运行中"),
+            waitForIpMs = json.optLong("waitForIpMs", 30_000),
+            kernelPath = json.optStringOrNull("kernelPath"),
+        )
+    }
+}
+
+private fun JSONObject.optStringOrNull(key: String): String? =
+    if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
+
+private fun JSONArray?.toList(): List<String> {
+    if (this == null) return emptyList()
+    val out = ArrayList<String>(length())
+    for (i in 0 until length()) {
+        val value = optString(i, "")
+        if (value.isNotBlank()) out.add(value)
+    }
+    return out
 }

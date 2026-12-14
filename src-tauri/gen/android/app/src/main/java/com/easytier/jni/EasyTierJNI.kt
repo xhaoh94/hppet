@@ -43,6 +43,22 @@ object EasyTierJNI {
 
     fun loadedPath(): String? = loadedPath
 
+    /** EasyTier 原生实例事件（代理网段、DHCP 地址、节点变化），可选能力。 */
+    fun interface InstanceEventCallback {
+        fun onEvent(eventInstanceName: String, event: String)
+    }
+
+    /**
+     * 注册实例事件回调。旧内核没有该符号时会抛 UnsatisfiedLinkError，
+     * 调用方应捕获并回退到轮询。
+     */
+    @JvmStatic
+    external fun setInstanceEventCallback(callback: InstanceEventCallback?): Int
+
+    /** 订阅指定实例的原生事件；旧内核同样会抛 UnsatisfiedLinkError。 */
+    @JvmStatic
+    external fun subscribeInstanceEvents(instanceName: String): Int
+
     @JvmStatic external fun setTunFd(instanceName: String, fd: Int): Int
 
     @JvmStatic external fun parseConfig(config: String): Int

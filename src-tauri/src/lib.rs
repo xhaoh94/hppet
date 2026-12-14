@@ -207,6 +207,7 @@ pub fn run() {
             commands::app_bootstrap,
             commands::profile_save,
             commands::profile_delete,
+            commands::profile_reorder,
             commands::settings_save,
             commands::engine_start,
             commands::engine_stop,
@@ -219,6 +220,7 @@ pub fn run() {
             commands::kernel_list,
             commands::kernel_download,
             commands::kernel_dir_set,
+            commands::kernel_dir_reset,
             commands::android_kernel_list,
             commands::android_kernel_install,
             commands::android_kernel_use,
@@ -242,6 +244,18 @@ pub fn run() {
     app.run(|handle, event| {
         if let tauri::RunEvent::ExitRequested { .. } = event {
             if let Some(state) = handle.try_state::<AppState>() {
+                // Android：关闭「服务跟随应用退出」时，UI 进程退出不应停止 :vpn 服务。
+                #[cfg(target_os = "android")]
+                {
+                    let follow = state
+                        .store
+                        .lock()
+                        .map(|s| s.settings.vpn_follow_app_exit)
+                        .unwrap_or(false);
+                    if !follow {
+                        return;
+                    }
+                }
                 if let Ok(mut engine) = state.engine.lock() {
                     engine.stop(handle, "应用退出");
                 }

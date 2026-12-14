@@ -33,12 +33,19 @@
         <service
             android:name=".vpn.EasyTierVpnService"
             android:exported="false"
+            android:process=":vpn"
+            android:stopWithTask="false"
             android:foregroundServiceType="specialUse"
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>
         </service>
+
+        <service
+            android:name=".vpn.VpnBridgeService"
+            android:exported="false"
+            android:process=":vpn" />
 
         <provider
           android:name="androidx.core.content.FileProvider"

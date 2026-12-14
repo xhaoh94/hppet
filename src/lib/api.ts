@@ -59,6 +59,8 @@ export interface Profile {
 export interface Settings {
   corePath: string;
   enginesDir: string;
+  enginesDirCustom: boolean;
+  vpnFollowAppExit: boolean;
   androidKernelPath: string;
   androidKernelVersion: string;
   autoStart: boolean;
@@ -68,6 +70,7 @@ export interface Settings {
   lastProfileId: string | null;
   peerRefreshMs: number;
   peerColumns: string[];
+  peerOrder: string[];
 }
 
 export interface EngineStatus {
@@ -246,6 +249,8 @@ export const api = {
   saveProfile: (profile: Profile) => invoke<Profile[]>("profile_save", { profile }),
   deleteProfile: (profileId: string) =>
     invoke<Profile[]>("profile_delete", { profileId }),
+  reorderProfiles: (ids: string[]) =>
+    invoke<Profile[]>("profile_reorder", { ids }),
   saveSettings: (patch: Partial<Settings>) =>
     invoke<Settings>("settings_save", { patch }),
   start: (profileId: string) => invoke<EngineStatus>("engine_start", { profileId }),
@@ -268,6 +273,7 @@ export const api = {
     invoke<string>("kernel_download", { tag, url }),
   setKernelDir: (dir: string) =>
     invoke<KernelDirResult>("kernel_dir_set", { dir }),
+  resetKernelDir: () => invoke<KernelDirResult>("kernel_dir_reset"),
   androidKernels: () => invoke<AndroidKernelRelease[]>("android_kernel_list"),
   installAndroidKernel: (version: string, url: string, sha256: string) =>
     invoke<Settings>("android_kernel_install", { version, url, sha256 }),

@@ -338,6 +338,50 @@
   animation: pulse-dot 2s ease-in-out infinite;
 }
 
+/* 拖拽排序：按列表布局显示插入线。
+ * 线画在卡片内部，避免被列表滚动容器的 overflow 裁剪。 */
+[data-drop-position]::before {
+  content: "";
+  position: absolute;
+  border-radius: 999px;
+  background: var(--c-brand);
+  box-shadow:
+    0 0 0 1px rgb(var(--c-brand-rgb) / 0.3),
+    0 0 10px rgb(var(--c-brand-rgb) / 0.7);
+  pointer-events: none;
+  z-index: 30;
+}
+
+/* 单列列表：横线放在卡片外侧的间距中间 */
+[data-drop-axis="y"][data-drop-position="before"]::before {
+  left: 8px;
+  right: 8px;
+  top: -4px;
+  height: 3px;
+}
+
+[data-drop-axis="y"][data-drop-position="after"]::before {
+  left: 8px;
+  right: 8px;
+  bottom: -4px;
+  height: 3px;
+}
+
+/* 多列网格：竖线放在卡片外侧的列间距中间 */
+[data-drop-axis="x"][data-drop-position="before"]::before {
+  top: 8px;
+  bottom: 8px;
+  left: -4px;
+  width: 3px;
+}
+
+[data-drop-axis="x"][data-drop-position="after"]::before {
+  top: 8px;
+  bottom: 8px;
+  right: -4px;
+  width: 3px;
+}
+
 /* 移动端：避让状态栏，底部留给 Tab 栏 */
 @media (max-width: 767px) {
   .app-main {

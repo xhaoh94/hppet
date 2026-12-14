@@ -130,6 +130,10 @@ pub struct Settings {
     pub core_path: String,
     /// 桌面端内核下载 / 安装目录；为空时回退到数据目录下的 engines
     pub engines_dir: String,
+    /// engines_dir 是否是用户自定义目录；false 表示使用默认的 <数据目录>/engines
+    pub engines_dir_custom: bool,
+    /// Android：退出应用（从最近任务划掉）时是否同时停止 VPN 服务
+    pub vpn_follow_app_exit: bool,
     pub android_kernel_path: String,
     pub android_kernel_version: String,
     pub auto_start: bool,
@@ -141,6 +145,8 @@ pub struct Settings {
     pub last_profile_id: Option<String>,
     pub peer_refresh_ms: u64,
     pub peer_columns: Vec<String>,
+    /// 用户拖拽后的节点顺序（peer id / hostname）
+    pub peer_order: Vec<String>,
 }
 
 impl Default for Settings {
@@ -148,6 +154,8 @@ impl Default for Settings {
         Self {
             core_path: String::new(),
             engines_dir: String::new(),
+            engines_dir_custom: false,
+            vpn_follow_app_exit: false,
             android_kernel_path: String::new(),
             android_kernel_version: String::new(),
             auto_start: false,
@@ -156,6 +164,7 @@ impl Default for Settings {
             minimize_to_tray: true,
             last_profile_id: None,
             peer_refresh_ms: 5000,
+            peer_order: Vec::new(),
             peer_columns: [
                 "ipv4",
                 "hostname",

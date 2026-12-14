@@ -27,8 +27,14 @@ impl Store {
         let profiles = read_json(dir.join("profiles.json"));
         let mut settings: Settings = read_json(dir.join("settings.json"));
         // 桌面端内核下载目录：旧配置没有该字段时落到默认的 <数据目录>/engines
+        let default_engines_dir = dir.join("engines");
         if settings.engines_dir.trim().is_empty() {
-            settings.engines_dir = dir.join("engines").to_string_lossy().to_string();
+            settings.engines_dir = default_engines_dir.to_string_lossy().to_string();
+        } else if !settings.engines_dir_custom
+            && std::path::PathBuf::from(&settings.engines_dir) != default_engines_dir
+        {
+            // 旧配置没有 engines_dir_custom 字段；路径不是默认目录就视为自定义。
+            settings.engines_dir_custom = true;
         }
         // 旧版本默认列里没有「链路」；仅迁移仍使用旧默认组合的配置，
         // 避免用户主动取消勾选后每次启动又被加回来。
@@ -61,9 +67,14 @@ impl Store {
     pub fn engines_dir(&self) -> PathBuf {
         let custom = self.settings.engines_dir.trim();
         if custom.is_empty() {
-            self.dir.join("engines")
+            self.default_engines_dir()
         } else {
             PathBuf::from(custom)
         }
+    }
+
+    /// 默认内核目录：应用数据目录下的 engines。
+    pub fn default_engines_dir(&self) -> PathBuf {
+        self.dir.join("engines")
     }
 }

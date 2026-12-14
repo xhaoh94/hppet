@@ -154,6 +154,8 @@ const emptyStatus: EngineStatus = {
 const emptySettings: Settings = {
   corePath: "",
   enginesDir: "",
+  enginesDirCustom: false,
+  vpnFollowAppExit: false,
   androidKernelPath: "",
   androidKernelVersion: "",
   autoStart: false,
@@ -163,6 +165,7 @@ const emptySettings: Settings = {
   lastProfileId: null,
   peerRefreshMs: 5000,
   peerColumns: ["ipv4", "hostname", "cost", "latMs", "natType", "version", "tunnelProto", "lossRate"],
+  peerOrder: [],
 };
 
 interface State {
@@ -213,6 +216,7 @@ interface State {
   startProfile: (id: string) => Promise<void>;
   saveProfile: (profile: Profile) => Promise<boolean>;
   deleteProfile: (id: string) => Promise<void>;
+  reorderProfiles: (ids: string[]) => Promise<void>;
   updateSettings: (patch: Partial<Settings>) => Promise<void>;
   toggleAutostart: () => Promise<void>;
   relaunch: () => Promise<void>;
@@ -221,6 +225,7 @@ interface State {
   loadKernels: () => Promise<void>;
   installKernel: (tag: string, url: string) => Promise<void>;
   setKernelDir: (dir: string) => Promise<void>;
+  resetKernelDir: () => Promise<void>;
   loadAndroidKernels: () => Promise<void>;
   installAndroidKernel: (version: string, url: string, sha256: string) => Promise<void>;
   useAndroidKernel: (version: string) => Promise<void>;
@@ -497,6 +502,22 @@ export const useApp = create<State>()((set, get) => ({
     }
   },
 
+  reorderProfiles: async (ids) => {
+    const rank = new Map(ids.map((id, index) => [id, index]));
+    set((s) => {
+      const ordered = s.profiles
+        .filter((profile) => rank.has(profile.id))
+        .sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
+      const rest = s.profiles.filter((profile) => !rank.has(profile.id));
+      return { profiles: [...ordered, ...rest] };
+    });
+    try {
+      await api.reorderProfiles(ids);
+    } catch (err) {
+      get().notify("err", String(err));
+    }
+  },
+
   updateSettings: async (patch) => {
     set({ settings: { ...get().settings, ...patch } });
     try {
@@ -604,6 +625,22 @@ export const useApp = create<State>()((set, get) => ({
         get().notify("info", `${result.warning}`);
       } else {
         get().notify("ok", `内核目录已切换${detail}`);
+      }
+    } catch (err) {
+      get().notify("err", String(err));
+    }
+  },
+
+  resetKernelDir: async () => {
+    try {
+      const result = await api.resetKernelDir();
+      set({ settings: result.settings });
+      await get().loadKernels();
+      const detail = result.migrated > 0 ? `，已迁移 ${result.migrated} 个内核版本` : "";
+      if (result.warning) {
+        get().notify("info", result.warning);
+      } else {
+        get().notify("ok", `已恢复默认内核目录${detail}`);
       }
     } catch (err) {
       get().notify("err", String(err));

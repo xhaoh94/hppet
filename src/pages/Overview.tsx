@@ -68,7 +68,7 @@ function FitText({
     <span ref={wrapRef} className="relative block">
       <span
         className={cn("block truncate font-medium text-body", className)}
-        style={{ fontSize: `${size}px`, lineHeight: 1.4 }}
+        style={{ fontSize: `${size}px`, lineHeight: `${maxSize * 1.4}px` }}
         title={title ?? text}
       >
         {text}
@@ -275,6 +275,13 @@ export function Overview() {
   const resetColumns = useCallback(() => {
     void updateSettings({ peerColumns: DEFAULT_PEER_COLUMNS });
   }, [updateSettings]);
+
+  const reorderPeers = useCallback(
+    (next: string[]) => {
+      void updateSettings({ peerOrder: next });
+    },
+    [updateSettings],
+  );
 
   /** 顶部配置下拉框：未连接时只切选中；运行中切换则需确认并重启组网 */
   const switchProfile = (event: React.ChangeEvent<HTMLSelectElement>) => {
@@ -553,6 +560,8 @@ export function Overview() {
         onToggleColumn={toggleColumn}
         onResetColumns={resetColumns}
         serverAddrs={serverAddrs}
+        order={settings.peerOrder}
+        onReorder={reorderPeers}
       />
 
       <LogsCard />

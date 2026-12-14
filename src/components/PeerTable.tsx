@@ -2,7 +2,8 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { Check, Columns3, Eye, EyeOff, RefreshCw, RotateCcw, Users } from "lucide-react";
 
 import type { PeerInfo } from "../lib/api";
-import { cn, formatBytes } from "../lib/utils";
+import { useSortable } from "../lib/useSortable";
+import { cn, formatBytes, isAndroid } from "../lib/utils";
 import { Card } from "./ui";
 
 /**
@@ -245,6 +246,9 @@ interface Props {
   onResetColumns: () => void;
   onRefresh: () => Promise<void>;
   serverAddrs?: string[];
+  /** 用户拖拽后的节点顺序（peer id / hostname） */
+  order: string[];
+  onReorder: (order: string[]) => void;
 }
 
 function PeerTableImpl({
@@ -259,6 +263,8 @@ function PeerTableImpl({
   onResetColumns,
   onRefresh,
   serverAddrs,
+  order,
+  onReorder,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [hiddenOpen, setHiddenOpen] = useState(false);
@@ -316,14 +322,40 @@ function PeerTableImpl({
     setHiddenKeys((keys) => keys.filter((item) => item !== key));
   };
 
+  const [localOrder, setLocalOrder] = useState(order);
+  useEffect(() => {
+    setLocalOrder(order);
+  }, [order]);
+
+  const orderIndex = useMemo(
+    () => new Map(localOrder.map((key, index) => [key, index])),
+    [localOrder],
+  );
+
   const sorted = useMemo(
     () =>
-      [...visible].sort(
-        (a, b) =>
+      [...visible].sort((a, b) => {
+        const aKey = peerAddrKey(a);
+        const bKey = peerAddrKey(b);
+        const ai = orderIndex.get(aKey);
+        const bi = orderIndex.get(bKey);
+        if (ai !== undefined || bi !== undefined) {
+          if (ai === undefined) return 1;
+          if (bi === undefined) return -1;
+          if (ai !== bi) return ai - bi;
+        }
+        return (
           Number(isLocalPeer(b)) - Number(isLocalPeer(a)) ||
-          a.hostname.localeCompare(b.hostname),
-      ),
-    [visible],
+          a.hostname.localeCompare(b.hostname)
+        );
+      }),
+    [visible, orderIndex],
+  );
+
+  const { activeId, overId, overPosition, overAxis, handleProps } = useSortable(
+    sorted.map((peer) => peerAddrKey(peer)),
+    setLocalOrder,
+    onReorder,
   );
 
   const serverAddrByPeer = useServerAddrByPeer(sorted, serverAddrs);
@@ -499,7 +531,7 @@ function PeerTableImpl({
         </div>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2 p-3">
-          {sorted.map((peer, index) => {
+          {sorted.map((peer) => {
             const local = isLocalPeer(peer);
             // 没有值的字段不占位置；本机已有「本机」标记，链路也省略
             const cardFields = fields.filter(
@@ -507,18 +539,34 @@ function PeerTableImpl({
             );
             return (
               <div
-                key={`${peer.hostname}-${peer.ipv4}-${index}`}
+                {...handleProps(peerAddrKey(peer))}
+                key={peerAddrKey(peer)}
+                data-sortable-id={peerAddrKey(peer)}
+                data-drop-position={
+                  overId === peerAddrKey(peer)
+                    ? overPosition ?? undefined
+                    : undefined
+                }
+                data-drop-axis={
+                  overId === peerAddrKey(peer) ? overAxis ?? undefined : undefined
+                }
                 className={cn(
-                  "group relative min-w-0 overflow-hidden rounded-lg border px-3 py-2.5 transition-colors",
+                  "group relative min-w-0 cursor-grab select-none rounded-lg border px-3 py-2.5 transition-colors",
                   local
                     ? "border-brand/35 bg-brand/[0.06]"
                     : "border-line/60 bg-hover-weak hover:border-brand/25",
+                  activeId === peerAddrKey(peer) &&
+                    "cursor-grabbing opacity-50 ring-2 ring-inset ring-brand/40",
                 )}
               >
                 <button
                   onClick={() => hidePeer(peer)}
                   title="隐藏此节点"
-                  className="absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-md text-muted/60 transition-colors hover:bg-hover hover:text-body"
+                  className={cn(
+                    "absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-md text-muted/60 transition-all duration-150 hover:bg-hover hover:text-body",
+                    !isAndroid &&
+                      "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
+                  )}
                 >
                   <EyeOff size={13} />
                 </button>

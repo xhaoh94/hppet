@@ -1,13 +1,22 @@
 package com.ylk.hppet.vpn
 
+import android.Manifest
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
 import android.net.VpnService
+import android.os.Build
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.os.Process
 import android.util.Log
 import androidx.activity.result.ActivityResult
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -15,7 +24,7 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
-import com.easytier.jni.EasyTierJNI
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -33,8 +42,19 @@ class StartVpnArgs {
     var text: String = "组网运行中"
     var waitForIpMs: Long = 10000
     var kernelPath: String? = null
+    var followAppExit: Boolean = false
 }
 
+@InvokeArg
+class FollowAppExitArgs {
+    var value: Boolean = false
+}
+
+/**
+ * Tauri 侧的轻量客户端：真正的 EasyTier 实例、TUN 和路由监测都在
+ * [EasyTierVpnService] 的 :vpn 独立进程里。这里只负责授权、绑定服务、
+ * 透传启动参数和查询状态，所以 UI 进程被杀不会带走组网连接。
+ */
 @TauriPlugin
 class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     companion object {
@@ -42,6 +62,60 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private var pendingStartArgs: StartVpnArgs? = null
+
+    @Volatile
+    private var service: IVpnService? = null
+
+    @Volatile
+    private var bound = false
+
+    @Volatile
+    private var serviceLatch = CountDownLatch(1)
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            service = IVpnService.Stub.asInterface(binder)
+            serviceLatch.countDown()
+            Log.d(TAG, "vpn service connected")
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            service = null
+            bound = false
+            serviceLatch = CountDownLatch(1)
+            Log.w(TAG, "vpn service disconnected")
+        }
+    }
+
+    init {
+        bindService()
+    }
+
+    private fun bindService() {
+        if (bound) return
+        try {
+            serviceLatch = CountDownLatch(1)
+            val intent = Intent(activity, VpnBridgeService::class.java)
+            bound = activity.applicationContext.bindService(
+                intent,
+                connection,
+                Context.BIND_AUTO_CREATE,
+            )
+            Log.d(TAG, "bind vpn service -> $bound")
+        } catch (t: Throwable) {
+            Log.w(TAG, "bind vpn service failed: ${t.message}")
+        }
+    }
+
+    private fun withService(timeoutMs: Long = 4_000): IVpnService? {
+        service?.let { return it }
+        bindService()
+        return try {
+            if (serviceLatch.await(timeoutMs, TimeUnit.MILLISECONDS)) service else null
+        } catch (_: InterruptedException) {
+            null
+        }
+    }
 
     @Command
     fun start(invoke: Invoke) {
@@ -71,116 +145,68 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private fun doStart(invoke: Invoke, args: StartVpnArgs) {
-        Thread {
-            var coreStarted = false
-            try {
-                EasyTierJNI.ensureLoaded(args.kernelPath)
-                val parseResult = EasyTierJNI.parseConfig(args.config)
-                if (parseResult != 0) {
-                    throw RuntimeException(EasyTierJNI.getLastError() ?: "配置解析失败")
-                }
-
-                val runResult = EasyTierJNI.runNetworkInstance(args.config)
-                if (runResult != 0) {
-                    throw RuntimeException(EasyTierJNI.getLastError() ?: "EasyTier 启动失败")
-                }
-                coreStarted = true
-
-                var ipv4 = args.ipv4?.trim().orEmpty()
-                if (ipv4.isEmpty()) {
-                    ipv4 = waitForVirtualIp(args.instanceName, args.waitForIpMs)
-                        ?: throw RuntimeException("等待虚拟 IP 超时，请在配置中设置固定虚拟 IP")
-                }
-
-                Log.d(TAG, "starting EasyTierVpnService ipv4=$ipv4")
-                val params = VpnParams(
-                    instanceName = args.instanceName,
-                    ipv4s = listOf(ipv4),
-                    ipv6s = listOfNotNull(args.ipv6?.trim()?.takeIf { it.isNotEmpty() }),
-                    routes = args.routes.toList(),
-                    dnsServers = args.dns.toList(),
-                    mtu = args.mtu,
-                    title = args.title,
-                    text = args.text,
-                )
-                val latch = CountDownLatch(1)
-                var serviceError: String? = null
-                EasyTierVpnService.addStartCallback { ok, error ->
-                    if (!ok) serviceError = error ?: "VPN 服务启动失败"
-                    latch.countDown()
-                }
-                EasyTierVpnService.start(activity, params)
-                if (!latch.await(8, TimeUnit.SECONDS)) {
-                    serviceError = "VPN 服务启动超时"
-                }
-                if (serviceError != null) {
-                    throw RuntimeException(serviceError)
-                }
-
-                val result = JSObject()
-                result.put("ok", true)
-                result.put("ipv4", ipv4)
-                activity.runOnUiThread { invoke.resolve(result) }
-            } catch (t: Throwable) {
-                // 服务可能已被另一个并发启动请求拉起来，此时不要杀掉正在运行的内核
-                if (coreStarted && EasyTierVpnService.instance?.isRunning() != true) {
-                    runCatching { EasyTierJNI.stopInstance(args.instanceName) }
-                }
-                val message = t.message ?: t.javaClass.simpleName
-                activity.runOnUiThread { invoke.reject(message) }
+        requestNotificationPermission()
+        val binder = withService()
+        if (binder == null) {
+            invoke.reject("VPN 服务未就绪，请稍后重试")
+            return
+        }
+        try {
+            // 先让 :vpn 进入前台，避免 Android 的 5 秒前台服务限制；
+            // 真正的启动结果由 Binder 同步返回。
+            val prepare = Intent(activity, EasyTierVpnService::class.java).apply {
+                action = EasyTierVpnService.ACTION_PREPARE
             }
-        }.start()
+            ContextCompat.startForegroundService(activity, prepare)
+
+            val payload = JSONObject().apply {
+                put("instanceName", args.instanceName)
+                put("config", args.config)
+                put("ipv4", args.ipv4)
+                put("ipv6", args.ipv6)
+                put("routes", JSONArray(args.routes.toList()))
+                put("dns", JSONArray(args.dns.toList()))
+                put("mtu", args.mtu)
+                put("title", args.title)
+                put("text", args.text)
+                put("waitForIpMs", args.waitForIpMs)
+                put("kernelPath", args.kernelPath)
+            }
+            val raw = binder.start(payload.toString(), args.followAppExit)
+            val response = JSONObject(raw)
+            if (!response.optBoolean("ok")) {
+                EasyTierVpnService.requestStop(activity)
+                invoke.reject(response.optString("error", "安卓 VPN 启动失败"))
+                return
+            }
+            val result = JSObject()
+            result.put("ok", true)
+            result.put("ipv4", response.optString("ipv4"))
+            invoke.resolve(result)
+        } catch (t: Throwable) {
+            EasyTierVpnService.requestStop(activity)
+            invoke.reject(t.message ?: "启动 VPN 失败")
+        }
     }
 
-    private fun waitForVirtualIp(instanceName: String, timeoutMs: Long): String? {
-        val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(1000)
-        while (System.currentTimeMillis() < deadline) {
-            val raw = runCatching { EasyTierJNI.collectNetworkInfos(20) }.getOrNull()
-            if (!raw.isNullOrBlank()) {
-                parseVirtualIp(raw, instanceName)?.let { return it }
-            }
-            Thread.sleep(300)
-        }
-        return null
-    }
-
-    private fun parseVirtualIp(raw: String, instanceName: String): String? {
-        return try {
-            val root = JSONObject(raw)
-            val map = root.optJSONObject("map") ?: root
-            val key = when {
-                map.has(instanceName) -> instanceName
-                map.keys().hasNext() -> map.keys().next()
-                else -> return null
-            }
-            val info = map.optJSONObject(key) ?: return null
-            val node = info.optJSONObject("my_node_info") ?: info
-            val v4 = node.optJSONObject("virtual_ipv4") ?: return null
-            val addr = v4.optJSONObject("address")?.optLong("addr", 0L)
-                ?: v4.optLong("addr", 0L)
-            if (addr == 0L) return null
-            val ip = listOf(
-                (addr shr 24) and 0xff,
-                (addr shr 16) and 0xff,
-                (addr shr 8) and 0xff,
-                addr and 0xff,
-            ).joinToString(".")
-            val prefix = v4.optInt("network_length", 24)
-            "$ip/$prefix"
-        } catch (_: Throwable) {
-            null
-        }
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val granted = ContextCompat.checkSelfPermission(
+            activity,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) return
+        ActivityCompat.requestPermissions(
+            activity,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            1001,
+        )
     }
 
     @Command
     fun stop(invoke: Invoke) {
         try {
-            if (EasyTierVpnService.instance != null) {
-                EasyTierVpnService.stop(activity)
-            }
-            if (EasyTierJNI.isLoaded()) {
-                runCatching { EasyTierJNI.stopAllInstances() }
-            }
+            withService()?.stop()
             invoke.resolve(JSObject().put("ok", true))
         } catch (t: Throwable) {
             invoke.reject(t.message ?: "停止 VPN 失败")
@@ -189,36 +215,47 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun status(invoke: Invoke) {
-        val running = EasyTierVpnService.instance?.isRunning() == true
         val result = JSObject()
-        result.put("running", running)
-        result.put("error", EasyTierVpnService.lastError)
+        try {
+            val raw = withService()?.status()
+            val json = if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
+            result.put("running", json.optBoolean("running", false))
+            result.put("error", json.optString("error", ""))
+        } catch (t: Throwable) {
+            result.put("running", false)
+            result.put("error", t.message ?: "")
+        }
         invoke.resolve(result)
     }
 
     @Command
     fun info(invoke: Invoke) {
         try {
-            if (!EasyTierJNI.isLoaded()) {
-                invoke.resolve(JSObject().put("info", "{}"))
-                return
-            }
-            val raw = EasyTierJNI.collectNetworkInfos(20) ?: "{}"
-            val result = JSObject()
-            result.put("info", raw)
-            invoke.resolve(result)
+            val raw = withService()?.networkInfo() ?: "{}"
+            invoke.resolve(JSObject().put("info", raw))
         } catch (t: Throwable) {
             invoke.reject(t.message ?: "读取组网信息失败")
         }
     }
 
     @Command
+    fun setFollowAppExit(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(FollowAppExitArgs::class.java)
+            withService()?.setFollowAppExit(args.value)
+            invoke.resolve(JSObject().put("ok", true))
+        } catch (t: Throwable) {
+            invoke.reject(t.message ?: "更新服务设置失败")
+        }
+    }
+
+    @Command
     fun restart(invoke: Invoke) {
         try {
-            val context = activity.applicationContext
+            runCatching { withService()?.stop() }
             invoke.resolve(JSObject().put("ok", true))
             Handler(Looper.getMainLooper()).postDelayed({
-                runCatching { EasyTierVpnService.stop(context) }
+                runCatching { EasyTierVpnService.requestStop(activity) }
                 runCatching { activity.finishAffinity() }
                 Process.killProcess(Process.myPid())
             }, 350)
@@ -226,5 +263,4 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject(t.message ?: "重启应用失败")
         }
     }
-
 }

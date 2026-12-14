@@ -6,6 +6,7 @@ import {
   EyeOff,
   Gauge,
   Globe2,
+  GripVertical,
   Layers,
   Monitor,
   Network,
@@ -38,6 +39,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { api, emptyProfile, type Profile } from "../lib/api";
 import { cn, isAndroid, isWindows } from "../lib/utils";
 import { registerBackHandler } from "../lib/mobileGestures";
+import { useSortable } from "../lib/useSortable";
 import { useApp } from "../store/useApp";
 
 type BoolKey = {
@@ -134,6 +136,7 @@ export function Profiles() {
   const updateSettings = useApp((s) => s.updateSettings);
   const settings = useApp((s) => s.settings);
   const runningId = useApp((s) => s.status.profileId);
+  const reorderProfiles = useApp((s) => s.reorderProfiles);
   const notify = useApp((s) => s.notify);
 
   const exportAll = async () => {
@@ -245,6 +248,41 @@ export function Profiles() {
 
   const addPeer = () =>
     setDraft((prev) => (prev ? { ...prev, peers: [...prev.peers, ""] } : prev));
+
+  const applyLocalProfileOrder = (ids: string[]) => {
+    useApp.setState((state) => {
+      const rank = new Map(ids.map((id, index) => [id, index]));
+      const ordered = state.profiles
+        .filter((profile) => rank.has(profile.id))
+        .sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
+      const rest = state.profiles.filter((profile) => !rank.has(profile.id));
+      return { profiles: [...ordered, ...rest] };
+    });
+  };
+
+  const {
+    activeId: draggingProfileId,
+    overId: overProfileId,
+    overPosition: overProfilePosition,
+    overAxis: overProfileAxis,
+    handleProps: profileHandleProps,
+    consumeDragClick: consumeProfileDragClick,
+  } = useSortable(
+    profiles.map((profile) => profile.id),
+    applyLocalProfileOrder,
+    (ids) => void reorderProfiles(ids),
+  );
+
+  const {
+    activeId: draggingPeerId,
+    overId: overPeerId,
+    overPosition: overPeerPosition,
+    overAxis: overPeerAxis,
+    handleProps: peerHandleProps,
+  } = useSortable(
+    draft?.peers ?? [],
+    (next) => patch({ peers: next }),
+  );
 
   /** 社区监控里的在线公共节点（地址完整、未打码） */
   const publicPeers = useMemo(() => {
@@ -369,8 +407,23 @@ export function Profiles() {
                   key={profile.id}
                   role="button"
                   tabIndex={0}
+                  {...profileHandleProps(profile.id)}
+                  data-sortable-id={profile.id}
+                  data-drop-position={
+                    overProfileId === profile.id
+                      ? overProfilePosition ?? undefined
+                      : undefined
+                  }
+                  data-drop-axis={
+                    overProfileId === profile.id
+                      ? overProfileAxis ?? undefined
+                      : undefined
+                  }
                   aria-label={`配置 ${profile.name || profile.networkName || "未命名"}`}
-                  onClick={activate}
+                  onClick={() => {
+                    if (consumeProfileDragClick()) return;
+                    activate();
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
@@ -378,11 +431,13 @@ export function Profiles() {
                     }
                   }}
                   className={cn(
-                    "relative cursor-pointer rounded-xl border text-left outline-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-brand/35",
+                    "relative cursor-pointer select-none rounded-xl border text-left outline-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-brand/35",
                     isAndroid ? "px-3.5 py-3" : "px-4 py-3.5",
                     active
                       ? "border-brand/40 bg-brand/[0.07] shadow-sm"
                       : "border-line bg-card hover:-translate-y-0.5 hover:border-line/90 hover:bg-card-hover hover:shadow-lg hover:shadow-black/10",
+                    draggingProfileId === profile.id &&
+                      "ring-2 ring-inset ring-brand/40 opacity-50",
                   )}
                 >
                   <div className={cn("flex items-start gap-2.5")}>
@@ -665,7 +720,32 @@ export function Profiles() {
 
                   <div className="space-y-2">
                     {draft.peers.map((peer, index) => (
-                      <div key={index} className="flex items-center gap-2">
+                      <div
+                        key={peer || `empty-${index}`}
+                        data-sortable-id={peer}
+                        data-drop-position={
+                          overPeerId === peer
+                            ? overPeerPosition ?? undefined
+                            : undefined
+                        }
+                        data-drop-axis={
+                          overPeerId === peer ? overPeerAxis ?? undefined : undefined
+                        }
+                        className={cn(
+                          "relative flex items-center gap-2 rounded-lg",
+                          draggingPeerId === peer &&
+                            "opacity-50 ring-2 ring-inset ring-brand/40",
+                        )}
+                      >
+                        <button
+                          {...peerHandleProps(peer)}
+                          data-drag-handle
+                          type="button"
+                          title="拖动调整节点顺序"
+                          className="grid h-9 w-5 shrink-0 cursor-grab touch-none place-items-center rounded-lg text-muted/50 transition-colors hover:bg-hover hover:text-body"
+                        >
+                          <GripVertical size={14} />
+                        </button>
                         <Input
                           value={peer}
                           placeholder="tcp://1.2.3.4:11010"
