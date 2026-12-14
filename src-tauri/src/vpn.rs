@@ -38,6 +38,8 @@ struct StartPayload {
     wait_for_ip_ms: u64,
     #[serde(rename = "kernelPath")]
     kernel_path: Option<String>,
+    #[serde(rename = "kernelVersion")]
+    kernel_version: Option<String>,
     #[serde(rename = "followAppExit")]
     follow_app_exit: bool,
 }
@@ -92,6 +94,16 @@ pub fn start(app: &AppHandle, profile: &Profile, kernel_path: Option<&str>) -> R
         text: "组网运行中".into(),
         wait_for_ip_ms: 30_000,
         kernel_path: kernel_path.map(|path| path.to_string()),
+        kernel_version: app
+            .try_state::<crate::commands::AppState>()
+            .and_then(|state| {
+                state
+                    .store
+                    .lock()
+                    .ok()
+                    .map(|s| s.settings.android_kernel_version.clone())
+            })
+            .filter(|version| !version.trim().is_empty()),
         follow_app_exit,
     };
     let response: StartResponse = handle
@@ -103,6 +115,15 @@ pub fn start(app: &AppHandle, profile: &Profile, kernel_path: Option<&str>) -> R
             .ipv4
             .unwrap_or_else(|| "安卓 VPN 启动失败".into()));
     }
+    Ok(())
+}
+
+pub fn restart_service(app: &AppHandle) -> Result<(), String> {
+    let handle = plugin(app)?;
+    let _: Value = handle
+        .handle
+        .run_mobile_plugin("restartService", serde_json::json!({}))
+        .map_err(|e| format!("重启 VPN 服务组件失败：{e:?}"))?;
     Ok(())
 }
 
@@ -152,6 +173,33 @@ pub fn set_follow_app_exit(app: &AppHandle, value: bool) -> Result<(), String> {
         .run_mobile_plugin("setFollowAppExit", serde_json::json!({ "value": value }))
         .map_err(|e| format!("同步 VPN 服务设置失败：{e:?}"))?;
     Ok(())
+}
+
+/// 独立服务包的安装/版本/运行状态。
+pub fn service_status(app: &AppHandle) -> Result<Value, String> {
+    let handle = plugin(app)?;
+    handle
+        .handle
+        .run_mobile_plugin("serviceStatus", serde_json::json!({}))
+        .map_err(|e| format!("读取 VPN 服务组件状态失败：{e:?}"))
+}
+
+/// 打开内置服务包的系统安装器。
+pub fn install_service(app: &AppHandle) -> Result<Value, String> {
+    let handle = plugin(app)?;
+    handle
+        .handle
+        .run_mobile_plugin("installService", serde_json::json!({}))
+        .map_err(|e| format!("打开 VPN 服务组件安装器失败：{e:?}"))
+}
+
+/// 打开服务包的系统卸载确认页。
+pub fn uninstall_service(app: &AppHandle) -> Result<Value, String> {
+    let handle = plugin(app)?;
+    handle
+        .handle
+        .run_mobile_plugin("uninstallService", serde_json::json!({}))
+        .map_err(|e| format!("打开 VPN 服务组件卸载页失败：{e:?}"))
 }
 
 struct Prepared {

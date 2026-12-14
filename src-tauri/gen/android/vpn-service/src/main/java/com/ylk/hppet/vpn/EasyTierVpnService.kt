@@ -10,19 +10,20 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.easytier.jni.EasyTierJNI
+import java.io.File
 import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import com.ylk.hppet.MainActivity
-import com.ylk.hppet.R
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -40,6 +41,7 @@ class EasyTierVpnService : VpnService() {
         const val NOTIFICATION_ID = 6
         const val ACTION_PREPARE = "com.ylk.hppet.vpn.PREPARE"
         const val ACTION_STOP = "com.ylk.hppet.vpn.STOP"
+        private const val MAIN_APP_PACKAGE = "com.ylk.hppet"
 
         @Volatile
         var instance: EasyTierVpnService? = null
@@ -76,6 +78,7 @@ class EasyTierVpnService : VpnService() {
         }
 
         private val DISALLOWED_APPS = listOf(
+            "com.ylk.hppet",
             "com.android.phone",
             "com.android.ims",
             "com.android.captiveportallogin",
@@ -95,6 +98,9 @@ class EasyTierVpnService : VpnService() {
 
     @Volatile
     private var routeMonitor: Thread? = null
+
+    @Volatile
+    private var mainAppWatchdog: Thread? = null
 
     @Volatile
     private var followAppExit = false
@@ -117,13 +123,46 @@ class EasyTierVpnService : VpnService() {
         super.onCreate()
         instance = this
         ensureChannel(this)
+        startMainAppWatchdog()
         // 不在 onCreate 里 startForeground：主进程绑定服务只是为了查询状态，
         // 没连接时不应该弹出常驻通知。
+    }
+
+    /** 主 App 被卸载但 Binder 已断开时，兜底停止 VPN，避免残留。 */
+    private fun startMainAppWatchdog() {
+        if (mainAppWatchdog != null) return
+        mainAppWatchdog = Thread {
+            while (!Thread.currentThread().isInterrupted) {
+                try {
+                    Thread.sleep(15_000)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                val installed = runCatching {
+                    packageManager.getPackageInfo("com.ylk.hppet", 0)
+                    true
+                }.getOrDefault(false)
+                if (!installed) {
+                    Log.i(TAG, "main app missing, stopping vpn")
+                    UninstallNotifications.show(this)
+                    Handler(Looper.getMainLooper()).post {
+                        stopVpn(deleteInstance = true)
+                    }
+                    break
+                }
+            }
+        }.apply {
+            isDaemon = true
+            name = "main-app-watchdog"
+            start()
+        }
     }
 
     internal fun setFollowAppExit(value: Boolean) {
         followAppExit = value
     }
+
+    internal fun followsAppExit(): Boolean = followAppExit
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(TAG, "onStartCommand action=${intent?.action}")
@@ -143,13 +182,8 @@ class EasyTierVpnService : VpnService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // 以服务内存里的设置为准；settings_save 会通过 Binder 同步最新值。
-        if (followAppExit) {
-            Log.i(TAG, "task removed, followAppExit=true, stopping vpn")
-            stopVpn(deleteInstance = true)
-        } else {
-            Log.i(TAG, "task removed, followAppExit=false, keeping vpn alive")
-        }
+        // 服务包没有最近任务卡片，生命周期由主 App 的 Binder 绑定决定。
+        Log.i(TAG, "onTaskRemoved ignored; lifecycle is controlled by main app binder")
         super.onTaskRemoved(rootIntent)
     }
 
@@ -221,7 +255,7 @@ class EasyTierVpnService : VpnService() {
 
         var coreStarted = false
         try {
-            EasyTierJNI.ensureLoaded(args.kernelPath)
+            ensureKernelLoaded(args.kernelPath)
             if (EasyTierJNI.parseConfig(args.config) != 0) {
                 throw RuntimeException(EasyTierJNI.getLastError() ?: "配置解析失败")
             }
@@ -687,6 +721,17 @@ class EasyTierVpnService : VpnService() {
         builder.addAddress(ip, prefix)
     }
 
+    private fun ensureKernelLoaded(kernelPath: String?) {
+        val requested = kernelPath?.trim().orEmpty()
+        if (requested.isEmpty()) {
+            throw IllegalStateException("尚未选择 EasyTier 内核，请先在设置中下载")
+        }
+        if (!File(requested).isFile) {
+            throw IllegalStateException("内核文件不存在：$requested")
+        }
+        EasyTierJNI.ensureLoaded(requested)
+    }
+
     /** 10.144.0.1 与 10.144.0.1/24 视为同一个地址，避免无意义重建。 */
     private fun sameAddress(left: List<String>, right: List<String>): Boolean {
         if (left.size != right.size) return false
@@ -733,17 +778,17 @@ class EasyTierVpnService : VpnService() {
     }.getOrNull()
 
     private fun buildNotification(title: String, text: String): Notification {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            action = Intent.ACTION_MAIN
-            addCategory(Intent.CATEGORY_LAUNCHER)
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        val launch = packageManager.getLaunchIntentForPackage(MAIN_APP_PACKAGE)
+        val pending = launch?.let {
+            PendingIntent.getActivity(
+                this,
+                0,
+                it.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
         }
-        val pending = PendingIntent.getActivity(
-            this,
-            0,
-            intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
         val stopIntent = Intent(this, EasyTierVpnService::class.java).apply {
             action = ACTION_STOP
         }
@@ -753,16 +798,16 @@ class EasyTierVpnService : VpnService() {
             stopIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentIntent(pending)
+            .setSmallIcon(R.drawable.ic_vpn)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(R.drawable.ic_notification, "断开", stopPending)
-            .build()
+            .addAction(R.drawable.ic_vpn, "断开", stopPending)
+        if (pending != null) builder.setContentIntent(pending)
+        return builder.build()
     }
 
     override fun onRevoke() {
@@ -789,6 +834,8 @@ class EasyTierVpnService : VpnService() {
 
     override fun onDestroy() {
         Log.i(TAG, "onDestroy")
+        mainAppWatchdog?.interrupt()
+        mainAppWatchdog = null
         startThread?.interrupt()
         stopRouteMonitor()
         runCatching { EasyTierJNI.setInstanceEventCallback(null) }

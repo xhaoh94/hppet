@@ -95,7 +95,24 @@ npx tauri android build --debug --apk --target x86_64   # 模拟器
 npx tauri android build --debug --apk --target aarch64  # 真机
 ```
 
-Android 内核不随 APK 内置，首次连接前需要在应用内下载。内核产物发布在独立仓库 [xhaoh94/hppet_kernel](https://github.com/xhaoh94/hppet_kernel) 的 `kernel-v*` Release 中，频道按 EasyTier 官方 Release 的预发布标记区分稳定版 / 预览版。
+主包构建任务会自动构建 `vpn-service` 模块并把服务包放进 `assets/vpn-service.apk`：
+
+```bash
+cd src-tauri/gen/android
+./gradlew :vpn-service:assembleDebug
+```
+
+Android 从 0.1.11 起使用双包架构：
+
+- 主包 `com.ylk.hppet`：只负责 UI、配置、节点展示和安装引导；
+- 服务包 `com.ylk.hppet.vpn`：持有 `VpnService`、EasyTier 内核、TUN、通知和路由监测，**没有桌面图标**；
+- 服务包构建产物会自动内置到主包 `assets/vpn-service.apk`，但**不会在应用启动时自动安装**；用户需要在「设置 → VPN 服务组件」里手动点安装；
+- 主包被划掉或被 Flyme 强杀时，服务包仍可继续组网；点主包「断开连接」会停止服务包；勾选「服务跟随应用退出」后，主包退出会通知服务包停止；
+- 卸载主包会停止 VPN，并弹出通知引导用户卸载服务包（Android 不允许一个应用静默卸载另一个应用）。
+
+服务包**不内置内核**。首次连接前仍然需要在主包设置中下载并选择内核；连接时主包通过 Binder 文件描述符把内核传给服务包，服务包保存到自己的私有目录再加载。切换内核后会自动重启服务组件并断开当前连接，重新连接即可，不需要退出整个应用。
+
+内核产物仍发布在独立仓库 [xhaoh94/hppet_kernel](https://github.com/xhaoh94/hppet_kernel) 的 `kernel-v*` Release 中，频道按 EasyTier 官方 Release 的预发布标记区分稳定版 / 预览版。
 
 ## 编译内核（独立仓库）
 
@@ -172,7 +189,7 @@ GitHub Releases 和本地 `releases/` 目录包含已构建的测试包：
 
 - `hppet-android-arm64-release.apk`：真机（arm64-v8a），使用 debug keystore 签名，可直接安装测试
 - `hppet-android-x86_64-release.apk`：模拟器（x86_64）
-- 发布热更新时建议额外构建 universal APK：`npx tauri android build --apk`，并把产物命名为 `hppet-android-universal-release.apk`；客户端会优先使用它。当前 APK 已移除内置内核，体积约 10 MB。
+- 发布热更新时建议额外构建 universal APK：`npx tauri android build --apk`，并把产物命名为 `hppet-android-universal-release.apk`；客户端会优先使用它。主 APK 只多内置一个不含内核的服务包，产物体积变化不大。
 
 Android JNI 内核产物在独立仓库 [hppet_kernel](https://github.com/xhaoh94/hppet_kernel) 的 `kernel-v*` Release 中，包含各 ABI 的 `libeasytier_android_jni.so`、`manifest.json` 和 `SHA256SUMS.txt`；FFI 产物在同一个仓库的 `ffi-v*` Release。
 
@@ -183,7 +200,7 @@ Android JNI 内核产物在独立仓库 [hppet_kernel](https://github.com/xhaoh9
 - 暂不支持「无 TUN 模式」；该选项在安卓配置页已隐藏
 - 暂未实现系统开机自启；目前是「打开应用后自动连接上次配置」
 - 目前以单实例方式运行，多配置同时组网尚未开放
-- 安卓端切换内核后会断开当前组网，需退出并重新打开 hppet 生效
+- 安卓端切换内核后会自动重启服务组件并断开当前组网；重新连接即可
 - 安卓端支持 EasyTier 2.6.0 及以上版本；2.6.x 的 FFI 已在 JNI 构建时静态合并，无需额外下载 sidecar
 - 安卓端运行日志面板暂只显示 hppet 事件；EasyTier 详细日志可用 `adb logcat -s EasyTier-JNI` 查看
 - Linux 首次连接需要一次 pkexec 授权以安装 `CAP_NET_ADMIN` 内核，之后免密；托盘依赖桌面环境的 AppIndicator 支持

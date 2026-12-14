@@ -25,7 +25,19 @@ impl Store {
     pub fn load(dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(&dir);
         let profiles = read_json(dir.join("profiles.json"));
-        let mut settings: Settings = read_json(dir.join("settings.json"));
+        let settings_path = dir.join("settings.json");
+        let first_install = !settings_path.exists();
+        // 旧版本没有 vpnFollowAppExit 字段时沿用原来的 false；只有真正
+        // 首次安装（settings.json 不存在）才使用新的默认值 true。
+        let has_follow_key = fs::read_to_string(&settings_path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .map(|value| value.get("vpnFollowAppExit").is_some())
+            .unwrap_or(false);
+        let mut settings: Settings = read_json(settings_path.clone());
+        if !first_install && !has_follow_key {
+            settings.vpn_follow_app_exit = false;
+        }
         // 桌面端内核下载目录：旧配置没有该字段时落到默认的 <数据目录>/engines
         let default_engines_dir = dir.join("engines");
         if settings.engines_dir.trim().is_empty() {
@@ -47,7 +59,10 @@ impl Store {
             .eq(OLD_DEFAULT_COLUMNS)
         {
             settings.peer_columns.push("cost".to_string());
-            write_json(dir.join("settings.json"), &settings);
+            write_json(settings_path.clone(), &settings);
+        }
+        if first_install {
+            write_json(settings_path, &settings);
         }
         Self {
             dir,

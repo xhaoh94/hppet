@@ -155,7 +155,7 @@ impl Default for Settings {
             core_path: String::new(),
             engines_dir: String::new(),
             engines_dir_custom: false,
-            vpn_follow_app_exit: false,
+            vpn_follow_app_exit: true,
             android_kernel_path: String::new(),
             android_kernel_version: String::new(),
             auto_start: false,

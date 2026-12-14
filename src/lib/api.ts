@@ -83,6 +83,13 @@ export interface EngineStatus {
   logs: string[];
 }
 
+export interface VpnServiceStatus {
+  installed: boolean;
+  version: string;
+  running: boolean;
+  error: string;
+}
+
 export interface Bootstrap {
   profiles: Profile[];
   settings: Settings;
@@ -279,6 +286,10 @@ export const api = {
     invoke<Settings>("android_kernel_install", { version, url, sha256 }),
   useAndroidKernel: (version: string) =>
     invoke<Settings>("android_kernel_use", { version }),
+  vpnServiceStatus: () => invoke<VpnServiceStatus>("vpn_service_status"),
+  installVpnService: () => invoke<{ ok: boolean }>("vpn_install_service"),
+  uninstallVpnService: () => invoke<{ ok: boolean }>("vpn_uninstall_service"),
+  restartVpnService: () => invoke<void>("vpn_restart_service"),
   restartAndroid: () => invoke<void>("android_restart"),
   appUpdateCheck: () => invoke<AppUpdateInfo | null>("app_update_check"),
   desktopUpdateDownload: (url: string, version: string, signature: string) =>

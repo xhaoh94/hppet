@@ -20,6 +20,7 @@ import {
   type PeerInfo,
   type Profile,
   type Settings,
+  type VpnServiceStatus,
 } from "../lib/api";
 
 export type Tab = "overview" | "profiles" | "nodes" | "settings";
@@ -155,7 +156,7 @@ const emptySettings: Settings = {
   corePath: "",
   enginesDir: "",
   enginesDirCustom: false,
-  vpnFollowAppExit: false,
+  vpnFollowAppExit: true,
   androidKernelPath: "",
   androidKernelVersion: "",
   autoStart: false,
@@ -196,7 +197,8 @@ interface State {
   androidKernels: AndroidKernelRelease[];
   androidKernelsLoading: boolean;
   androidDownloading: string | null;
-  androidKernelRestartPending: boolean;
+  vpnService: VpnServiceStatus;
+  vpnServiceLoading: boolean;
   updateStage: UpdateStage;
   updateInfo: AppUpdateInfo | null;
   updateProgress: number;
@@ -229,6 +231,9 @@ interface State {
   loadAndroidKernels: () => Promise<void>;
   installAndroidKernel: (version: string, url: string, sha256: string) => Promise<void>;
   useAndroidKernel: (version: string) => Promise<void>;
+  refreshVpnService: () => Promise<void>;
+  installVpnService: () => Promise<void>;
+  uninstallVpnService: () => Promise<void>;
   restartAndroid: () => Promise<void>;
   checkAppUpdate: (manual?: boolean) => Promise<void>;
   downloadAppUpdate: () => Promise<void>;
@@ -272,7 +277,8 @@ export const useApp = create<State>()((set, get) => ({
   androidKernels: [],
   androidKernelsLoading: false,
   androidDownloading: null,
-  androidKernelRestartPending: false,
+  vpnService: { installed: false, version: "", running: false, error: "" },
+  vpnServiceLoading: false,
   updateStage: "idle",
   updateInfo: null,
   updateProgress: -1,
@@ -295,6 +301,7 @@ export const useApp = create<State>()((set, get) => ({
           boot.profiles[0]?.id ??
           null,
       });
+      if (isAndroid) void get().refreshVpnService();
       if (!boot.status.running) {
         await get().loadExternal();
         // 升级后首次启动：上一版被安装器强杀时可能留下内核进程，
@@ -663,9 +670,19 @@ export const useApp = create<State>()((set, get) => ({
     set({ androidDownloading: version });
     try {
       const settings = await api.installAndroidKernel(version, url, sha256);
-      set({ settings, androidKernelRestartPending: true });
+      set({ settings });
       await get().loadAndroidKernels();
-      get().notify("ok", `已下载 ${version}，退出并重新打开 hppet 后生效`);
+      if (get().vpnService.installed) {
+        try {
+          await api.restartVpnService();
+          set({ vpnService: { ...get().vpnService, running: false } });
+          get().notify("ok", `已下载并切换到 ${version}，服务组件已重启，请重新连接`);
+        } catch (err) {
+          get().notify("err", `内核已切换，但重启服务组件失败：${err}`);
+        }
+      } else {
+        get().notify("ok", `已下载 ${version}，连接时生效`);
+      }
     } catch (err) {
       get().notify("err", String(err));
     } finally {
@@ -677,13 +694,66 @@ export const useApp = create<State>()((set, get) => ({
     set({ androidDownloading: version });
     try {
       const settings = await api.useAndroidKernel(version);
-      set({ settings, androidKernelRestartPending: true });
+      set({ settings });
       await get().loadAndroidKernels();
-      get().notify("ok", `已选择 ${version}，退出并重新打开 hppet 后生效`);
+      if (get().vpnService.installed) {
+        try {
+          await api.restartVpnService();
+          set({ vpnService: { ...get().vpnService, running: false } });
+          get().notify("ok", `已选择 ${version}，服务组件已重启，请重新连接`);
+        } catch (err) {
+          get().notify("err", `内核已切换，但重启服务组件失败：${err}`);
+        }
+      } else {
+        get().notify("ok", `已选择 ${version}，连接时生效`);
+      }
     } catch (err) {
       get().notify("err", String(err));
     } finally {
       set({ androidDownloading: null });
+    }
+  },
+
+  refreshVpnService: async () => {
+    if (!isAndroid) return;
+    try {
+      const vpnService = await api.vpnServiceStatus();
+      set({ vpnService });
+    } catch (err) {
+      set({
+        vpnService: {
+          installed: false,
+          version: "",
+          running: false,
+          error: String(err),
+        },
+      });
+    }
+  },
+
+  installVpnService: async () => {
+    set({ vpnServiceLoading: true });
+    try {
+      await api.installVpnService();
+      get().notify("info", "请在系统安装界面确认安装 VPN 服务组件");
+      window.setTimeout(() => void get().refreshVpnService(), 3000);
+    } catch (err) {
+      get().notify("err", String(err));
+    } finally {
+      set({ vpnServiceLoading: false });
+    }
+  },
+
+  uninstallVpnService: async () => {
+    set({ vpnServiceLoading: true });
+    try {
+      await api.uninstallVpnService();
+      get().notify("info", "请在系统卸载界面确认卸载 VPN 服务组件");
+      window.setTimeout(() => void get().refreshVpnService(), 2000);
+    } catch (err) {
+      get().notify("err", String(err));
+    } finally {
+      set({ vpnServiceLoading: false });
     }
   },
 

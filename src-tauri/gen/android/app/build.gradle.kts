@@ -100,3 +100,28 @@ dependencies {
 }
 
 apply(from = file("tauri.build.gradle.kts"))
+
+// 把独立 VPN 服务包构建产物内置进主 App assets。
+// 用户仍然需要通过设置页手动触发系统安装器。
+val copyVpnServiceDebug by tasks.registering(Copy::class) {
+    dependsOn(":vpn-service:assembleDebug")
+    from(rootProject.layout.projectDirectory.file(
+        "vpn-service/build/outputs/apk/debug/vpn-service-debug.apk"
+    ))
+    into(layout.projectDirectory.dir("src/main/assets"))
+    rename { "vpn-service.apk" }
+}
+
+val copyVpnServiceRelease by tasks.registering(Copy::class) {
+    dependsOn(":vpn-service:assembleRelease")
+    from(rootProject.layout.projectDirectory.file(
+        "vpn-service/build/outputs/apk/release/vpn-service-release.apk"
+    ))
+    into(layout.projectDirectory.dir("src/main/assets"))
+    rename { "vpn-service.apk" }
+}
+
+tasks.matching { it.name == "preDebugBuild" || it.name == "preUniversalDebugBuild" }
+    .configureEach { dependsOn(copyVpnServiceDebug) }
+tasks.matching { it.name == "preReleaseBuild" || it.name == "preUniversalReleaseBuild" }
+    .configureEach { dependsOn(copyVpnServiceRelease) }

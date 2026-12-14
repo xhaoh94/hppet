@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
@@ -16,6 +16,7 @@ import {
   Rocket,
   RotateCcw,
   ShieldCheck,
+  Trash2,
 } from "lucide-react";
 
 import {
@@ -31,16 +32,72 @@ import { ACCENT_PRESETS } from "../lib/accent";
 import { cn, formatBytes, formatDate, isAndroid, isLinux, isWindows } from "../lib/utils";
 import { useApp } from "../store/useApp";
 
+function VpnServiceCard() {
+  const service = useApp((s) => s.vpnService);
+  const loading = useApp((s) => s.vpnServiceLoading);
+  const refresh = useApp((s) => s.refreshVpnService);
+  const install = useApp((s) => s.installVpnService);
+  const uninstall = useApp((s) => s.uninstallVpnService);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  return (
+    <Card className="p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <ShieldCheck size={17} className="shrink-0 text-brand" />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-[13.5px] font-medium text-body">
+              <span>VPN 服务组件</span>
+              <Badge tone={service.installed ? "ok" : "neutral"}>
+                {service.installed ? "已安装" : "未安装"}
+              </Badge>
+              {service.running && <Badge tone="brand">运行中</Badge>}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          loading={loading}
+          disabled={loading}
+          icon={<Download size={13} />}
+          onClick={() => void install()}
+        >
+          {service.installed ? "重装服务组件" : "安装服务组件"}
+        </Button>
+        <Button
+          size="sm"
+          variant="danger"
+          disabled={!service.installed || loading}
+          icon={<Trash2 size={13} />}
+          onClick={() => void uninstall()}
+        >
+          卸载服务组件
+        </Button>
+      </div>
+
+      {service.error && (
+        <div className="mt-2 text-[11.5px] leading-relaxed text-danger">
+          {service.error}
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function AndroidKernelCard() {
   const settings = useApp((s) => s.settings);
   const kernels = useApp((s) => s.androidKernels);
   const loading = useApp((s) => s.androidKernelsLoading);
   const downloading = useApp((s) => s.androidDownloading);
-  const restartPending = useApp((s) => s.androidKernelRestartPending);
   const loadKernels = useApp((s) => s.loadAndroidKernels);
   const installKernel = useApp((s) => s.installAndroidKernel);
   const useKernel = useApp((s) => s.useAndroidKernel);
-  const restartAndroid = useApp((s) => s.restartAndroid);
   const [open, setOpen] = useState(false);
   const [channel, setChannel] = useState<"stable" | "preview">("stable");
 
@@ -107,23 +164,6 @@ function AndroidKernelCard() {
               onClick={loadKernels}
             />
           </div>
-
-          {restartPending && (
-            <div className="mx-4 mb-3 mt-1 rounded-lg border border-warn/25 bg-warn/10 px-3 py-2.5">
-              <div className="text-[12px] leading-relaxed text-warn">
-                新内核的选择已保存，退出应用并重新打开 hppet 后生效。
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                className="mt-2"
-                icon={<Power size={13} />}
-                onClick={restartAndroid}
-              >
-                退出应用
-              </Button>
-            </div>
-          )}
 
           <div className="divide-y divide-line/50 border-t border-line/70">
             {loading && kernels.length === 0 && (
@@ -621,6 +661,7 @@ export function Settings() {
       )}
 
       {isAndroid && <AndroidKernelCard />}
+      {isAndroid && <VpnServiceCard />}
 
       <Card className="p-4 pb-0">
         <div className="mb-2 flex items-center gap-2 text-[13.5px] font-medium text-body">
@@ -696,7 +737,7 @@ export function Settings() {
             <div className="flex items-center justify-between py-2">
               <div className="flex items-center gap-3">
                 <Power size={15} className="shrink-0 text-dim" />
-                <div className="text-[13px] text-body">服务跟随应用退出</div>
+                <div className="text-[13px] text-body">服务随应用退出</div>
               </div>
               <Switch
                 checked={settings.vpnFollowAppExit}

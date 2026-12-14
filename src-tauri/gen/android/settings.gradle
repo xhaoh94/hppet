@@ -9,5 +9,6 @@ pluginManagement {
 }
 
 include ':app'
+include ':vpn-service'
 
 apply from: 'tauri.settings.gradle'

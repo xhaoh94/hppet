@@ -1,0 +1,38 @@
+package com.ylk.hppet.vpn
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+
+/** 主 App 被卸载后，提示用户一并卸载没有桌面图标的 VPN 服务组件。 */
+object UninstallNotifications {
+    private const val NOTIFICATION_ID = 99
+
+    fun show(context: Context) {
+        runCatching {
+            EasyTierVpnService.ensureChannel(context)
+            val deleteIntent = Intent(
+                Intent.ACTION_DELETE,
+                Uri.parse("package:com.ylk.hppet"),
+            )
+            val pending = PendingIntent.getActivity(
+                context,
+                3,
+                deleteIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val notification = Notification.Builder(context, EasyTierVpnService.CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_vpn)
+                .setContentTitle("hppet 已卸载")
+                .setContentText("点此卸载 VPN 服务组件")
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .build()
+            context.getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, notification)
+        }
+    }
+}

@@ -255,6 +255,54 @@ pub fn profile_reorder(
     Ok(s.profiles.clone())
 }
 
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn vpn_service_status(app: AppHandle) -> Result<serde_json::Value, String> {
+    crate::vpn::service_status(&app)
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+pub fn vpn_service_status() -> Result<serde_json::Value, String> {
+    Err("仅 Android 支持独立 VPN 服务组件".into())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn vpn_install_service(app: AppHandle) -> Result<serde_json::Value, String> {
+    crate::vpn::install_service(&app)
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+pub fn vpn_install_service() -> Result<serde_json::Value, String> {
+    Err("仅 Android 支持独立 VPN 服务组件".into())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn vpn_uninstall_service(app: AppHandle) -> Result<serde_json::Value, String> {
+    crate::vpn::uninstall_service(&app)
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+pub fn vpn_uninstall_service() -> Result<serde_json::Value, String> {
+    Err("仅 Android 支持独立 VPN 服务组件".into())
+}
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub fn vpn_restart_service(app: AppHandle) -> Result<(), String> {
+    crate::vpn::restart_service(&app)
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+pub fn vpn_restart_service() -> Result<(), String> {
+    Err("仅 Android 支持独立 VPN 服务组件".into())
+}
+
 #[tauri::command]
 pub fn settings_save(
     app: AppHandle,
