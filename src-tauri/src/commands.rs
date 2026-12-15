@@ -393,7 +393,7 @@ pub async fn engine_start(
 
     #[cfg(target_os = "android")]
     {
-        crate::engine::start_android(&app, &state.engine, &profile)?;
+        crate::engine::start_android(&app, &state.engine, &profile).await?;
         sync_tray_toggle(&app, true);
         if let Ok(mut s) = state.store.lock() {
             s.settings.last_profile_id = Some(profile_id);
@@ -430,6 +430,7 @@ pub async fn engine_stop(app: AppHandle, state: State<'_, AppState>) -> Result<E
 
 #[tauri::command]
 pub async fn engine_status(app: AppHandle, state: State<'_, AppState>) -> Result<EngineStatus, String> {
+    #[cfg(not(target_os = "android"))]
     let was_running = state
         .engine
         .lock()
@@ -437,6 +438,7 @@ pub async fn engine_status(app: AppHandle, state: State<'_, AppState>) -> Result
         .unwrap_or(false);
     let mut e = state.engine.lock().map_err(|_| "读取内核状态失败")?;
     let mut status = e.status(&app);
+    #[cfg(not(target_os = "android"))]
     if was_running && !status.running {
         drop(e);
         sync_tray_toggle(&app, false);

@@ -1,21 +1,27 @@
 package com.ylk.hppet.vpn
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
+import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.content.pm.Signature
 import android.net.Uri
-import android.os.Build
+import android.os.Bundle
+import android.os.DeadObjectException
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.util.Log
+import android.webkit.WebView
+import androidx.activity.result.ActivityResult
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -65,121 +71,70 @@ class FollowAppExitArgs {
 @TauriPlugin
 class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     companion object {
-        private const val TAG = "hppet-vpn-plugin"
-        private const val SERVICE_PACKAGE = "com.ylk.hppet.vpn"
-        private const val SERVICE_CLASS = "com.ylk.hppet.vpn.VpnBridgeService"
-        private const val PERMISSION_ACTIVITY = "com.ylk.hppet.vpn.VpnPermissionActivity"
+        private const val TAG = VpnBridgeClient.TAG
+        private const val SERVICE_PACKAGE = VpnBridgeClient.PACKAGE
         private const val SERVICE_ASSET = "vpn-service.apk"
     }
 
-    @Volatile
-    private var service: IVpnService? = null
-
-    @Volatile
-    private var bound = false
-
-    @Volatile
-    private var serviceLatch = CountDownLatch(1)
-
+    private val bridge = VpnBridgeClient(activity.applicationContext)
     private val worker = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "hppet-vpn-client").apply { isDaemon = true }
     }
+    // 空闲服务包可能已被系统冻结。继续同步查询会触发 Android 的
+    // “Sync transaction while frozen” 杀进程。接管时读一次，启动成功再恢复读取。
+    private var checkRunning = true
+    private fun readStatus(): JSONObject? {
+        if (!checkRunning) return null
+        val remote = bridge.current() ?: return null
+        val status = JSONObject(remote.status())
+        checkRunning = status.optBoolean("running")
+        return status
+    }
 
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            service = binder?.let { IVpnService.Stub.asInterface(it) }
-            serviceLatch.countDown()
-            Log.d(TAG, "vpn service connected")
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            service = null
-            bound = false
-            serviceLatch = CountDownLatch(1)
-            Log.w(TAG, "vpn service disconnected")
+    private val ui = Handler(Looper.getMainLooper())
+    private var pendingConnect: Invoke? = null
+    private val connectTimeout = Runnable {
+        pendingConnect?.reject("系统未返回 VPN 授权结果，请检查是否允许 hppet 打开服务组件")
+        pendingConnect = null
+    }
+    private var webView: WebView? = null
+    private val packages = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.data?.schemeSpecificPart != SERVICE_PACKAGE) return
+            if (intent.action == Intent.ACTION_PACKAGE_REMOVED) {
+                bridge.release("VPN 服务组件正在更新或已卸载")
+                if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+            }
+            webView?.evaluateJavascript("window.dispatchEvent(new Event('hppet-vpn-package'))", null)
         }
     }
 
     init {
-        bindService()
-    }
-
-    private fun isInstalled(): Boolean = runCatching {
-        activity.packageManager.getPackageInfo(SERVICE_PACKAGE, 0)
-        true
-    }.getOrDefault(false)
-
-    private fun installedVersion(): String = runCatching {
-        activity.packageManager.getPackageInfo(SERVICE_PACKAGE, 0).versionName.orEmpty()
-    }.getOrDefault("")
-
-    private fun signaturesOf(packageName: String): List<Signature> = runCatching {
-        val pm = activity.packageManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-                .signingInfo?.apkContentsSigners?.toList().orEmpty()
-        } else {
-            @Suppress("DEPRECATION")
-            pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
-                .signatures?.toList().orEmpty()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
         }
-    }.getOrDefault(emptyList())
-
-    /** 服务包必须和主应用同签名，否则 BIND_VPN_BRIDGE 权限会拒绝绑定。 */
-    private fun serviceSignatureMatches(): Boolean {
-        val main = signaturesOf(activity.packageName)
-        val service = signaturesOf(SERVICE_PACKAGE)
-        if (main.isEmpty() || service.isEmpty()) return true
-        return main.size == service.size && main.all { a ->
-            service.any { b -> a.toByteArray().contentEquals(b.toByteArray()) }
+        ContextCompat.registerReceiver(activity, packages, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        worker.execute {
+            runCatching { bridge.restore() }.onFailure { Log.w(TAG, "restore VPN bridge failed", it) }
         }
     }
 
-    @Synchronized
-    private fun bindService() {
-        if (bound) return
-        if (!isInstalled()) return
-        try {
-            serviceLatch = CountDownLatch(1)
-            val intent = Intent().setComponent(ComponentName(SERVICE_PACKAGE, SERVICE_CLASS))
-            bound = activity.applicationContext.bindService(
-                intent,
-                connection,
-                Context.BIND_AUTO_CREATE,
-            )
-            Log.d(TAG, "bind vpn service -> $bound")
-        } catch (t: Throwable) {
-            Log.w(TAG, "bind vpn service failed: ${t.message}")
-        }
+    override fun load(webView: WebView) {
+        this.webView = webView
     }
 
-    @Synchronized
-    private fun resetBinding() {
-        if (bound) {
-            runCatching { activity.applicationContext.unbindService(connection) }
-        }
-        bound = false
-        service = null
-        serviceLatch = CountDownLatch(1)
-    }
-
-    @Synchronized
-    private fun withService(timeoutMs: Long = 4_000): IVpnService? {
-        service?.let { return it }
-        if (!isInstalled()) return null
-        bindService()
-        val connected = try {
-            serviceLatch.await(timeoutMs, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            false
-        }
-        if (!connected) {
-            // 服务包刚重装、签名不匹配或进程启动失败时，旧的 binding 可能永远
-            // 等不到 onServiceConnected。释放后让下一次调用重新绑定，避免卡死。
-            Log.w(TAG, "bind vpn service timeout, reset binding")
-            resetBinding()
-        }
-        return if (connected) service else null
+    override fun onDestroy(activity: AppCompatActivity) {
+        activity.unregisterReceiver(packages)
+        webView = null
+        ui.removeCallbacks(connectTimeout)
+        pendingConnect?.reject("应用已关闭，已取消 VPN 连接")
+        pendingConnect = null
+        bridge.release()
+        worker.shutdownNow()
     }
 
     private fun resolveOnUi(invoke: Invoke, result: JSObject) {
@@ -194,89 +149,126 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         worker.execute {
             try {
                 block()
+            } catch (e: DeadObjectException) {
+                bridge.release()
+                rejectOnUi(invoke, "VPN 服务组件进程已退出，请重新连接")
             } catch (t: Throwable) {
-                rejectOnUi(invoke, t.message ?: "VPN 操作失败")
+                Log.w(TAG, invoke.command + " failed", t)
+                rejectOnUi(invoke, t.message ?: "VPN 操作失败：" + t.javaClass.simpleName)
             }
         }
-    }
-
-    private fun requireService(timeoutMs: Long = 8_000): IVpnService {
-        if (!isInstalled()) {
-            throw IllegalStateException("VPN 服务组件未安装，请先在设置中安装服务组件")
-        }
-        if (!serviceSignatureMatches()) {
-            throw IllegalStateException("VPN 服务组件签名与当前应用不一致，请在设置中卸载后重新安装")
-        }
-        return withService(timeoutMs)
-            ?: throw IllegalStateException("VPN 服务组件未连接，请稍后重试")
     }
 
     @Command
     fun start(invoke: Invoke) {
-        val args = try {
-            invoke.parseArgs(StartVpnArgs::class.java)
-        } catch (t: Throwable) {
-            invoke.reject("读取连接参数失败：${t.message}")
+        runAsync(invoke) {
+            val args = invoke.parseArgs(StartVpnArgs::class.java)
+            check(args.kernelPath?.let { File(it).isFile } == true) { "请先在设置中下载并选择 Android 内核" }
+            bridge.validate(bridge.installed())
+            if (!bridge.supportsForegroundConnect()) {
+                // 已安装的旧组件不支持前台交接，保留原协议直到用户手动重装。
+                val binder = try {
+                    checkNotNull(bridge.bind())
+                } catch (e: Exception) {
+                    throw IllegalStateException("旧版 VPN 服务组件绑定失败，请在设置中重装服务组件：" + e.message, e)
+                }
+                startVpn(invoke, args, binder, legacy = true)
+                return@runAsync
+            }
+            activity.runOnUiThread {
+                if (pendingConnect != null) {
+                    invoke.reject("正在请求 VPN 授权")
+                    return@runOnUiThread
+                }
+                val intent = Intent("com.ylk.hppet.vpn.action.CONNECT").setComponent(VpnBridgeClient.CONNECT)
+                if (bridge.current() == null) {
+                    intent.putExtras(Bundle().apply { putBinder("client", bridge.clientToken) })
+                }
+                pendingConnect = invoke
+                try {
+                    startActivityForResult(invoke, intent, "onVpnPrepared")
+                    ui.postDelayed(connectTimeout, 120_000)
+                } catch (e: Exception) {
+                    pendingConnect = null
+                    Log.w(TAG, "start VPN activity failed", e)
+                    invoke.reject("无法打开 VPN 服务组件，请检查系统关联启动权限：" + e.javaClass.simpleName)
+                }
+            }
+        }
+    }
+
+    @ActivityCallback
+    fun onVpnPrepared(invoke: Invoke, result: ActivityResult) {
+        if (pendingConnect !== invoke) return
+        ui.removeCallbacks(connectTimeout)
+        pendingConnect = null
+        if (result.resultCode != Activity.RESULT_OK) {
+            invoke.reject(result.data?.getStringExtra("error") ?: "系统未完成 VPN 授权，请检查关联启动权限")
             return
         }
-
         runAsync(invoke) {
-            val binder = requireService()
-
-            val payload = JSONObject().apply {
-                put("instanceName", args.instanceName)
-                put("config", args.config)
-                put("ipv4", args.ipv4)
-                put("ipv6", args.ipv6)
-                put("routes", JSONArray(args.routes.toList()))
-                put("dns", JSONArray(args.dns.toList()))
-                put("mtu", args.mtu)
-                put("title", args.title)
-                put("text", args.text)
-                put("waitForIpMs", args.waitForIpMs)
-                put("kernelPath", args.kernelPath)
-            }
-
-            val kernelPath = args.kernelPath
-            if (kernelPath.isNullOrBlank() || !File(kernelPath).isFile) {
-                throw IllegalStateException("请先在设置中下载并选择 Android 内核")
-            }
-            val installedKernel = try {
-                ParcelFileDescriptor.open(
-                    File(kernelPath),
-                    ParcelFileDescriptor.MODE_READ_ONLY,
-                ).use { fd ->
-                    binder.installKernel(fd, args.kernelVersion ?: "selected")
-                }
-            } catch (t: Throwable) {
-                throw IllegalStateException("把内核传递给 VPN 服务组件失败：${t.message}", t)
-            }
-            if (installedKernel.isBlank()) {
-                throw IllegalStateException("VPN 服务组件没有返回内核路径")
-            }
-            payload.put("kernelPath", installedKernel)
-
-            val raw = binder.start(payload.toString(), args.followAppExit)
-            val response = JSONObject(raw)
-            if (response.optBoolean("needPermission")) {
-                startPermissionActivity()
-                if (!waitUntilRunning(binder, 25_000)) {
-                    throw IllegalStateException("VPN 授权未完成或连接超时")
-                }
-            } else if (!response.optBoolean("ok")) {
-                throw IllegalStateException(response.optString("error", "安卓 VPN 启动失败"))
-            }
-
-            val result = JSObject()
-            result.put("ok", true)
-            result.put("ipv4", response.optString("ipv4", ""))
-            resolveOnUi(invoke, result)
+            bridge.validate(bridge.installed())
+            result.data?.extras?.getBinder("bridge")?.let { bridge.acceptForeground(it) }
+            val binder = checkNotNull(bridge.current()) { "VPN 服务组件在授权期间已断开，请重新连接" }
+            startVpn(invoke, invoke.parseArgs(StartVpnArgs::class.java), binder, legacy = false)
         }
+    }
+
+    private fun startVpn(invoke: Invoke, args: StartVpnArgs, binder: IVpnService, legacy: Boolean) {
+        val payload = JSONObject().apply {
+            put("instanceName", args.instanceName)
+            put("config", args.config)
+            put("ipv4", args.ipv4)
+            put("ipv6", args.ipv6)
+            put("routes", JSONArray(args.routes.toList()))
+            put("dns", JSONArray(args.dns.toList()))
+            put("mtu", args.mtu)
+            put("title", args.title)
+            put("text", args.text)
+            put("waitForIpMs", args.waitForIpMs)
+        }
+
+        val kernelPath = args.kernelPath
+        if (kernelPath.isNullOrBlank() || !File(kernelPath).isFile) {
+            throw IllegalStateException("请先在设置中下载并选择 Android 内核")
+        }
+        val installedKernel = try {
+            ParcelFileDescriptor.open(
+                File(kernelPath),
+                ParcelFileDescriptor.MODE_READ_ONLY,
+            ).use { fd ->
+                binder.installKernel(fd, args.kernelVersion ?: "selected")
+            }
+        } catch (t: Throwable) {
+            throw IllegalStateException("把内核传递给 VPN 服务组件失败：${t.message}", t)
+        }
+        if (installedKernel.isBlank()) {
+            throw IllegalStateException("VPN 服务组件没有返回内核路径")
+        }
+        payload.put("kernelPath", installedKernel)
+
+        val raw = binder.start(payload.toString(), args.followAppExit)
+        val response = JSONObject(raw)
+        if (response.optBoolean("needPermission")) {
+            check(legacy) { "系统 VPN 授权已失效，请重新连接" }
+            startPermissionActivity()
+            if (!waitUntilRunning(binder, 25_000)) {
+                throw IllegalStateException("VPN 授权未完成或连接超时")
+            }
+        } else if (!response.optBoolean("ok")) {
+            throw IllegalStateException(response.optString("error", "安卓 VPN 启动失败"))
+        }
+
+        checkRunning = true
+        val result = JSObject()
+        result.put("ok", true)
+        result.put("ipv4", response.optString("ipv4", ""))
+        resolveOnUi(invoke, result)
     }
 
     private fun startPermissionActivity() {
         val intent = Intent().setComponent(
-            ComponentName(SERVICE_PACKAGE, PERMISSION_ACTIVITY),
+            ComponentName(SERVICE_PACKAGE, "$SERVICE_PACKAGE.VpnPermissionActivity"),
         )
         activity.runOnUiThread {
             runCatching { activity.startActivity(intent) }
@@ -302,7 +294,8 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun stop(invoke: Invoke) {
         runAsync(invoke) {
-            withService(2_000)?.stop()
+            checkNotNull(bridge.current()) { "VPN 服务组件已断开，无法确认停止结果" }.stop()
+            checkRunning = false
             resolveOnUi(invoke, JSObject().put("ok", true))
         }
     }
@@ -310,27 +303,17 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun status(invoke: Invoke) {
         runAsync(invoke) {
-            val result = JSObject()
-            result.put("installed", isInstalled())
-            try {
-                val binder = withService(1_500)
-                val raw = binder?.status()
-                val json = if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
-                result.put("running", json.optBoolean("running", false))
-                result.put("error", json.optString("error", ""))
-            } catch (t: Throwable) {
-                result.put("running", false)
-                result.put("error", t.message ?: "")
-            }
-            resolveOnUi(invoke, result)
+            // 常规状态刷新绝不创建、等待或重置绑定。
+            val running = readStatus()?.optBoolean("running") ?: false
+            resolveOnUi(invoke, JSObject().put("running", running))
         }
     }
 
     @Command
     fun info(invoke: Invoke) {
         runAsync(invoke) {
-            val raw = withService(2_000)?.networkInfo() ?: "{}"
-            resolveOnUi(invoke, JSObject().put("info", raw))
+            val raw = if (checkRunning) bridge.current()?.networkInfo() else null
+            resolveOnUi(invoke, JSObject().put("info", raw ?: "{}"))
         }
     }
 
@@ -343,7 +326,7 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         runAsync(invoke) {
-            withService(2_000)?.setFollowAppExit(args.value)
+            if (checkRunning) bridge.current()?.setFollowAppExit(args.value)
             resolveOnUi(invoke, JSObject().put("ok", true))
         }
     }
@@ -351,7 +334,8 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun installService(invoke: Invoke) {
         runAsync(invoke) {
-            if (isInstalled() && !serviceSignatureMatches()) {
+            if (bridge.installed() != null && activity.packageManager.checkSignatures(
+                    activity.packageName, SERVICE_PACKAGE) == PackageManager.SIGNATURE_NO_MATCH) {
                 val intent = Intent(
                     Intent.ACTION_DELETE,
                     Uri.parse("package:$SERVICE_PACKAGE"),
@@ -377,16 +361,20 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
                 .setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             activity.runOnUiThread {
-                activity.startActivity(intent)
+                try {
+                    activity.startActivity(intent)
+                    invoke.resolve(JSObject().put("ok", true))
+                } catch (e: Exception) {
+                    invoke.reject("打开服务组件安装器失败：" + e.message)
+                }
             }
-            resolveOnUi(invoke, JSObject().put("ok", true))
         }
     }
 
     @Command
     fun uninstallService(invoke: Invoke) {
         try {
-            if (!isInstalled()) {
+            if (bridge.installed() == null) {
                 invoke.resolve(JSObject().put("ok", true))
                 return
             }
@@ -405,19 +393,20 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     fun serviceStatus(invoke: Invoke) {
         runAsync(invoke) {
             val result = JSObject()
-            val installed = isInstalled()
-            result.put("installed", installed)
-            result.put("version", installedVersion())
+            val info = bridge.installed()
+            result.put("installed", info != null)
+            result.put("version", info?.versionName.orEmpty())
             var running = false
             var error = ""
-            if (installed) {
-                runCatching {
-                    val binder = withService(1_500)
-                    val raw = binder?.status()
-                    val json = if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
-                    running = json.optBoolean("running", false)
-                    error = json.optString("error", "")
-                }.onFailure { error = it.message ?: "" }
+            if (info != null) {
+                try {
+                    bridge.validate(info)
+                    val state = readStatus()
+                    running = state?.optBoolean("running") == true
+                    error = state?.optString("error").orEmpty()
+                } catch (e: Exception) {
+                    error = e.message ?: e.javaClass.simpleName
+                }
             }
             result.put("running", running)
             result.put("error", error)
@@ -428,10 +417,21 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun restartService(invoke: Invoke) {
         runAsync(invoke) {
-            runCatching { withService(2_000)?.shutdown() }
-            service = null
-            bound = false
-            serviceLatch = CountDownLatch(1)
+            bridge.prepareRestart()
+            bridge.current()?.let { remote ->
+                // shutdown 会延迟退出。收到进程死亡信号前不能将旧 Binder 交给下一次连接。
+                val died = CountDownLatch(1)
+                val token = remote.asBinder()
+                val death = IBinder.DeathRecipient { died.countDown() }
+                token.linkToDeath(death, 0)
+                try {
+                    remote.shutdown()
+                    check(died.await(3, TimeUnit.SECONDS)) { "VPN 服务组件未能退出，请稍后重试" }
+                    bridge.release()
+                } finally {
+                    runCatching { token.unlinkToDeath(death, 0) }
+                }
+            }
             resolveOnUi(invoke, JSObject().put("ok", true))
         }
     }
@@ -439,7 +439,7 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun restart(invoke: Invoke) {
         runAsync(invoke) {
-            runCatching { withService(2_000)?.stop() }
+            if (checkRunning) bridge.current()?.stop()
             resolveOnUi(invoke, JSObject().put("ok", true))
             Handler(Looper.getMainLooper()).postDelayed({
                 runCatching { activity.finishAffinity() }

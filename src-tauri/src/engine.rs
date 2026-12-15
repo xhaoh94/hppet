@@ -199,7 +199,7 @@ fn push_multi(args: &mut Vec<String>, flag: &str, values: &[String]) {
 
 
 #[cfg(target_os = "android")]
-pub fn start_android(
+pub async fn start_android(
     app: &AppHandle,
     engine: &std::sync::Mutex<Engine>,
     profile: &Profile,
@@ -221,13 +221,16 @@ pub fn start_android(
 
     {
         let mut guard = engine.lock().map_err(|_| "读取内核状态失败")?;
+        if guard.android_starting {
+            return Err("正在连接 VPN，请勿重复操作".into());
+        }
         guard.stop(app, "重新启动内核");
         guard.android_starting = true;
         guard.profile_id = Some(profile.id.clone());
         guard.started_at = Some(now_ms());
     }
 
-    match crate::vpn::start(app, profile, Some(&kernel_path)) {
+    match crate::vpn::start(app, profile, Some(&kernel_path)).await {
         Ok(()) => {
             if let Ok(mut guard) = engine.lock() {
                 guard.core_path = kernel_path;
@@ -247,6 +250,7 @@ pub fn start_android(
                 guard.android_starting = false;
                 guard.profile_id = None;
                 guard.started_at = None;
+                push_log(&guard.logs, app, format!("[hppet] {error}"));
             }
             Err(error)
         }
@@ -488,7 +492,8 @@ impl Engine {
 
     #[cfg(target_os = "android")]
     pub fn status(&mut self, app: &AppHandle) -> EngineStatus {
-        let running = crate::vpn::is_running(app);
+        // 授权和内核启动期间不在持锁状态下向同一插件队列再次请求状态。
+        let running = !self.android_starting && crate::vpn::is_running(app);
         if !running && !self.android_starting {
             self.profile_id = None;
             self.started_at = None;

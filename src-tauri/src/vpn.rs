@@ -69,7 +69,7 @@ fn plugin(app: &AppHandle) -> Result<tauri::State<'_, VpnHandle<Wry>>, String> {
         .ok_or_else(|| "VPN 插件尚未初始化".to_string())
 }
 
-pub fn start(app: &AppHandle, profile: &Profile, kernel_path: Option<&str>) -> Result<(), String> {
+pub async fn start(app: &AppHandle, profile: &Profile, kernel_path: Option<&str>) -> Result<(), String> {
     let prepared = prepare(profile)?;
     let handle = plugin(app)?;
     let follow_app_exit = app
@@ -108,8 +108,9 @@ pub fn start(app: &AppHandle, profile: &Profile, kernel_path: Option<&str>) -> R
     };
     let response: StartResponse = handle
         .handle
-        .run_mobile_plugin("start", payload)
-        .map_err(|e| format!("启动安卓 VPN 失败：{e:?}"))?;
+        .run_mobile_plugin_async("start", payload)
+        .await
+        .map_err(|e| format!("启动安卓 VPN 失败：{e}"))?;
     if !response.ok {
         return Err(response
             .ipv4
@@ -123,7 +124,7 @@ pub fn restart_service(app: &AppHandle) -> Result<(), String> {
     let _: Value = handle
         .handle
         .run_mobile_plugin("restartService", serde_json::json!({}))
-        .map_err(|e| format!("重启 VPN 服务组件失败：{e:?}"))?;
+        .map_err(|e| format!("重启 VPN 服务组件失败：{e}"))?;
     Ok(())
 }
 
@@ -132,7 +133,7 @@ pub fn restart(app: &AppHandle) -> Result<(), String> {
     let _: Value = handle
         .handle
         .run_mobile_plugin("restart", serde_json::json!({}))
-        .map_err(|e| format!("重启应用失败：{e:?}"))?;
+        .map_err(|e| format!("重启应用失败：{e}"))?;
     Ok(())
 }
 
@@ -141,7 +142,7 @@ pub fn stop(app: &AppHandle) -> Result<(), String> {
     let _: Value = handle
         .handle
         .run_mobile_plugin("stop", serde_json::json!({}))
-        .map_err(|e| format!("停止安卓 VPN 失败：{e:?}"))?;
+        .map_err(|e| format!("停止安卓 VPN 失败：{e}"))?;
     Ok(())
 }
 
@@ -161,7 +162,7 @@ pub fn collect_info(app: &AppHandle) -> Result<String, String> {
     let response: InfoResponse = handle
         .handle
         .run_mobile_plugin("info", serde_json::json!({}))
-        .map_err(|e| format!("读取组网信息失败：{e:?}"))?;
+        .map_err(|e| format!("读取组网信息失败：{e}"))?;
     Ok(response.info.unwrap_or_else(|| "{}".into()))
 }
 
@@ -171,7 +172,7 @@ pub fn set_follow_app_exit(app: &AppHandle, value: bool) -> Result<(), String> {
     let _: Value = handle
         .handle
         .run_mobile_plugin("setFollowAppExit", serde_json::json!({ "value": value }))
-        .map_err(|e| format!("同步 VPN 服务设置失败：{e:?}"))?;
+        .map_err(|e| format!("同步 VPN 服务设置失败：{e}"))?;
     Ok(())
 }
 
@@ -181,7 +182,7 @@ pub fn service_status(app: &AppHandle) -> Result<Value, String> {
     handle
         .handle
         .run_mobile_plugin("serviceStatus", serde_json::json!({}))
-        .map_err(|e| format!("读取 VPN 服务组件状态失败：{e:?}"))
+        .map_err(|e| format!("读取 VPN 服务组件状态失败：{e}"))
 }
 
 /// 打开内置服务包的系统安装器。
@@ -190,7 +191,7 @@ pub fn install_service(app: &AppHandle) -> Result<Value, String> {
     handle
         .handle
         .run_mobile_plugin("installService", serde_json::json!({}))
-        .map_err(|e| format!("打开 VPN 服务组件安装器失败：{e:?}"))
+        .map_err(|e| format!("打开 VPN 服务组件安装器失败：{e}"))
 }
 
 /// 打开服务包的系统卸载确认页。
@@ -199,7 +200,7 @@ pub fn uninstall_service(app: &AppHandle) -> Result<Value, String> {
     handle
         .handle
         .run_mobile_plugin("uninstallService", serde_json::json!({}))
-        .map_err(|e| format!("打开 VPN 服务组件卸载页失败：{e:?}"))
+        .map_err(|e| format!("打开 VPN 服务组件卸载页失败：{e}"))
 }
 
 struct Prepared {

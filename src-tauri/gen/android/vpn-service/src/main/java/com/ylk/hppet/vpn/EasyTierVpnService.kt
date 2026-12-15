@@ -10,12 +10,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.ResultReceiver
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.IntentCompat
 import com.easytier.jni.EasyTierJNI
 import java.io.File
 import java.net.InetAddress
@@ -28,11 +28,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 使用 Android VpnService 创建 TUN，并持有内置 EasyTier 实例。
- *
- * 这个服务运行在独立的 :vpn 进程里：UI/WebView 进程被系统回收时，
- * 前台服务和组网连接仍然继续；重新打开 App 后通过 IVpnService
- * 查询状态并接回。只有 UI 的「断开连接」或通知栏的「断开」会主动停止。
+ * 独立服务包持有 TUN，并且只加载主包传入的用户所选 EasyTier 内核。
+ * 主包退出由控制 Binder 处理，完整卸载由 MainAppRemovedReceiver 处理。
  */
 class EasyTierVpnService : VpnService() {
     companion object {
@@ -40,6 +37,7 @@ class EasyTierVpnService : VpnService() {
         const val CHANNEL_ID = "hppet_vpn"
         const val NOTIFICATION_ID = 6
         const val ACTION_PREPARE = "com.ylk.hppet.vpn.PREPARE"
+        const val EXTRA_READY = "com.ylk.hppet.vpn.READY"
         const val ACTION_STOP = "com.ylk.hppet.vpn.STOP"
         private const val MAIN_APP_PACKAGE = "com.ylk.hppet"
 
@@ -100,15 +98,13 @@ class EasyTierVpnService : VpnService() {
     private var routeMonitor: Thread? = null
 
     @Volatile
-    private var mainAppWatchdog: Thread? = null
-
-    @Volatile
     private var followAppExit = false
 
     /** 原生事件到达时唤醒路由监测线程；旧内核只靠超时轮询。 */
     private val routeSignal = Semaphore(0)
 
     private var vpnInterface: ParcelFileDescriptor? = null
+    @Volatile
     private var running = false
     private var instanceName = ""
     private var currentParams: VpnParams? = null
@@ -123,39 +119,8 @@ class EasyTierVpnService : VpnService() {
         super.onCreate()
         instance = this
         ensureChannel(this)
-        startMainAppWatchdog()
         // 不在 onCreate 里 startForeground：主进程绑定服务只是为了查询状态，
         // 没连接时不应该弹出常驻通知。
-    }
-
-    /** 主 App 被卸载但 Binder 已断开时，兜底停止 VPN，避免残留。 */
-    private fun startMainAppWatchdog() {
-        if (mainAppWatchdog != null) return
-        mainAppWatchdog = Thread {
-            while (!Thread.currentThread().isInterrupted) {
-                try {
-                    Thread.sleep(15_000)
-                } catch (_: InterruptedException) {
-                    break
-                }
-                val installed = runCatching {
-                    packageManager.getPackageInfo("com.ylk.hppet", 0)
-                    true
-                }.getOrDefault(false)
-                if (!installed) {
-                    Log.i(TAG, "main app missing, stopping vpn")
-                    UninstallNotifications.show(this)
-                    Handler(Looper.getMainLooper()).post {
-                        stopVpn(deleteInstance = true)
-                    }
-                    break
-                }
-            }
-        }.apply {
-            isDaemon = true
-            name = "main-app-watchdog"
-            start()
-        }
     }
 
     internal fun setFollowAppExit(value: Boolean) {
@@ -174,6 +139,8 @@ class EasyTierVpnService : VpnService() {
                     NOTIFICATION_ID,
                     buildNotification("hppet", "正在准备组网…"),
                 )
+                IntentCompat.getParcelableExtra(intent, EXTRA_READY, ResultReceiver::class.java)
+                    ?.send(0, null)
             }
             ACTION_STOP -> stopVpn(deleteInstance = true)
             else -> if (!running) stopSelf()
@@ -834,8 +801,6 @@ class EasyTierVpnService : VpnService() {
 
     override fun onDestroy() {
         Log.i(TAG, "onDestroy")
-        mainAppWatchdog?.interrupt()
-        mainAppWatchdog = null
         startThread?.interrupt()
         stopRouteMonitor()
         runCatching { EasyTierJNI.setInstanceEventCallback(null) }

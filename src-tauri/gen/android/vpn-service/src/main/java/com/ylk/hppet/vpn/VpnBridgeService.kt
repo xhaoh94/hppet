@@ -1,21 +1,21 @@
 package com.ylk.hppet.vpn
 
 import android.app.Service
-import android.app.Notification
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Intent
-import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import android.os.ResultReceiver
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * 主 App 与服务包之间的 Binder 桥。
@@ -151,7 +151,7 @@ class VpnBridgeService : Service() {
     }
 
     private fun mainAppInstalled(): Boolean = runCatching {
-        packageManager.getPackageInfo("com.ylk.hppet", 0)
+        packageManager.getPackageInfo(MAIN_APP_PACKAGE, 0)
         true
     }.getOrDefault(false)
 
@@ -164,30 +164,28 @@ class VpnBridgeService : Service() {
 
     private fun startNow(argsJson: String, followAppExit: Boolean): String {
         this.followAppExit = followAppExit
-        val vpn = awaitVpnService(create = true)
-            ?: return errorJson("VPN 服务未启动")
+        val vpn = try {
+            awaitVpnService()
+        } catch (e: Exception) {
+            Log.e(TAG, "startForegroundService failed", e)
+            return errorJson("系统拒绝启动 VPN 前台服务：" + e.javaClass.simpleName)
+        } ?: return errorJson("VPN 前台服务启动超时")
         return vpn.startFromBinder(argsJson, followAppExit)
     }
 
-    private fun awaitVpnService(create: Boolean): EasyTierVpnService? {
+    private fun awaitVpnService(): EasyTierVpnService? {
         EasyTierVpnService.instance?.let { return it }
-        if (create) {
-            runCatching {
-                val intent = Intent(this, EasyTierVpnService::class.java)
-                    .setAction(EasyTierVpnService.ACTION_PREPARE)
-                startForegroundService(intent)
-            }.onFailure { Log.w(TAG, "create vpn service failed: ${it.message}") }
-        }
-        val deadline = System.currentTimeMillis() + 3_000
-        while (System.currentTimeMillis() < deadline) {
-            EasyTierVpnService.instance?.let { return it }
-            try {
-                Thread.sleep(20)
-            } catch (_: InterruptedException) {
-                return null
+        // 等到 onStartCommand 真正进入前台；只等 onCreate 的 instance 会抢跑。
+        val ready = CountDownLatch(1)
+        val callback = object : ResultReceiver(null) {
+            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                ready.countDown()
             }
         }
-        return EasyTierVpnService.instance
+        startForegroundService(Intent(this, EasyTierVpnService::class.java)
+            .setAction(EasyTierVpnService.ACTION_PREPARE)
+            .putExtra(EasyTierVpnService.EXTRA_READY, callback))
+        return if (ready.await(3, TimeUnit.SECONDS)) EasyTierVpnService.instance else null
     }
 
     private fun needPermissionJson(): String = JSONObject().apply {

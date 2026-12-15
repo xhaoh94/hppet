@@ -8,8 +8,7 @@ import android.util.Log
 /** 主 App 被卸载时停止 VPN，避免留下一个还在跑的服务。 */
 class MainAppRemovedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_PACKAGE_REMOVED) return
-        if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+        if (intent.action != Intent.ACTION_PACKAGE_FULLY_REMOVED) return
         if (intent.data?.schemeSpecificPart != MAIN_APP_PACKAGE) return
         Log.i(TAG, "main app removed, stopping vpn")
         EasyTierVpnService.instance?.stopVpn(deleteInstance = true)

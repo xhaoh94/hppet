@@ -57,6 +57,8 @@ let androidUpdateTimer: number | undefined;
 let notifiedUpdateVersion: string | null = null;
 /** 连续观察到「未运行」的次数，避免状态轮询偶发抖动清空节点列表 */
 let runningFalseStreak = 0;
+let vpnRefreshId = 0;
+let statusRefreshId = 0;
 /** 节点拉取进行中，防止高频刷新堆积请求 */
 let peersFetching = false;
 
@@ -301,7 +303,6 @@ export const useApp = create<State>()((set, get) => ({
           boot.profiles[0]?.id ??
           null,
       });
-      if (isAndroid) void get().refreshVpnService();
       if (!boot.status.running) {
         await get().loadExternal();
         // 升级后首次启动：上一版被安装器强杀时可能留下内核进程，
@@ -363,8 +364,10 @@ export const useApp = create<State>()((set, get) => ({
 
   refreshStatus: async () => {
     if (!get().ready) return;
+    const requestId = ++statusRefreshId;
     try {
       const status = await api.status();
+      if (isAndroid && requestId !== statusRefreshId) return;
       runningFalseStreak = status.running ? 0 : runningFalseStreak + 1;
       // 切后台/刚启动时 status 可能瞬时返回未运行，连续两次才认定已停止
       const confirmedStopped = !status.running && runningFalseStreak >= 2;
@@ -409,18 +412,25 @@ export const useApp = create<State>()((set, get) => ({
   },
 
   startProfile: async (id) => {
+    if (get().busy) return;
     set({ busy: true });
     try {
       const status = await api.start(id);
       set((s) => ({
         status: { ...status, logs: s.status.logs },
         selectedId: id,
-        settings: { ...s.settings, lastProfileId: id },
+        settings: { ...s.settings, corePath: status.corePath || s.settings.corePath, lastProfileId: id },
       }));
-      // 立即再拉一次最新状态刷新界面，之后交给前台轮询
       await get().refreshStatus();
       get().notify("ok", "内核已启动");
     } catch (err) {
+      if (isAndroid) {
+        // 丢弃启动期间在途的旧状态，失败提示出现时立即结束「连接中」。
+        ++statusRefreshId;
+        set((s) => ({ status: { ...s.status, starting: false } }));
+        void get().refreshStatus();
+        void get().refreshVpnService();
+      }
       get().notify("err", String(err));
     } finally {
       set({ busy: false });
@@ -428,36 +438,26 @@ export const useApp = create<State>()((set, get) => ({
   },
 
   toggleConnection: async () => {
-    const { status, selectedId } = get();
-    set({ busy: true });
-    try {
-      if (status.running) {
-        const next = await api.stop();
-        runningFalseStreak = 0;
-        set((s) => ({
-          status: { ...next, logs: s.status.logs },
-          peers: [],
-          peersAt: null,
-          peersError: null,
-        }));
-        get().notify("info", "已断开连接");
-        return;
-      }
+    const { busy, status, selectedId } = get();
+    if (busy) return;
+    if (!status.running) {
       if (!selectedId) {
         get().notify("err", "请先创建并选择一个配置");
         return;
       }
-      const next = await api.start(selectedId);
+      return get().startProfile(selectedId);
+    }
+    set({ busy: true });
+    try {
+      const next = await api.stop();
+      runningFalseStreak = 0;
       set((s) => ({
         status: { ...next, logs: s.status.logs },
-        settings: {
-          ...s.settings,
-          corePath: next.corePath || s.settings.corePath,
-          lastProfileId: selectedId,
-        },
+        peers: [],
+        peersAt: null,
+        peersError: null,
       }));
-      await get().refreshStatus();
-      get().notify("ok", "内核已启动");
+      get().notify("info", "已断开连接");
     } catch (err) {
       get().notify("err", String(err));
     } finally {
@@ -728,47 +728,22 @@ export const useApp = create<State>()((set, get) => ({
 
   refreshVpnService: async () => {
     if (!isAndroid) return;
+    const requestId = ++vpnRefreshId;
     try {
       const vpnService = await api.vpnServiceStatus();
-      set({ vpnService });
+      if (requestId === vpnRefreshId) set({ vpnService });
     } catch (err) {
-      set({
-        vpnService: {
-          installed: false,
-          version: "",
-          running: false,
-          error: String(err),
-        },
-      });
+      if (requestId !== vpnRefreshId) return;
+      // 读取失败不等于卸载，仍保留已有的卸载入口。
+      set((s) => ({ vpnService: { ...s.vpnService, error: String(err) } }));
     }
   },
 
   installVpnService: async () => {
     set({ vpnServiceLoading: true });
     try {
-      const wasInstalled = get().vpnService.installed;
       await api.installVpnService();
       get().notify("info", "请在系统安装界面确认安装 VPN 服务组件");
-
-      // 系统安装器是异步的，不能只查一次；安装完成后立即刷新界面。
-      // 从安装器返回时 App 的前台监听还会再刷新一次。
-      const retryDelays = [1000, 2000, 3000, 5000, 8000];
-      const checkInstalled = async (index: number) => {
-        await get().refreshVpnService();
-        if (get().vpnService.installed) {
-          if (!wasInstalled) {
-            get().notify("ok", "VPN 服务组件已安装");
-          }
-          return;
-        }
-        if (index + 1 < retryDelays.length) {
-          window.setTimeout(
-            () => void checkInstalled(index + 1),
-            retryDelays[index + 1],
-          );
-        }
-      };
-      window.setTimeout(() => void checkInstalled(0), retryDelays[0]);
     } catch (err) {
       get().notify("err", String(err));
     } finally {
@@ -781,7 +756,6 @@ export const useApp = create<State>()((set, get) => ({
     try {
       await api.uninstallVpnService();
       get().notify("info", "请在系统卸载界面确认卸载 VPN 服务组件");
-      window.setTimeout(() => void get().refreshVpnService(), 2000);
     } catch (err) {
       get().notify("err", String(err));
     } finally {

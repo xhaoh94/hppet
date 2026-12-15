@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
     <permission
         android:name="com.ylk.hppet.vpn.permission.BIND_VPN_BRIDGE"
@@ -19,6 +20,7 @@
     </queries>
 
     <application
+        android:name=".VpnComponentApplication"
         android:allowBackup="false"
         android:label="hppet VPN 服务"
         android:supportsRtl="true"
@@ -30,6 +32,13 @@
             android:exported="true"
             android:permission="com.ylk.hppet.vpn.permission.BIND_VPN_BRIDGE"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- 前台连接协议；旧主包仍使用原来的签名授权入口。 -->
+        <activity-alias
+            android:name=".VpnConnectActivity"
+            android:targetActivity=".VpnPermissionActivity"
+            android:exported="true"
+            android:permission="com.ylk.hppet.permission.CONNECT_VPN" />
 
         <service
             android:name=".VpnBridgeService"
@@ -55,7 +64,8 @@
             android:name=".MainAppRemovedReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="android.intent.action.PACKAGE_REMOVED" />
+                <!-- 完整卸载事件允许清单接收，不会把覆盖安装当作卸载。 -->
+                <action android:name="android.intent.action.PACKAGE_FULLY_REMOVED" />
                 <data android:scheme="package" />
             </intent-filter>
         </receiver>

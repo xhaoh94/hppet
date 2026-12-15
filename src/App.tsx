@@ -6,7 +6,7 @@ import { MobileTabBar } from "./components/MobileTabBar";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { applyAccent } from "./lib/accent";
-import { cn, isLinux } from "./lib/utils";
+import { cn, isAndroid, isLinux } from "./lib/utils";
 import { useForegroundInterval } from "./lib/useForegroundInterval";
 import { useSwipeTabs } from "./lib/mobileGestures";
 import { Nodes } from "./pages/Nodes";
@@ -108,8 +108,17 @@ export default function App() {
   }, [ready, checkAppUpdate]);
 
   useForegroundInterval(refreshStatus, 2000);
-  // 从系统安装器返回、或应用重新回到前台时，立即刷新服务组件状态
-  useForegroundInterval(refreshVpnService, 0);
+  // 仅在安装状态变更或从系统界面返回时读取，不用定时器猜安装器何时结束。
+  useForegroundInterval(refreshVpnService, 0, isAndroid && ready);
+  useEffect(() => {
+    if (!isAndroid) return;
+    const onPackageChanged = () => {
+      void refreshVpnService();
+      void refreshStatus();
+    };
+    window.addEventListener("hppet-vpn-package", onPackageChanged);
+    return () => window.removeEventListener("hppet-vpn-package", onPackageChanged);
+  }, [refreshVpnService, refreshStatus]);
 
   // 移动端左右滑动切换底部页签
   useSwipeTabs();

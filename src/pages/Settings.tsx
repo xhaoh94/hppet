@@ -51,8 +51,8 @@ function VpnServiceCard() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-[13.5px] font-medium text-body">
               <span>VPN 服务组件</span>
-              <Badge tone={service.installed ? "ok" : "neutral"}>
-                {service.installed ? "已安装" : "未安装"}
+              <Badge tone={service.error ? "danger" : service.installed ? "ok" : "neutral"}>
+                {service.error ? "不可用" : service.installed ? "已安装" : "未安装"}
               </Badge>
               {service.running && <Badge tone="brand">运行中</Badge>}
             </div>
