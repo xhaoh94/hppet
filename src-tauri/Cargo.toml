@@ -1,6 +1,6 @@
 [package]
 name = "hppet"
-version = "0.1.13"
+version = "0.1.14"
 description = "hppet - EasyTier desktop client"
 authors = ["ylk"]
 edition = "2024"

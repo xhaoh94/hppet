@@ -721,7 +721,7 @@ export function Profiles() {
                   <div className="space-y-2">
                     {draft.peers.map((peer, index) => (
                       <div
-                        key={peer || `empty-${index}`}
+                        key={index}
                         data-sortable-id={peer}
                         data-drop-position={
                           overPeerId === peer
