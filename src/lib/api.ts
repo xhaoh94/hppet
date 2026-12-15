@@ -76,6 +76,8 @@ export interface Settings {
 export interface EngineStatus {
   running: boolean;
   starting: boolean;
+  vpnRecovery?: "waiting" | "restoring" | null;
+  vpnIpv4?: string;
   pid: number | null;
   startedAt: number | null;
   profileId: string | null;
@@ -85,6 +87,7 @@ export interface EngineStatus {
 
 export interface VpnServiceStatus {
   installed: boolean;
+  supportsRecovery?: boolean;
   version: string;
   running: boolean;
   error: string;
@@ -269,6 +272,8 @@ export const api = {
   relaunchAdmin: () => invoke<void>("relaunch_admin"),
   probeExternalCore: () => invoke<ExternalCore>("probe_external_core"),
   exportProfiles: (path: string) => invoke<number>("profiles_export", { path }),
+  exportProxyScript: (script: string, copy: boolean) =>
+    invoke<boolean>("proxy_script_export", { script, copy }),
   importProfiles: (path: string) => invoke<Profile[]>("profiles_import", { path }),
   killExternalCore: (pid: number) => invoke<void>("kill_external_core", { pid }),
   peers: () => invoke<PeerInfo[]>("fetch_peers"),
@@ -278,12 +283,15 @@ export const api = {
   kernels: () => invoke<KernelRelease[]>("kernel_list"),
   downloadKernel: (tag: string, url: string) =>
     invoke<string>("kernel_download", { tag, url }),
+  deleteKernel: (tag: string) => invoke<void>("kernel_delete", { tag }),
   setKernelDir: (dir: string) =>
     invoke<KernelDirResult>("kernel_dir_set", { dir }),
   resetKernelDir: () => invoke<KernelDirResult>("kernel_dir_reset"),
   androidKernels: () => invoke<AndroidKernelRelease[]>("android_kernel_list"),
   installAndroidKernel: (version: string, url: string, sha256: string) =>
     invoke<Settings>("android_kernel_install", { version, url, sha256 }),
+  deleteAndroidKernel: (version: string) =>
+    invoke<Settings>("android_kernel_delete", { version }),
   useAndroidKernel: (version: string) =>
     invoke<Settings>("android_kernel_use", { version }),
   vpnServiceStatus: () => invoke<VpnServiceStatus>("vpn_service_status"),

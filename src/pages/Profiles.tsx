@@ -41,6 +41,7 @@ import { cn, isAndroid, isWindows } from "../lib/utils";
 import { registerBackHandler } from "../lib/mobileGestures";
 import { useSortable } from "../lib/useSortable";
 import { useApp } from "../store/useApp";
+import { ProxyScriptExport } from "../components/ProxyScriptExport";
 
 type BoolKey = {
   [K in keyof Profile]: Profile[K] extends boolean ? K : never;
@@ -135,7 +136,7 @@ export function Profiles() {
   const deleteProfile = useApp((s) => s.deleteProfile);
   const updateSettings = useApp((s) => s.updateSettings);
   const settings = useApp((s) => s.settings);
-  const runningId = useApp((s) => s.status.profileId);
+  const runningId = useApp((s) => s.status.running ? s.status.profileId : null);
   const reorderProfiles = useApp((s) => s.reorderProfiles);
   const notify = useApp((s) => s.notify);
 
@@ -1078,7 +1079,7 @@ export function Profiles() {
                 </div>
               </div>
 
-              <div className="mt-3 flex shrink-0 items-center justify-between gap-2 border-t border-line/70 pt-3">
+              <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2 border-t border-line/70 pt-3">
                 <Button
                   variant="danger"
                   size="sm"
@@ -1094,7 +1095,8 @@ export function Profiles() {
                 >
                   删除
                 </Button>
-                <div className="flex items-center gap-2">
+                {!isNew && <ProxyScriptExport profile={draft} />}
+                <div className="ml-auto flex items-center gap-2">
                   <Button variant="ghost" size="sm" onClick={closeEditor}>
                     取消
                   </Button>

@@ -224,7 +224,13 @@ pub async fn start_android(
         if guard.android_starting {
             return Err("正在连接 VPN，请勿重复操作".into());
         }
-        guard.stop(app, "重新启动内核");
+        let session = crate::vpn::status(app);
+        if !session.recovery.is_empty() {
+            return Err("正在等待恢复原组网，请先取消恢复".into());
+        }
+        if session.running {
+            guard.stop(app, "重新启动内核");
+        }
         guard.android_starting = true;
         guard.profile_id = Some(profile.id.clone());
         guard.started_at = Some(now_ms());
@@ -478,7 +484,7 @@ impl Engine {
 
     #[cfg(target_os = "android")]
     pub fn stop(&mut self, app: &AppHandle, reason: &str) {
-        if self.profile_id.is_some() || crate::vpn::is_running(app) {
+        if self.profile_id.is_some() || crate::vpn::status(app).has_session() {
             if let Err(error) = crate::vpn::stop(app) {
                 push_log(&self.logs, app, format!("[hppet] 停止内置 EasyTier 失败：{error}"));
             } else {
@@ -493,14 +499,29 @@ impl Engine {
     #[cfg(target_os = "android")]
     pub fn status(&mut self, app: &AppHandle) -> EngineStatus {
         // 授权和内核启动期间不在持锁状态下向同一插件队列再次请求状态。
-        let running = !self.android_starting && crate::vpn::is_running(app);
-        if !running && !self.android_starting {
+        let session = if self.android_starting {
+            crate::vpn::StatusResponse::default()
+        } else {
+            crate::vpn::status(app)
+        };
+        if session.has_session() {
+            if !session.profile_id.is_empty() {
+                self.profile_id = Some(session.profile_id);
+            }
+            if !session.running {
+                self.started_at = None;
+            } else if self.started_at.is_none() {
+                self.started_at = Some(now_ms());
+            }
+        } else if !self.android_starting {
             self.profile_id = None;
             self.started_at = None;
         }
         EngineStatus {
-            running,
+            running: session.running,
             starting: self.android_starting,
+            vpn_recovery: (!session.recovery.is_empty()).then_some(session.recovery),
+            vpn_ipv4: session.ipv4,
             pid: None,
             started_at: self.started_at,
             profile_id: self.profile_id.clone(),
@@ -517,7 +538,7 @@ impl Engine {
         #[cfg(target_os = "android")]
         {
             let _ = self;
-            crate::vpn::is_running(app)
+            crate::vpn::status(app).has_session()
         }
         #[cfg(not(target_os = "android"))]
         {

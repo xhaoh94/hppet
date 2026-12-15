@@ -33,6 +33,8 @@
             android:permission="com.ylk.hppet.vpn.permission.BIND_VPN_BRIDGE"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <meta-data android:name="com.ylk.hppet.vpn.AUTO_RECOVERY" android:value="true" />
+
         <!-- 前台连接协议；旧主包仍使用原来的签名授权入口。 -->
         <activity-alias
             android:name=".VpnConnectActivity"

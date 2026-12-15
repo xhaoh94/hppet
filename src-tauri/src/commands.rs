@@ -325,12 +325,9 @@ pub fn settings_save(
     let settings = s.settings.clone();
     drop(s);
 
-    // Android：运行中的 :vpn 服务需要立即知道「服务跟随应用退出」的新值。
     #[cfg(target_os = "android")]
-    {
-        if let Err(error) = crate::vpn::set_follow_app_exit(&app, settings.vpn_follow_app_exit) {
-            eprintln!("[hppet] 同步 VPN 服务设置失败：{error}");
-        }
+    if patch.get("vpnFollowAppExit").is_some() {
+        crate::vpn::set_follow_app_exit(&app, settings.vpn_follow_app_exit)?;
     }
 
     Ok(settings)
@@ -895,6 +892,41 @@ pub fn android_kernel_use(
     Ok(s.settings.clone())
 }
 
+/// 删除桌面端已下载的内核版本目录。
+#[tauri::command]
+pub fn kernel_delete(state: State<'_, AppState>, tag: String) -> Result<(), String> {
+    let s = state.store.lock().map_err(|_| "读取配置失败")?;
+    let dir = s.engines_dir().join(&tag);
+    let core = s.settings.core_path.replace('\\', "/");
+    if core.contains(&format!("/{tag}/")) {
+        return Err("当前正在使用这个内核，先切换到其他版本再删除".into());
+    }
+    if dir.is_dir() {
+        std::fs::remove_dir_all(&dir)
+            .map_err(|e| format!("删除内核失败（内核可能正在运行）：{e}"))?;
+    }
+    s.save_settings();
+    Ok(())
+}
+
+/// 删除 Android 端已下载的内核版本。
+#[tauri::command]
+pub fn android_kernel_delete(
+    state: State<'_, AppState>,
+    version: String,
+) -> Result<Settings, String> {
+    let s = state.store.lock().map_err(|_| "读取配置失败")?;
+    if s.settings.android_kernel_version == version {
+        return Err("当前正在使用这个内核，先切换到其他版本再删除".into());
+    }
+    let dir = s.dir.join("kernels").join(&version);
+    if dir.is_dir() {
+        std::fs::remove_dir_all(&dir).map_err(|e| format!("删除内核失败：{e}"))?;
+    }
+    s.save_settings();
+    Ok(s.settings.clone())
+}
+
 #[tauri::command]
 pub fn android_restart(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     #[cfg(target_os = "android")]
@@ -929,6 +961,31 @@ pub async fn kill_external_core(state: State<'_, AppState>, pid: u32) -> Result<
         *slot = None;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn proxy_script_export(app: AppHandle, script: String, copy: bool) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    {
+        crate::vpn::export_script(&app, script, copy).await
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        if copy {
+            return Err("请使用系统剪贴板复制脚本".into());
+        }
+        let Some(file) = app.dialog().file()
+            .set_title("保存代理扩展脚本")
+            .set_file_name("hppet-easytier.js")
+            .add_filter("JavaScript", &["js"])
+            .blocking_save_file() else {
+            return Ok(false);
+        };
+        let path = file.into_path().map_err(|e| format!("保存路径无效：{e}"))?;
+        std::fs::write(path, script).map_err(|e| format!("写入脚本失败：{e}"))?;
+        Ok(true)
+    }
 }
 
 #[tauri::command]

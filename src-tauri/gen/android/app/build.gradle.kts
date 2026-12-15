@@ -16,6 +16,7 @@ val tauriProperties = Properties().apply {
 
 android {
     compileSdk = 36
+    sourceSets["main"].java.srcDir("../shared/src/main/java")
     namespace = "com.ylk.hppet"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"

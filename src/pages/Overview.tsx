@@ -245,9 +245,10 @@ export function Overview() {
   // 拆分 status 选择器，避免每次 2 秒轮询都让整页重渲染
   const running = useApp((s) => s.status.running);
   const starting = useApp((s) => s.status.starting) && !running;
+  const recovery = useApp((s) => s.status.vpnRecovery);
   const pid = useApp((s) => s.status.pid);
   const startedAt = useApp((s) => s.status.startedAt);
-  const externalActive = !running && !!external?.found;
+  const externalActive = !running && !recovery && !!external?.found;
   const localPeer = peers.find((item) => isLocalPeer(item));
   const kernelMissing = !isAndroid && !settings.corePath;
 
@@ -308,6 +309,10 @@ export function Overview() {
   };
 
   const connect = () => {
+    if (recovery) {
+      void toggleConnection();
+      return;
+    }
     if (!profile) {
       notify("err", "还没有配置，先去「配置」创建一个");
       setTab("profiles");
@@ -378,13 +383,11 @@ export function Overview() {
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <h2 className="text-[19px] font-semibold tracking-tight text-body">
-                {running
-                  ? "已连接到虚拟网络"
-                  : starting
-                    ? "正在连接虚拟网络"
-                    : externalActive
-                      ? "检测到外部内核"
-                      : "当前未连接"}
+                {recovery === "waiting" ? "等待 VPN 释放" :
+                  recovery === "restoring" ? "正在恢复组网" :
+                  running ? "已连接到虚拟网络" :
+                  starting ? "正在连接虚拟网络" :
+                  externalActive ? "检测到外部内核" : "当前未连接"}
               </h2>
               {running && <Badge tone="ok">运行中</Badge>}
               {starting && <Badge tone="brand">连接中</Badge>}
@@ -416,6 +419,7 @@ export function Overview() {
                   <select
                     value={profile?.id ?? ""}
                     onChange={switchProfile}
+                    disabled={!!recovery}
                     title="切换配置"
                     className="h-7 max-w-[200px] cursor-pointer rounded-md border border-line bg-ink/60 px-1.5 text-[12.5px] text-dim outline-none transition-colors hover:border-brand/40"
                   >
@@ -452,7 +456,7 @@ export function Overview() {
                 </div>
               </div>
             )}
-            {!running && !externalActive && (
+            {!running && !recovery && !externalActive && (
               <button
                 onClick={loadExternal}
                 className="hidden text-[12px] text-muted underline-offset-4 transition-colors hover:text-body hover:underline md:inline"
@@ -472,13 +476,13 @@ export function Overview() {
               </Button>
             ) : (
               <Button
-                variant={running ? "danger" : "primary"}
+                variant={running || recovery ? "danger" : "primary"}
                 className="h-10 w-full md:w-auto md:min-w-[112px]"
                 loading={busy || starting}
                 onClick={connect}
                 icon={<Power size={15} />}
               >
-                {running ? "断开连接" : starting ? "连接中" : "连接"}
+                {recovery ? "取消恢复" : running ? "断开连接" : starting ? "连接中" : "连接"}
               </Button>
             )}
           </div>

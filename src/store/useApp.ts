@@ -228,10 +228,12 @@ interface State {
   refreshPeers: () => Promise<void>;
   loadKernels: () => Promise<void>;
   installKernel: (tag: string, url: string) => Promise<void>;
+  deleteKernel: (tag: string) => Promise<void>;
   setKernelDir: (dir: string) => Promise<void>;
   resetKernelDir: () => Promise<void>;
   loadAndroidKernels: () => Promise<void>;
   installAndroidKernel: (version: string, url: string, sha256: string) => Promise<void>;
+  deleteAndroidKernel: (version: string) => Promise<void>;
   useAndroidKernel: (version: string) => Promise<void>;
   refreshVpnService: () => Promise<void>;
   installVpnService: () => Promise<void>;
@@ -332,7 +334,7 @@ export const useApp = create<State>()((set, get) => ({
       const coreReady = isAndroid
         ? boot.settings.androidKernelVersion.length > 0
         : boot.settings.corePath.length > 0;
-      if (boot.settings.autoConnect && autoId && coreReady && !boot.status.running) {
+      if (boot.settings.autoConnect && autoId && coreReady && !boot.status.running && !boot.status.vpnRecovery) {
         void get().refreshStatus();
         void get().startProfile(autoId);
       }
@@ -370,7 +372,7 @@ export const useApp = create<State>()((set, get) => ({
       if (isAndroid && requestId !== statusRefreshId) return;
       runningFalseStreak = status.running ? 0 : runningFalseStreak + 1;
       // 切后台/刚启动时 status 可能瞬时返回未运行，连续两次才认定已停止
-      const confirmedStopped = !status.running && runningFalseStreak >= 2;
+      const confirmedStopped = !status.running && (!!status.vpnRecovery || runningFalseStreak >= 2);
       set((s) => ({
         status: { ...status, logs: s.status.logs },
         peers: status.running || !confirmedStopped ? s.peers : [],
@@ -440,7 +442,7 @@ export const useApp = create<State>()((set, get) => ({
   toggleConnection: async () => {
     const { busy, status, selectedId } = get();
     if (busy) return;
-    if (!status.running) {
+    if (!status.running && !status.vpnRecovery) {
       if (!selectedId) {
         get().notify("err", "请先创建并选择一个配置");
         return;
@@ -450,6 +452,7 @@ export const useApp = create<State>()((set, get) => ({
     set({ busy: true });
     try {
       const next = await api.stop();
+      ++statusRefreshId;
       runningFalseStreak = 0;
       set((s) => ({
         status: { ...next, logs: s.status.logs },
@@ -457,7 +460,7 @@ export const useApp = create<State>()((set, get) => ({
         peersAt: null,
         peersError: null,
       }));
-      get().notify("info", "已断开连接");
+      get().notify("info", status.vpnRecovery ? "已取消恢复" : "已断开连接");
     } catch (err) {
       get().notify("err", String(err));
     } finally {
@@ -467,6 +470,11 @@ export const useApp = create<State>()((set, get) => ({
 
   saveProfile: async (profile) => {
     try {
+      const { status } = get();
+      if (status.vpnRecovery && profile.id === status.profileId) {
+        get().notify("err", "请先取消恢复，再修改该组网配置");
+        return false;
+      }
       const isNew = !profile.id;
       const profiles = await api.saveProfile(profile);
       const nextId = isNew
@@ -622,6 +630,16 @@ export const useApp = create<State>()((set, get) => ({
     }
   },
 
+  deleteKernel: async (tag) => {
+    try {
+      await api.deleteKernel(tag);
+      await get().loadKernels();
+      get().notify("ok", `已删除内核 ${tag}`);
+    } catch (err) {
+      get().notify("err", String(err));
+    }
+  },
+
   setKernelDir: async (dir) => {
     if (get().status.running) {
       get().notify("err", "组网运行中，请先断开连接再更换内核目录");
@@ -675,6 +693,17 @@ export const useApp = create<State>()((set, get) => ({
       get().notify("err", String(err));
     } finally {
       set({ androidKernelsLoading: false });
+    }
+  },
+
+  deleteAndroidKernel: async (version) => {
+    try {
+      const settings = await api.deleteAndroidKernel(version);
+      set({ settings });
+      await get().loadAndroidKernels();
+      get().notify("ok", `已删除内核 ${version}`);
+    } catch (err) {
+      get().notify("err", String(err));
     }
   },
 

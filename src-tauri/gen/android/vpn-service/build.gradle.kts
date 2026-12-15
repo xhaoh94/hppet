@@ -7,6 +7,7 @@ plugins {
 
 android {
     compileSdk = 36
+    sourceSets["main"].java.srcDir("../shared/src/main/java")
     namespace = "com.ylk.hppet.vpn"
 
     defaultConfig {

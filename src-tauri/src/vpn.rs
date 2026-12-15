@@ -53,9 +53,18 @@ struct StartResponse {
 }
 
 #[derive(Deserialize, Default)]
-struct StatusResponse {
-    #[serde(default)]
-    running: bool,
+#[serde(rename_all = "camelCase", default)]
+pub struct StatusResponse {
+    pub running: bool,
+    pub recovery: String,
+    pub profile_id: String,
+    pub ipv4: String,
+}
+
+impl StatusResponse {
+    pub fn has_session(&self) -> bool {
+        self.running || !self.recovery.is_empty()
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -72,16 +81,12 @@ fn plugin(app: &AppHandle) -> Result<tauri::State<'_, VpnHandle<Wry>>, String> {
 pub async fn start(app: &AppHandle, profile: &Profile, kernel_path: Option<&str>) -> Result<(), String> {
     let prepared = prepare(profile)?;
     let handle = plugin(app)?;
-    let follow_app_exit = app
-        .try_state::<crate::commands::AppState>()
-        .and_then(|state| {
-            state
-                .store
-                .lock()
-                .ok()
-                .map(|s| s.settings.vpn_follow_app_exit)
-        })
-        .unwrap_or(false);
+    let (follow_app_exit, version) = {
+        let state = app.state::<crate::commands::AppState>();
+        let store = state.store.lock().map_err(|_| "读取配置失败")?;
+        let settings = &store.settings;
+        (settings.vpn_follow_app_exit, settings.android_kernel_version.clone())
+    };
     let payload = StartPayload {
         instance_name: prepared.instance_name.clone(),
         config: prepared.config,
@@ -94,16 +99,7 @@ pub async fn start(app: &AppHandle, profile: &Profile, kernel_path: Option<&str>
         text: "组网运行中".into(),
         wait_for_ip_ms: 30_000,
         kernel_path: kernel_path.map(|path| path.to_string()),
-        kernel_version: app
-            .try_state::<crate::commands::AppState>()
-            .and_then(|state| {
-                state
-                    .store
-                    .lock()
-                    .ok()
-                    .map(|s| s.settings.android_kernel_version.clone())
-            })
-            .filter(|version| !version.trim().is_empty()),
+        kernel_version: (!version.trim().is_empty()).then_some(version),
         follow_app_exit,
     };
     let response: StartResponse = handle
@@ -137,6 +133,14 @@ pub fn restart(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+pub async fn export_script(app: &AppHandle, script: String, copy: bool) -> Result<bool, String> {
+    let result: Value = plugin(app)?.handle
+        .run_mobile_plugin_async("exportScript", serde_json::json!({ "script": script, "copy": copy }))
+        .await
+        .map_err(|e| format!("导出脚本失败：{e}"))?;
+    Ok(result["ok"].as_bool().unwrap_or(false))
+}
+
 pub fn stop(app: &AppHandle) -> Result<(), String> {
     let handle = plugin(app)?;
     let _: Value = handle
@@ -146,15 +150,14 @@ pub fn stop(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-pub fn is_running(app: &AppHandle) -> bool {
+pub fn status(app: &AppHandle) -> StatusResponse {
     let Ok(handle) = plugin(app) else {
-        return false;
+        return StatusResponse::default();
     };
     handle
         .handle
         .run_mobile_plugin::<StatusResponse>("status", serde_json::json!({}))
-        .map(|r| r.running)
-        .unwrap_or(false)
+        .unwrap_or_default()
 }
 
 pub fn collect_info(app: &AppHandle) -> Result<String, String> {
@@ -166,12 +169,12 @@ pub fn collect_info(app: &AppHandle) -> Result<String, String> {
     Ok(response.info.unwrap_or_else(|| "{}".into()))
 }
 
-/// 把「服务跟随应用退出」设置同步给 :vpn 服务，运行中的服务立即生效。
-pub fn set_follow_app_exit(app: &AppHandle, value: bool) -> Result<(), String> {
+/// 同步当前会话的退出策略，不启动空闲服务。
+pub fn set_follow_app_exit(app: &AppHandle, follow: bool) -> Result<(), String> {
     let handle = plugin(app)?;
     let _: Value = handle
         .handle
-        .run_mobile_plugin("setFollowAppExit", serde_json::json!({ "value": value }))
+        .run_mobile_plugin("setFollowAppExit", serde_json::json!({ "value": follow }))
         .map_err(|e| format!("同步 VPN 服务设置失败：{e}"))?;
     Ok(())
 }

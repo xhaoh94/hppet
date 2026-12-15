@@ -50,6 +50,10 @@ class VpnBridgeService : Service() {
 
     private val binder = object : IVpnService.Stub() {
         override fun start(argsJson: String, followAppExit: Boolean): String {
+            this@VpnBridgeService.vpnStartBlockReason()?.let {
+                clearPending()
+                return errorJson(it)
+            }
             this@VpnBridgeService.followAppExit = followAppExit
             if (VpnService.prepare(this@VpnBridgeService) != null) {
                 pendingStart = PendingStart(argsJson, followAppExit)
@@ -73,6 +77,9 @@ class VpnBridgeService : Service() {
             EasyTierVpnService.instance?.setFollowAppExit(followAppExit)
             Log.i(TAG, "setFollowAppExit=$followAppExit")
         }
+
+        // 兼容已安装测试主包的 Binder 调用。恢复由会话管理，旧开关不再改变行为。
+        override fun setAutoRecover(enabled: Boolean) = Unit
 
         override fun installKernel(fd: ParcelFileDescriptor, version: String): String {
             val safeVersion = version.trim()
@@ -131,7 +138,7 @@ class VpnBridgeService : Service() {
             notifyMainAppUninstalled()
             return super.onUnbind(intent)
         }
-        if (vpn != null && followAppExit && vpn.isRunning()) {
+        if (vpn != null && followAppExit && vpn.hasSession()) {
             Log.i(TAG, "main app gone and followAppExit=true, stopping vpn")
             vpn.stopVpn(deleteInstance = true)
         } else {

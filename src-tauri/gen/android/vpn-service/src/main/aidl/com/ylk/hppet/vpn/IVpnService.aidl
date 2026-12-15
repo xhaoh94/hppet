@@ -10,4 +10,5 @@ interface IVpnService {
     void setFollowAppExit(boolean followAppExit);
     String installKernel(in ParcelFileDescriptor fd, String version);
     void shutdown();
+    void setAutoRecover(boolean enabled);
 }

@@ -23,6 +23,10 @@ class VpnPermissionActivity : Activity() {
         }
         if (savedInstanceState != null && savedInstanceState.getBoolean("awaitingBinding").not()) return
         try {
+            vpnStartBlockReason()?.let {
+                fail(it)
+                return
+            }
             val prepareIntent = VpnService.prepare(this)
             if (prepareIntent != null) {
                 startActivityForResult(prepareIntent, REQ_VPN_PERMISSION)

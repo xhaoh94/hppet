@@ -187,6 +187,10 @@ impl Default for Settings {
 pub struct EngineStatus {
     pub running: bool,
     pub starting: bool,
+    #[cfg(target_os = "android")]
+    pub vpn_recovery: Option<String>,
+    #[cfg(target_os = "android")]
+    pub vpn_ipv4: String,
     pub pid: Option<u32>,
     pub started_at: Option<u64>,
     pub profile_id: Option<String>,

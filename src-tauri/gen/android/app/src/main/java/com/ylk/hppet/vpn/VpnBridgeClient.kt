@@ -37,6 +37,14 @@ internal class VpnBridgeClient(private val context: Context) {
         null
     }
 
+    // 仅报告已安装组件的恢复能力，不因旧组件缺少此能力而阻止正常组网。
+    fun supportsRecovery(): Boolean = try {
+        pm.getApplicationInfo(PACKAGE, PackageManager.GET_META_DATA).metaData
+            ?.getBoolean("com.ylk.hppet.vpn.AUTO_RECOVERY") == true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+
     fun supportsForegroundConnect(): Boolean = try {
         pm.getActivityInfo(CONNECT, 0)
         true

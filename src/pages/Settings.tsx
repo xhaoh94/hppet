@@ -98,6 +98,7 @@ function AndroidKernelCard() {
   const loadKernels = useApp((s) => s.loadAndroidKernels);
   const installKernel = useApp((s) => s.installAndroidKernel);
   const useKernel = useApp((s) => s.useAndroidKernel);
+  const removeKernel = useApp((s) => s.deleteAndroidKernel);
   const [open, setOpen] = useState(false);
   const [channel, setChannel] = useState<"stable" | "preview">("stable");
 
@@ -199,8 +200,6 @@ function AndroidKernelCard() {
                       <span className="font-mono text-[13px] text-body">
                         {kernel.version}
                       </span>
-                      {kernel.channel === "preview" && <Badge tone="warn">预览</Badge>}
-                      {kernel.installed && <Badge tone="ok">已下载</Badge>}
                       {current && <Badge tone="brand">当前</Badge>}
                     </div>
                     <div className="mt-0.5 text-[11.5px] text-muted">
@@ -254,6 +253,23 @@ function AndroidKernelCard() {
                       >
                         重新下载
                       </Button>
+                    )}
+                    {kernel.installed && !current && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        title={`删除 ${kernel.version}`}
+                        icon={<Trash2 size={13} />}
+                        onClick={() => {
+                          if (
+                            !window.confirm(
+                              `删除内核 ${kernel.version}？之后可以重新下载`,
+                            )
+                          )
+                            return;
+                          void removeKernel(kernel.version);
+                        }}
+                      />
                     )}
                   </div>
                 </div>
@@ -390,6 +406,7 @@ export function Settings() {
   const loadKernels = useApp((s) => s.loadKernels);
   const downloading = useApp((s) => s.downloading);
   const installKernel = useApp((s) => s.installKernel);
+  const deleteKernel = useApp((s) => s.deleteKernel);
   const setKernelDir = useApp((s) => s.setKernelDir);
   const resetKernelDir = useApp((s) => s.resetKernelDir);
   const notify = useApp((s) => s.notify);
@@ -658,6 +675,23 @@ export function Settings() {
                       >
                         {kernel.installed ? "重新下载" : "下载"}
                       </Button>
+                    )}
+                    {kernel.installed && !current && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        title={`删除 ${kernel.tag}`}
+                        icon={<Trash2 size={13} />}
+                        onClick={() => {
+                          if (
+                            !window.confirm(
+                              `删除内核 ${kernel.tag}？之后可以重新下载`,
+                            )
+                          )
+                            return;
+                          void deleteKernel(kernel.tag);
+                        }}
+                      />
                     )}
                   </div>
                 </div>

@@ -112,12 +112,19 @@ export default function App() {
   useForegroundInterval(refreshVpnService, 0, isAndroid && ready);
   useEffect(() => {
     if (!isAndroid) return;
-    const onPackageChanged = () => {
+    const onPackageChanged = (event: Event) => {
+      if (event instanceof CustomEvent && event.type === "hppet-vpn-state" && event.detail === true) {
+        useApp.getState().notify("err", "自动恢复未完成，请确认 VPN 已释放并手动重新连接");
+      }
       void refreshVpnService();
       void refreshStatus();
     };
     window.addEventListener("hppet-vpn-package", onPackageChanged);
-    return () => window.removeEventListener("hppet-vpn-package", onPackageChanged);
+    window.addEventListener("hppet-vpn-state", onPackageChanged);
+    return () => {
+      window.removeEventListener("hppet-vpn-package", onPackageChanged);
+      window.removeEventListener("hppet-vpn-state", onPackageChanged);
+    };
   }, [refreshVpnService, refreshStatus]);
 
   // 移动端左右滑动切换底部页签

@@ -2,11 +2,15 @@ package com.ylk.hppet.vpn
 
 import android.app.Activity
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Bundle
 import android.os.DeadObjectException
@@ -14,6 +18,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.PersistableBundle
 import android.os.Process
 import android.util.Log
 import android.webkit.WebView
@@ -53,6 +58,12 @@ class StartVpnArgs {
 }
 
 @InvokeArg
+class ExportScriptArgs {
+    lateinit var script: String
+    var copy: Boolean = false
+}
+
+@InvokeArg
 class FollowAppExitArgs {
     var value: Boolean = false
 }
@@ -83,11 +94,13 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     // 空闲服务包可能已被系统冻结。继续同步查询会触发 Android 的
     // “Sync transaction while frozen” 杀进程。接管时读一次，启动成功再恢复读取。
     private var checkRunning = true
+    private var recovering = false
     private fun readStatus(): JSONObject? {
         if (!checkRunning) return null
         val remote = bridge.current() ?: return null
         val status = JSONObject(remote.status())
-        checkRunning = status.optBoolean("running")
+        recovering = status.optString("recovery").isNotEmpty()
+        checkRunning = status.optBoolean("running") || recovering
         return status
     }
 
@@ -98,6 +111,12 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         pendingConnect = null
     }
     private var webView: WebView? = null
+    private val stateChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val failed = intent.getBooleanExtra("recoveryFailed", false)
+            webView?.evaluateJavascript("window.dispatchEvent(new CustomEvent('hppet-vpn-state',{detail:$failed}))", null)
+        }
+    }
     private val packages = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.data?.schemeSpecificPart != SERVICE_PACKAGE) return
@@ -118,6 +137,9 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
             addDataScheme("package")
         }
         ContextCompat.registerReceiver(activity, packages, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(activity, stateChanges,
+            IntentFilter("com.ylk.hppet.vpn.action.STATE_CHANGED"),
+            "com.ylk.hppet.vpn.permission.BIND_VPN_BRIDGE", null, ContextCompat.RECEIVER_EXPORTED)
         worker.execute {
             runCatching { bridge.restore() }.onFailure { Log.w(TAG, "restore VPN bridge failed", it) }
         }
@@ -129,6 +151,7 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun onDestroy(activity: AppCompatActivity) {
         activity.unregisterReceiver(packages)
+        activity.unregisterReceiver(stateChanges)
         webView = null
         ui.removeCallbacks(connectTimeout)
         pendingConnect?.reject("应用已关闭，已取消 VPN 连接")
@@ -162,6 +185,11 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun start(invoke: Invoke) {
         runAsync(invoke) {
+            // 旧版服务组件也可能直接 prepare，进入任一连接协议前先拦截。
+            activity.vpnStartBlockReason()?.let {
+                rejectOnUi(invoke, it)
+                return@runAsync
+            }
             val args = invoke.parseArgs(StartVpnArgs::class.java)
             check(args.kernelPath?.let { File(it).isFile } == true) { "请先在设置中下载并选择 Android 内核" }
             bridge.validate(bridge.installed())
@@ -226,6 +254,8 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
             put("title", args.title)
             put("text", args.text)
             put("waitForIpMs", args.waitForIpMs)
+            // 兼容已安装的早期测试组件；新版组件在建立 TUN 后自行启用恢复。
+            put("autoRecover", true)
         }
 
         val kernelPath = args.kernelPath
@@ -247,6 +277,11 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         }
         payload.put("kernelPath", installedKernel)
 
+        // 授权、绑定和内核传输期间，其他应用也可能刚刚建立 VPN。
+        activity.vpnStartBlockReason()?.let {
+            rejectOnUi(invoke, it)
+            return
+        }
         val raw = binder.start(payload.toString(), args.followAppExit)
         val response = JSONObject(raw)
         if (response.optBoolean("needPermission")) {
@@ -259,6 +294,7 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
             throw IllegalStateException(response.optString("error", "安卓 VPN 启动失败"))
         }
 
+        recovering = false
         checkRunning = true
         val result = JSObject()
         result.put("ok", true)
@@ -294,9 +330,46 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun stop(invoke: Invoke) {
         runAsync(invoke) {
-            checkNotNull(bridge.current()) { "VPN 服务组件已断开，无法确认停止结果" }.stop()
-            checkRunning = false
+            val remote = checkNotNull(bridge.current()) { "VPN 服务组件已断开，无法确认停止结果" }
+            // 切换配置是 stop 后立即 start。关闭 TUN 后系统仍会短暂报告旧网络，
+            // 在工作线程等该网络的 onLost；无论是否收到，下一次启动仍须重新检查。
+            // 取消等待时系统 VPN 属于其他应用，不应等待它断开。
+            val release = runCatching { if (recovering) null else watchVpnRelease() }
+                .onFailure { Log.w(TAG, "Cannot watch VPN release", it) }.getOrNull()
+            try {
+                remote.stop()
+                checkRunning = false
+                recovering = false
+                release?.await()
+            } finally {
+                release?.close()
+            }
             resolveOnUi(invoke, JSObject().put("ok", true))
+        }
+    }
+
+    private fun watchVpnRelease(): VpnRelease? {
+        val manager = activity.getSystemService(ConnectivityManager::class.java) ?: return null
+        val network = manager.vpnNetwork() ?: return null
+        return VpnRelease(manager, network).also { manager.registerNetworkCallback(vpnNetworkRequest(), it) }
+    }
+
+    private class VpnRelease(
+        private val manager: ConnectivityManager,
+        private val network: Network,
+    ) : ConnectivityManager.NetworkCallback() {
+        private val lost = CountDownLatch(1)
+
+        override fun onLost(network: Network) {
+            if (network == this.network) lost.countDown()
+        }
+
+        fun await() {
+            if (manager.getNetworkCapabilities(network) != null) lost.await(1, TimeUnit.SECONDS)
+        }
+
+        fun close() {
+            runCatching { manager.unregisterNetworkCallback(this) }
         }
     }
 
@@ -304,8 +377,14 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
     fun status(invoke: Invoke) {
         runAsync(invoke) {
             // 常规状态刷新绝不创建、等待或重置绑定。
-            val running = readStatus()?.optBoolean("running") ?: false
-            resolveOnUi(invoke, JSObject().put("running", running))
+            val state = readStatus()
+            val result = JSObject().apply {
+                put("running", state?.optBoolean("running") == true)
+                put("recovery", state?.optString("recovery").orEmpty())
+                put("ipv4", state?.optString("ipv4").orEmpty())
+                put("profileId", state?.optString("instanceName")?.removePrefix("hppet-").orEmpty())
+            }
+            resolveOnUi(invoke, result)
         }
     }
 
@@ -327,6 +406,46 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
         }
         runAsync(invoke) {
             if (checkRunning) bridge.current()?.setFollowAppExit(args.value)
+            resolveOnUi(invoke, JSObject().put("ok", true))
+        }
+    }
+
+    // 不把密钥放入 Intent、文件名或日志；由系统文件选择器授予单个目标文件的写权限。
+    @Command
+    fun exportScript(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(ExportScriptArgs::class.java)
+            if (args.copy) {
+                val clip = ClipData.newPlainText("hppet 代理扩展脚本", args.script)
+                clip.description.extras = PersistableBundle().apply {
+                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                }
+                checkNotNull(activity.getSystemService(ClipboardManager::class.java)).setPrimaryClip(clip)
+                invoke.resolve(JSObject().put("ok", true))
+                return
+            }
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/javascript"
+                putExtra(Intent.EXTRA_TITLE, "hppet-easytier.js")
+            }
+            startActivityForResult(invoke, intent, "onScriptDestination")
+        } catch (e: Exception) {
+            invoke.reject("无法复制脚本或打开文件选择器：" + e.javaClass.simpleName)
+        }
+    }
+
+    @ActivityCallback
+    fun onScriptDestination(invoke: Invoke, result: ActivityResult) {
+        val uri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || uri == null) {
+            invoke.resolve(JSObject().put("ok", false))
+            return
+        }
+        runAsync(invoke) {
+            val args = invoke.parseArgs(ExportScriptArgs::class.java)
+            val output = activity.contentResolver.openOutputStream(uri, "wt") ?: error("无法打开目标文件")
+            output.bufferedWriter(Charsets.UTF_8).use { it.write(args.script) }
             resolveOnUi(invoke, JSObject().put("ok", true))
         }
     }
@@ -395,6 +514,7 @@ class VpnPlugin(private val activity: Activity) : Plugin(activity) {
             val result = JSObject()
             val info = bridge.installed()
             result.put("installed", info != null)
+            result.put("supportsRecovery", info != null && bridge.supportsRecovery())
             result.put("version", info?.versionName.orEmpty())
             var running = false
             var error = ""
