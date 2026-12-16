@@ -173,8 +173,8 @@ pub(crate) enum PeerTableAction {
 #[derive(Clone, Default)]
 struct PeerCardDrag {
     key: String,
-    x: f32,
-    offset: f32,
+    offset_x: f32,
+    offset_y: f32,
     w: f32,
     h: f32,
 }
@@ -563,10 +563,10 @@ pub(crate) fn peer_table(
                                 .pointer()
                                 .is_some_and(|(px, py)| rect.contains(px, py)));
                     if pressed_here && drag_state.key.is_empty() {
-                        if let Some((_, pointer_y)) = ui.pointer() {
+                        if let Some((pointer_x, pointer_y)) = ui.pointer() {
                             drag_start = Some((
                                 key.clone(),
-                                rect.x,
+                                pointer_x - rect.x,
                                 pointer_y - rect.y,
                                 rect.w,
                                 rect.h,
@@ -575,12 +575,12 @@ pub(crate) fn peer_table(
                     }
                     rects.push((key.clone(), rect));
                 }
-                if let Some((key, x, offset, w, h)) = drag_start.take() {
+                if let Some((key, offset_x, offset_y, w, h)) = drag_start.take() {
                     if drag_state.key.is_empty() {
                         drag_state = PeerCardDrag {
                             key,
-                            x,
-                            offset,
+                            offset_x,
+                            offset_y,
                             w,
                             h,
                         };
@@ -623,7 +623,7 @@ pub(crate) fn peer_table(
                 *state = drag_state.clone();
             });
             if !drag_state.key.is_empty()
-                && let Some((_, pointer_y)) = ui.pointer()
+                && let Some((pointer_x, pointer_y)) = ui.pointer()
                 && let Some(peer) = sorted
                     .iter()
                     .find(|peer| peer_addr_key(peer) == drag_state.key)
@@ -637,7 +637,10 @@ pub(crate) fn peer_table(
                 };
                 let shadow = t.shadow.alpha(0.22);
                 let mut float_actions: Vec<PeerTableAction> = Vec::new();
-                ui.overlay(Place::At(drag_state.x, pointer_y - drag_state.offset))
+                ui.overlay(Place::At(
+                    pointer_x - drag_state.offset_x,
+                    pointer_y - drag_state.offset_y,
+                ))
                     .children(|ui| {
                         ui.container(
                             Style::column()
