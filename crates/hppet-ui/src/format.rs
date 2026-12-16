@@ -43,6 +43,18 @@ pub fn format_duration(started_at: Option<u64>, now: u64) -> String {
     }
 }
 
+/// 运行时长 `hh:mm:ss`；没有起点时 `--:--:--`。
+pub fn format_duration_hms(started_at: Option<u64>, now: u64) -> String {
+    let Some(started_at) = started_at.filter(|value| *value > 0) else {
+        return "--:--:--".into();
+    };
+    let seconds = now.saturating_sub(started_at) / 1000;
+    let h = seconds / 3600;
+    let m = (seconds % 3600) / 60;
+    let s = seconds % 60;
+    format!("{h:02}:{m:02}:{s:02}")
+}
+
 /// ISO 8601 日期 → `YYYY-MM-DD`；无法解析时原样返回。
 pub fn format_date(value: &str) -> String {
     let value = value.trim();

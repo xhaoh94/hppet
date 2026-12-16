@@ -7,7 +7,7 @@ use hppet_core::models::PeerInfo;
 use serde_json::json;
 
 use crate::app::{HppetApp, Tab, ToastTone};
-use crate::format::{format_duration, now_ms};
+use crate::format::{format_duration, format_duration_hms, now_ms};
 use crate::pages::peer_table::{
     self, PeerTableAction, PeerTableView, DEFAULT_PEER_COLUMNS, is_local_peer,
 };
@@ -317,213 +317,162 @@ impl HppetApp {
                         }
                     });
                 } else {
-                    // 桌面：图标 + 标题与配置 + 右侧操作
-                    ui.row()
-                        .w_fill()
-                        .gap(20)
-                        .items_center()
-                        .flex_wrap()
-                        .children(|ui| {
-                            let t = ui.theme();
-                            let (ring_color, ring_bg, icon_color) = if running {
-                                (t.success.alpha(0.4), t.success.alpha(0.1), t.success)
-                            } else if starting {
-                                (t.accent.alpha(0.4), t.accent.alpha(0.1), t.accent)
-                            } else if external_active {
-                                (t.warning.alpha(0.4), t.warning.alpha(0.1), t.warning)
+                    // 桌面：左侧大开关与运行状态，右侧标题、指标与配置选择
+                    let t = ui.theme();
+                    let title = match vpn_recovery.as_deref() {
+                        Some("waiting") => "等待 VPN 释放".to_string(),
+                        Some(_) => "正在恢复组网".to_string(),
+                        None if external_active => "检测到外部内核".to_string(),
+                        None if running => match profile {
+                            Some(item) if !item.network_name.is_empty() => {
+                                format!("网络 {}", item.network_name)
+                            }
+                            Some(item) if !item.name.is_empty() => item.name.clone(),
+                            _ => "已连接到虚拟网络".to_string(),
+                        },
+                        None if starting => "正在连接虚拟网络".to_string(),
+                        None => "当前未连接".to_string(),
+                    };
+                    let state_text = if running {
+                        "运行中"
+                    } else if starting {
+                        "连接中"
+                    } else if vpn_recovery.is_some() {
+                        "恢复中"
+                    } else if external_active {
+                        "外部内核"
+                    } else {
+                        "未运行"
+                    };
+                    let state_color = if running {
+                        t.success
+                    } else if starting {
+                        t.accent
+                    } else if external_active || vpn_recovery.is_some() {
+                        t.warning
+                    } else {
+                        t.muted_foreground
+                    };
+                    let ip_text = local_peer
+                        .map(|peer| peer.ipv4.clone())
+                        .filter(|ip| !ip.is_empty())
+                        .or_else(|| {
+                            profile.map(|item| {
+                                if item.use_dhcp {
+                                    "DHCP".to_string()
+                                } else if item.ipv4.is_empty() {
+                                    "—".to_string()
+                                } else {
+                                    item.ipv4.clone()
+                                }
+                            })
+                        })
+                        .unwrap_or_else(|| "—".to_string());
+                    let hostname_text = profile
+                        .map(|item| {
+                            let trimmed = item.hostname.trim();
+                            if trimmed.is_empty() {
+                                "自动".to_string()
                             } else {
-                                (t.border, t.muted, t.muted_foreground)
-                            };
-                            ui.container(
-                                Style::column()
-                                    .w(64)
-                                    .h(64)
-                                    .rounded(32)
-                                    .items_center()
-                                    .justify_center()
-                                    .border(1, ring_color)
-                                    .bg(ring_bg),
-                            )
-                            .children(|ui| {
-                                ui.icon(IconName::Power).size(28.0).text_color(icon_color);
-                            });
+                                trimmed.to_string()
+                            }
+                        })
+                        .unwrap_or_else(|| "—".to_string());
+                    let white = Color::hex(0xffffff);
 
-                            ui.column().min_w(0).w_fill().gap(6).children(|ui| {
-                                ui.row().gap(8).items_center().children(|ui| {
-                                    let t = ui.theme();
-                                    ui.text(title)
-                                        .text_size(19.0)
-                                        .font_semibold()
-                                        .text_color(t.foreground);
-                                    if running {
-                                        widgets::badge(ui, "运行中", BadgeTone::Ok);
-                                    }
-                                    if starting {
-                                        widgets::badge(ui, "连接中", BadgeTone::Brand);
-                                    }
-                                    if external_active {
-                                        widgets::badge(ui, "非本程序启动", BadgeTone::Warn);
+                    ui.row().w_fill().gap(20).items_center().children(|ui| {
+                        // 左列：大开关、分隔线、运行状态与时长
+                        ui.column().gap(10).items_center().children(|ui| {
+                            let t = ui.theme();
+                            let on = running || starting;
+                            let pill = if on {
+                                t.success
+                            } else if external_active {
+                                t.warning.alpha(0.85)
+                            } else {
+                                t.muted
+                            };
+                            let (_, switch) = ui
+                                .container(
+                                    Style::row()
+                                        .w(80)
+                                        .h(42)
+                                        .rounded(21)
+                                        .px(6)
+                                        .items_center()
+                                        .justify_between()
+                                        .bg(pill),
+                                )
+                                .children_with_response(|ui| {
+                                    let knob = Style::row()
+                                        .w(30)
+                                        .h(30)
+                                        .rounded(15)
+                                        .bg(t.surface)
+                                        .items_center()
+                                        .justify_center();
+                                    if on {
+                                        ui.icon(IconName::Power)
+                                            .size(17.0)
+                                            .text_color(white);
+                                        ui.spacer();
+                                        ui.container(knob).children(|_| {});
+                                    } else {
+                                        ui.container(knob).children(|_| {});
+                                        ui.spacer();
+                                        ui.icon(IconName::Power)
+                                            .size(17.0)
+                                            .text_color(t.muted_foreground);
                                     }
                                 });
-
-                                if external_active {
-                                    if let Some(ext) = external {
-                                        ui.row()
-                                            .w_fill()
-                                            .gap(12)
-                                            .items_center()
-                                            .flex_wrap()
-                                            .children(|ui| {
-                                                let t = ui.theme();
-                                                let network = if ext.network_name.is_empty() {
-                                                    "网络名未知".to_string()
-                                                } else {
-                                                    format!("网络 {}", ext.network_name)
-                                                };
-                                                ui.text(network)
-                                                    .text_size(13.0)
-                                                    .text_color(dim_color(&t));
-                                                ui.container(
-                                                    Style::row().w(1).h(12).bg(t.border),
-                                                );
-                                                ui.text(format_args!("PID {}", ext.pid))
-                                                    .text_size(13.0)
-                                                    .text_color(t.muted_foreground);
-                                            });
-                                    }
-                                } else {
-                                    ui.row()
-                                        .w_fill()
-                                        .gap(12)
-                                        .items_center()
-                                        .flex_wrap()
-                                        .children(|ui| {
-                                            let t = ui.theme();
-                                            if profiles.len() > 1 {
-                                                let mut selected = profile
-                                                    .map(|item| item.id.clone())
-                                                    .unwrap_or_default();
-                                                let mut options: Vec<(String, String)> =
-                                                    Vec::new();
-                                                if profile.is_none() {
-                                                    options.push((
-                                                        String::new(),
-                                                        "无配置".to_string(),
-                                                    ));
-                                                }
-                                                for item in profiles {
-                                                    let label = if !item.name.is_empty() {
-                                                        item.name.clone()
-                                                    } else if !item
-                                                        .network_name
-                                                        .is_empty()
-                                                    {
-                                                        item.network_name.clone()
-                                                    } else {
-                                                        "未命名配置".to_string()
-                                                    };
-                                                    options.push((item.id.clone(), label));
-                                                }
-                                                if ui
-                                                    .select(&mut selected, &options)
-                                                    .small()
-                                                    .w(190)
-                                                    .disabled(vpn_recovery.is_some())
-                                                    .tooltip("切换配置")
-                                                    .changed()
-                                                {
-                                                    if let Some(target) = profiles
-                                                        .iter()
-                                                        .find(|item| item.id == selected)
-                                                    {
-                                                        let same = profile
-                                                            .map(|item| item.id == target.id)
-                                                            .unwrap_or(false);
-                                                        if !same {
-                                                            if running {
-                                                                let label =
-                                                                    if !target.name.is_empty() {
-                                                                        target.name.clone()
-                                                                    } else if !target
-                                                                        .network_name
-                                                                        .is_empty()
-                                                                    {
-                                                                        target
-                                                                            .network_name
-                                                                            .clone()
-                                                                    } else {
-                                                                        "未命名配置".to_string()
-                                                                    };
-                                                                pending_switch =
-                                                                    Some(SwitchConfirm {
-                                                                        profile_id: target
-                                                                            .id
-                                                                            .clone(),
-                                                                        label,
-                                                                    });
-                                                            } else {
-                                                                select_profile =
-                                                                    Some(target.id.clone());
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            } else {
-                                                let name = profile
-                                                    .map(|item| {
-                                                        if item.name.is_empty() {
-                                                            "无配置".to_string()
-                                                        } else {
-                                                            item.name.clone()
-                                                        }
-                                                    })
-                                                    .unwrap_or_else(|| "无配置".to_string());
-                                                ui.text(name)
-                                                    .text_size(13.0)
-                                                    .text_color(dim_color(&t));
-                                            }
-                                            if let Some(item) = profile {
-                                                if !item.network_name.is_empty() {
-                                                    ui.container(
-                                                        Style::row().w(1).h(12).bg(t.border),
-                                                    );
-                                                    ui.text(format_args!(
-                                                        "网络 {}",
-                                                        item.network_name
-                                                    ))
-                                                    .text_size(13.0)
-                                                    .text_color(t.muted_foreground);
-                                                }
-                                                ui.container(
-                                                    Style::row().w(1).h(12).bg(t.border),
-                                                );
-                                                let ip = if item.use_dhcp {
-                                                    "DHCP 自动分配".to_string()
-                                                } else if item.ipv4.is_empty() {
-                                                    "未设置 IP".to_string()
-                                                } else {
-                                                    item.ipv4.clone()
-                                                };
-                                                ui.text(ip)
-                                                    .text_size(13.0)
-                                                    .text_color(t.muted_foreground);
-                                            }
-                                        });
-                                }
+                            ui.grab(&switch);
+                            if switch.clicked() && !busy {
+                                connect_clicked = true;
+                            }
+                            ui.container(Style::row().w(60).h(1).bg(t.border.alpha(0.7)));
+                            ui.row().gap(6).items_center().children(|ui| {
+                                ui.container(
+                                    Style::row().w(6).h(6).rounded(3).bg(state_color),
+                                );
+                                ui.text(state_text)
+                                    .text_size(12.5)
+                                    .text_color(state_color);
                             });
+                            ui.row().gap(6).items_center().children(|ui| {
+                                let t = ui.theme();
+                                ui.icon(IconName::Clock)
+                                    .size(12.0)
+                                    .text_color(t.muted_foreground);
+                                let duration = if running {
+                                    format_duration_hms(status.started_at, now_ms())
+                                } else {
+                                    "--:--:--".to_string()
+                                };
+                                ui.text(duration)
+                                    .mono()
+                                    .text_size(12.0)
+                                    .text_color(dim_color(&t));
+                            });
+                        });
 
-                            ui.row().gap(12).items_center().children(|ui| {
+                        // 右侧：标题、指标与配置选择
+                        ui.column().w_fill().min_w(0).gap(12).children(|ui| {
+                            ui.row().w_fill().gap(10).items_center().children(|ui| {
+                                let t = ui.theme();
+                                ui.text(title)
+                                    .text_size(22.0)
+                                    .font_semibold()
+                                    .text_color(t.foreground);
                                 if running {
-                                    ui.column().gap(2).items_end().children(|ui| {
-                                        let t = ui.theme();
-                                        ui.text("已运行")
-                                            .text_size(11.5)
-                                            .text_color(t.muted_foreground);
-                                        ui.text(format_duration(status.started_at, now_ms()))
-                                            .text_size(13.5)
-                                            .text_color(dim_color(&t));
-                                    });
+                                    widgets::badge(ui, "已连接", BadgeTone::Ok);
+                                } else if starting {
+                                    widgets::badge(ui, "连接中", BadgeTone::Brand);
+                                } else if external_active {
+                                    widgets::badge(ui, "非本程序启动", BadgeTone::Warn);
+                                } else if vpn_recovery.is_some() {
+                                    widgets::badge(ui, "恢复中", BadgeTone::Warn);
                                 }
+                                ui.spacer();
                                 if !running && vpn_recovery.is_none() && !external_active {
                                     if ui
                                         .button("检测已有内核")
@@ -535,39 +484,111 @@ impl HppetApp {
                                         detect_clicked = true;
                                     }
                                 }
-                                if external_active {
-                                    if widgets::button(ui, "结束外部内核", ButtonKind::Danger)
-                                        .icon(IconName::Power)
-                                        .clicked()
-                                    {
-                                        kill_clicked = true;
+                            });
+                            ui.row()
+                                .w_fill()
+                                .gap(14)
+                                .items_center()
+                                .flex_wrap()
+                                .children(|ui| {
+                                    let t = ui.theme();
+                                    ui.row().gap(6).items_center().children(|ui| {
+                                        let t = ui.theme();
+                                        ui.icon(IconName::Users)
+                                            .size(12.0)
+                                            .text_color(t.muted_foreground.alpha(0.8));
+                                        ui.text(format_args!("节点：{} 个", peers.len()))
+                                            .text_size(12.5)
+                                            .text_color(dim_color(&t));
+                                    });
+                                    ui.container(Style::row().w(1).h(12).bg(t.border));
+                                    ui.row().gap(6).items_center().children(|ui| {
+                                        let t = ui.theme();
+                                        ui.icon(IconName::Globe)
+                                            .size(12.0)
+                                            .text_color(t.muted_foreground.alpha(0.8));
+                                        ui.text(format_args!("IP：{ip_text}"))
+                                            .text_size(12.5)
+                                            .text_color(dim_color(&t));
+                                    });
+                                    ui.container(Style::row().w(1).h(12).bg(t.border));
+                                    ui.row().gap(6).items_center().children(|ui| {
+                                        let t = ui.theme();
+                                        ui.icon(IconName::Server)
+                                            .size(12.0)
+                                            .text_color(t.muted_foreground.alpha(0.8));
+                                        ui.text(format_args!("主机名：{hostname_text}"))
+                                            .text_size(12.5)
+                                            .text_color(dim_color(&t));
+                                    });
+                                    if external_active {
+                                        if let Some(ext) = external {
+                                            ui.container(
+                                                Style::row().w(1).h(12).bg(t.border),
+                                            );
+                                            ui.text(format_args!("外部进程 PID {}", ext.pid))
+                                                .text_size(12.0)
+                                                .text_color(t.muted_foreground);
+                                        }
                                     }
+                                });
+                            // 第三行：配置选择
+                            let mut selected =
+                                profile.map(|item| item.id.clone()).unwrap_or_default();
+                            let mut options: Vec<(String, String)> = Vec::new();
+                            if profile.is_none() {
+                                options.push((String::new(), "无配置".to_string()));
+                            }
+                            for item in profiles {
+                                let mut label = if !item.name.is_empty() {
+                                    item.name.clone()
+                                } else if !item.network_name.is_empty() {
+                                    item.network_name.clone()
                                 } else {
-                                    let label = if vpn_recovery.is_some() {
-                                        "取消恢复"
-                                    } else if running {
-                                        "断开连接"
-                                    } else if starting {
-                                        "连接中"
-                                    } else {
-                                        "连接"
-                                    };
-                                    let kind = if running || vpn_recovery.is_some() {
-                                        ButtonKind::Danger
-                                    } else {
-                                        ButtonKind::Primary
-                                    };
-                                    if widgets::button(ui, label, kind)
-                                        .icon(IconName::Power)
-                                        .loading(busy || starting)
-                                        .disabled(busy || starting)
-                                        .clicked()
+                                    "未命名配置".to_string()
+                                };
+                                if !item.name.is_empty() && !item.network_name.is_empty() {
+                                    label = format!("{label} · {}", item.network_name);
+                                }
+                                options.push((item.id.clone(), label));
+                            }
+                            ui.row().gap(8).items_center().children(|ui| {
+                                if ui
+                                    .select(&mut selected, &options)
+                                    .small()
+                                    .w(240)
+                                    .disabled(vpn_recovery.is_some())
+                                    .tooltip("切换配置")
+                                    .changed()
+                                {
+                                    if let Some(target) =
+                                        profiles.iter().find(|item| item.id == selected)
                                     {
-                                        connect_clicked = true;
+                                        let same = profile
+                                            .map(|item| item.id == target.id)
+                                            .unwrap_or(false);
+                                        if !same {
+                                            if running {
+                                                let label = if !target.name.is_empty() {
+                                                    target.name.clone()
+                                                } else if !target.network_name.is_empty() {
+                                                    target.network_name.clone()
+                                                } else {
+                                                    "未命名配置".to_string()
+                                                };
+                                                pending_switch = Some(SwitchConfirm {
+                                                    profile_id: target.id.clone(),
+                                                    label,
+                                                });
+                                            } else {
+                                                select_profile = Some(target.id.clone());
+                                            }
+                                        }
                                     }
                                 }
                             });
                         });
+                    });
                 }
             });
 
