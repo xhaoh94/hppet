@@ -659,6 +659,15 @@ impl HppetApp {
     }
 }
 
+impl HppetApp {
+    /// 退出前主动停掉内核，不依赖 Drop 的时机。
+    fn stop_engine(&mut self, reason: &str) {
+        if let Ok(mut engine) = self.core.engine.lock() {
+            engine.stop(reason);
+        }
+    }
+}
+
 impl Drop for HppetApp {
     fn drop(&mut self) {
         if let Ok(mut engine) = self.core.engine.lock() {
@@ -791,7 +800,10 @@ impl App for HppetApp {
                         self.show_main(app);
                         reopening = true;
                     }
-                    TrayAction::Quit => app.quit(),
+                    TrayAction::Quit => {
+                        self.stop_engine("从托盘退出");
+                        app.quit();
+                    }
                 }
             }
         }
@@ -847,6 +859,7 @@ impl App for HppetApp {
                 return false;
             }
         }
+        self.stop_engine("关闭窗口");
         let _ = window;
         true
     }
