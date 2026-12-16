@@ -408,7 +408,19 @@ impl HppetApp {
                                     widgets::badge(ui, "恢复中", BadgeTone::Warn);
                                 }
                                 ui.spacer();
-                                if !running && vpn_recovery.is_none() && !external_active {
+                                if external_active {
+                                    if widgets::button(
+                                        ui,
+                                        "中断外部内核",
+                                        ButtonKind::Ghost,
+                                    )
+                                    .icon(IconName::Power)
+                                    .small()
+                                    .clicked()
+                                    {
+                                        kill_clicked = true;
+                                    }
+                                } else if !running && vpn_recovery.is_none() {
                                     if ui
                                         .button("检测已有内核")
                                         .link()
