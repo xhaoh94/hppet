@@ -1,0 +1,75 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+
+    <permission
+        android:name="com.ylk.hppet.vpn.permission.BIND_VPN_BRIDGE"
+        android:protectionLevel="signature" />
+
+    <uses-permission android:name="com.ylk.hppet.vpn.permission.BIND_VPN_BRIDGE" />
+
+    <!-- Android 11+ 包可见性：服务包需要查询主包是否仍安装 -->
+    <queries>
+        <package android:name="com.ylk.hppet" />
+    </queries>
+
+    <application
+        android:name=".VpnComponentApplication"
+        android:allowBackup="false"
+        android:label="hppet VPN 服务"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.DeviceDefault">
+
+        <activity
+            android:name=".VpnPermissionActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:permission="com.ylk.hppet.vpn.permission.BIND_VPN_BRIDGE"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <meta-data android:name="com.ylk.hppet.vpn.AUTO_RECOVERY" android:value="true" />
+
+        <!-- 前台连接协议；旧主包仍使用原来的签名授权入口。 -->
+        <activity-alias
+            android:name=".VpnConnectActivity"
+            android:targetActivity=".VpnPermissionActivity"
+            android:exported="true"
+            android:permission="com.ylk.hppet.permission.CONNECT_VPN" />
+
+        <service
+            android:name=".VpnBridgeService"
+            android:exported="true"
+            android:permission="com.ylk.hppet.vpn.permission.BIND_VPN_BRIDGE" />
+
+        <service
+            android:name=".EasyTierVpnService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="hppet VPN service" />
+        </service>
+
+        <receiver
+            android:name=".MainAppRemovedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <!-- 完整卸载事件允许清单接收，不会把覆盖安装当作卸载。 -->
+                <action android:name="android.intent.action.PACKAGE_FULLY_REMOVED" />
+                <data android:scheme="package" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

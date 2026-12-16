@@ -524,7 +524,11 @@ pub fn restart_desktop() -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(all(
+    not(windows),
+    not(target_os = "linux"),
+    not(target_os = "android")
+))]
 pub fn restart_desktop() -> Result<(), String> {
     Err("当前平台不支持自动重启".into())
 }

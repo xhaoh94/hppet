@@ -260,6 +260,8 @@ impl HppetApp {
             data_dir.clone(),
             CoreDeps {
                 sink: sink.clone(),
+                #[cfg(target_os = "android")]
+                vpn: std::sync::Arc::new(crate::platform::android::AndroidVpn::new()),
             },
         )?);
         let runtime = tokio::runtime::Builder::new_multi_thread()

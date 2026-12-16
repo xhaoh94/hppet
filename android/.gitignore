@@ -1,0 +1,13 @@
+.gradle/
+build/
+local.properties
+
+app/build/
+vpn-service/build/
+shared/build/
+
+# cargo-ndk 输出由构建任务生成
+app/src/main/jniLibs/
+
+# 内置的 VPN 服务 APK 由构建任务复制
+app/src/main/assets/vpn-service.apk
