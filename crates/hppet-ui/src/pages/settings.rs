@@ -322,14 +322,11 @@ impl HppetApp {
                                     } else {
                                         "下载"
                                     };
-                                    let kind = if kernel.current {
-                                        ButtonKind::Ghost
-                                    } else {
-                                        ButtonKind::Primary
-                                    };
-                                    if widgets::button(ui, label, kind)
+                                    if widgets::button(ui, "", ButtonKind::Ghost)
                                         .icon(IconName::Download)
+                                        .icon_only()
                                         .small()
+                                        .tooltip(label)
                                         .loading(busy)
                                         .disabled(
                                             android_downloading.is_some() && !busy,
@@ -343,22 +340,16 @@ impl HppetApp {
                                         ));
                                     }
                                 }
-                                let can_delete = kernel.installed && !kernel.current;
-                                if widgets::button(ui, "", ButtonKind::Ghost)
-                                    .icon(IconName::Trash)
-                                    .icon_only()
-                                    .small()
-                                    .tooltip(if can_delete {
-                                        "删除已下载的内核"
-                                    } else if kernel.current {
-                                        "当前内核使用中，无法删除"
-                                    } else {
-                                        "尚未下载"
-                                    })
-                                    .disabled(!can_delete)
-                                    .clicked()
-                                {
-                                    android_kernel_delete = Some(kernel.version.clone());
+                                if kernel.installed && !kernel.current {
+                                    if widgets::button(ui, "", ButtonKind::Ghost)
+                                        .icon(IconName::Trash)
+                                        .icon_only()
+                                        .small()
+                                        .tooltip("删除已下载的内核")
+                                        .clicked()
+                                    {
+                                        android_kernel_delete = Some(kernel.version.clone());
+                                    }
                                 }
                             });
                         });
@@ -775,19 +766,16 @@ impl HppetApp {
                                                 }
                                             }
                                             if let Some(url) = &kernel.download_url {
-                                                let kind = if current {
-                                                    ButtonKind::Ghost
-                                                } else {
-                                                    ButtonKind::Primary
-                                                };
                                                 let label = if kernel.installed {
                                                     "重新下载"
                                                 } else {
                                                     "下载"
                                                 };
-                                                if widgets::button(ui, label, kind)
+                                                if widgets::button(ui, "", ButtonKind::Ghost)
                                                     .icon(IconName::Download)
+                                                    .icon_only()
                                                     .small()
+                                                    .tooltip(label)
                                                     .loading(busy)
                                                     .disabled(
                                                         downloading.is_some() && !busy,
