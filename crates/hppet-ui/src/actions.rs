@@ -146,6 +146,15 @@ impl HppetApp {
         let active = self.tab == Tab::Overview && (self.status.running || self.external_found());
         if !active {
             self.last_peers_poll = None;
+            self.peers_dirty = false;
+            return;
+        }
+        // 日志里刚才有节点变化：立刻补一次，不等轮询间隔
+        if std::mem::take(&mut self.peers_dirty) {
+            self.last_peers_poll = Some(Instant::now());
+            if !self.peers_fetching {
+                self.spawn_peers_fetch();
+            }
             return;
         }
         let now = Instant::now();

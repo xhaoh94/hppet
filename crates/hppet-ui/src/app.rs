@@ -246,6 +246,8 @@ pub struct HppetApp {
     pub(crate) running_false_streak: u32,
     hide_pending: bool,
     pub(crate) window_hidden: bool,
+    /// 日志里出现节点加入/离开时置位，界面随即补一次刷新
+    pub(crate) peers_dirty: bool,
     window_opened: bool,
     /// 首次绘制时把窗口缩到显示器工作区约 65%，避免默认窗口占满高 DPI 屏幕。
     window_sized: bool,
@@ -347,6 +349,7 @@ impl HppetApp {
             running_false_streak: 0,
             hide_pending: false,
             window_hidden: false,
+            peers_dirty: false,
             window_opened: false,
             window_sized: false,
             auto_connect_pending: false,
@@ -462,6 +465,9 @@ impl HppetApp {
     pub(crate) fn push_log(&mut self, line: String) {
         if self.logs.last().map(|last| last == &line).unwrap_or(false) {
             return;
+        }
+        if log_implies_peer_change(&line) {
+            self.peers_dirty = true;
         }
         self.logs.push(line);
         trim_logs(&mut self.logs);
@@ -874,6 +880,18 @@ impl App for HppetApp {
         let _ = window;
         true
     }
+}
+
+/// 内核日志里是否提到节点加入、离开或重连，用来触发一次节点刷新。
+fn log_implies_peer_change(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    let mentions_peer = lower.contains("peer") || lower.contains("节点");
+    let change = [
+        "add", "new", "remove", "leave", "join", "connect", "disconnect", "lost", "timeout",
+    ]
+    .iter()
+    .any(|word| lower.contains(word));
+    mentions_peer && change
 }
 
 fn trim_logs(logs: &mut Vec<String>) {
