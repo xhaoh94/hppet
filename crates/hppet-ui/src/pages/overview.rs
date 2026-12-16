@@ -61,9 +61,10 @@ impl HppetApp {
 
         ui.scroll().fill().p(20).gap(14).children(|ui| {
             // ---- 连接状态卡片 ----
+            let narrow = ui.window_size().0 < 600.0;
             widgets::card(ui).p(20).gap(0).children(|ui| {
-                ui.row().w_fill().gap(20).items_center().children(|ui| {
-                    // 状态图标圆环
+                ui.row().w_fill().gap(20).items_center().flex_wrap().children(|ui| {
+                    // 状态图标圆环（窄屏隐藏，把宽度留给标题与按钮）
                     let t = ui.theme();
                     let (ring_color, ring_bg, icon_color) = if running {
                         (t.success.alpha(0.4), t.success.alpha(0.1), t.success)
@@ -74,19 +75,21 @@ impl HppetApp {
                     } else {
                         (t.border, t.muted, t.muted_foreground)
                     };
-                    ui.container(
-                        Style::column()
-                            .w(64)
-                            .h(64)
-                            .rounded(32)
-                            .items_center()
-                            .justify_center()
-                            .border(1, ring_color)
-                            .bg(ring_bg),
-                    )
-                    .children(|ui| {
-                        ui.icon(IconName::Power).size(28.0).text_color(icon_color);
-                    });
+                    if !narrow {
+                        ui.container(
+                            Style::column()
+                                .w(64)
+                                .h(64)
+                                .rounded(32)
+                                .items_center()
+                                .justify_center()
+                                .border(1, ring_color)
+                                .bg(ring_bg),
+                        )
+                        .children(|ui| {
+                            ui.icon(IconName::Power).size(28.0).text_color(icon_color);
+                        });
+                    }
 
                     // 中间：标题 + 状态说明
                     ui.column().min_w(0).w_fill().gap(6).children(|ui| {
@@ -258,8 +261,14 @@ impl HppetApp {
                         }
                     });
 
-                    // 右侧：运行时长 / 检测外部内核 / 主按钮
-                    ui.row().gap(12).items_center().children(|ui| {
+                    // 右侧：运行时长 / 检测外部内核 / 主按钮；窄屏换行后占满并靠右
+                    let actions = ui.row().gap(12).items_center();
+                    let actions = if narrow {
+                        actions.w_fill().justify_end()
+                    } else {
+                        actions
+                    };
+                    actions.children(|ui| {
                         if running {
                             ui.column().gap(2).items_end().children(|ui| {
                                 let t = ui.theme();

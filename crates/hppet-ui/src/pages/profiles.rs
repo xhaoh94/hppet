@@ -447,14 +447,15 @@ impl HppetApp {
                             };
                             ui.container(Style::row().w_fill().bg(bg).px(12).py(10).gap(10).items_center())
                                 .children(|ui| {
-                                    let (_, row) = ui
-                                        .container(
-                                            Style::row()
-                                                .w_fill()
-                                                .gap(10)
-                                                .items_center(),
-                                        )
-                                        .children_with_response(|ui| {
+                                    // 行内容不要注册成独立控件，否则按下落在它上面时
+                                    // reorderable 的拖拽收不到 active，无法开始排序。
+                                    ui.container(
+                                        Style::row()
+                                            .w_fill()
+                                            .gap(10)
+                                            .items_center(),
+                                    )
+                                    .children(|ui| {
                                             let t = ui.theme();
                                             ui.icon(IconName::GripVertical)
                                                 .size(14.0)
@@ -607,7 +608,7 @@ impl HppetApp {
                                                 }
                                             });
                                         });
-                                    if row.clicked() {
+                                    if item.clicked() {
                                         actions.push(ProfilesAction::Select(profile.id.clone()));
                                     }
                                 });
