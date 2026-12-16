@@ -224,7 +224,8 @@ pub fn theme(dark: bool, accent: Option<u32>) -> Theme {
         ring: brand.alpha(0.5),
         shadow: black.alpha(if dark { 0.5 } else { 0.14 }),
         scrim: black.alpha(0.55),
-        tooltip: panel,
+        // 深色气泡 + 浅色文字，白底卡片上也能看清
+        tooltip: Color::hex(if dark { 0x1f2937 } else { 0x111827 }),
         tooltip_foreground: Color::hex(0xf8fafc),
         selection: brand.alpha(0.28),
         ..base

@@ -582,7 +582,6 @@ pub(crate) fn peer_table(
                                         .icon_only()
                                         .small()
                                         .disabled(!hovered_prev)
-                                        .tooltip("隐藏此节点")
                                         .clicked()
                                     {
                                         actions.push(PeerTableAction::Hide(key.clone()));
