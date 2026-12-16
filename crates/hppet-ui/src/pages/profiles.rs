@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::app::{HppetApp, Tab, ToastTone};
 use crate::pages::peer_table::is_local_peer;
 use crate::theme::dim_color;
-use crate::widgets::{self, ButtonKind};
+use crate::widgets::{self, BadgeTone, ButtonKind};
 
 pub(crate) struct PeerEntry {
     pub key: u64,
@@ -148,26 +148,9 @@ impl ProxyExportUi {
     }
 }
 
-/// 拖拽中的配置行：跟随指针，松开后插入目标位置。
-pub(crate) struct ProfileDrag {
-    id: String,
-    /// 目标位置（配置顺序中的索引）
-    to: usize,
-    /// 指针到行顶部的距离
-    offset: f32,
-    /// 行的左边界、宽度与高度，浮层用
-    x: f32,
-    w: f32,
-    h: f32,
-}
-
 pub(crate) struct ProfilesUi {
     pub draft: Option<ProfileDraft>,
     pub creating: bool,
-    /// 列表拖拽状态
-    pub drag: Option<ProfileDrag>,
-    /// 上一帧每行 (x, y, w, h)，按显示顺序
-    pub row_rects: Vec<(f32, f32, f32, f32)>,
     pub show_public: bool,
     pub sections: ProfileSections,
     /// 打开编辑弹窗时把表单滚动条复位到顶部。
@@ -182,8 +165,6 @@ impl Default for ProfilesUi {
         Self {
             draft: None,
             creating: false,
-            drag: None,
-            row_rects: Vec::new(),
             show_public: false,
             sections: ProfileSections::default(),
             scroll_to_top: false,
@@ -200,7 +181,6 @@ enum ProfilesAction {
     Edit(Profile),
     Delete(Profile),
     ProxyExport(Profile),
-    Reorder(Vec<String>),
     ExportAll,
     ImportAll,
 }
@@ -216,58 +196,28 @@ struct PublicNode {
 fn profile_row_content(
     ui: &mut Ui<'_>,
     profile: &Profile,
-    active: bool,
+    _active: bool,
     running: bool,
     actions: &mut Vec<ProfilesAction>,
 ) {
-    let t = ui.theme();
-    // 当前配置的标记点
-    ui.container(Style::row().w(14).items_center())
-        .children(|ui| {
-            let color = if active {
-                t.accent
-            } else {
-                t.muted_foreground.alpha(0.35)
-            };
-            let _ = ui.canvas(6, 6).paint(move |paint| {
-                paint.rounded(cpui::Rect::new(0.0, 0.0, 6.0, 6.0), 3.0, color);
-            });
-        });
-
-    // 名称 + 网络 / hostname · IP
-    ui.column().w_fill().min_w(0).gap(1).children(|ui| {
-        ui.row().gap(6).items_center().children(|ui| {
+    // 名称与摘要
+    ui.column().w_fill().min_w(0).gap(3).children(|ui| {
+        ui.row().gap(8).items_center().children(|ui| {
             let t = ui.theme();
             ui.text(display_name(profile))
-                .text_size(12.5)
-                .font_medium()
+                .text_size(15.0)
+                .font_semibold()
                 .text_color(t.foreground)
                 .truncate();
             if running {
-                let dot = ui.canvas(6, 6).paint(move |paint| {
-                    paint.rounded(cpui::Rect::new(0.0, 0.0, 6.0, 6.0), 3.0, t.success);
-                });
-                ui.tooltip(&dot, "运行中");
+                widgets::badge(ui, "运行中", BadgeTone::Ok);
             }
-            let t = ui.theme();
-            ui.row().gap(4).items_center().min_w(0).children(|ui| {
-                let t = ui.theme();
-                ui.icon(IconName::Globe)
-                    .size(10.0)
-                    .text_color(t.muted_foreground.alpha(0.7));
-                let network = if profile.network_name.is_empty() {
-                    "未命名网络".to_string()
-                } else {
-                    profile.network_name.clone()
-                };
-                ui.text(network)
-                    .text_size(11.5)
-                    .text_color(t.muted_foreground)
-                    .truncate();
-            });
-            let _ = t;
         });
-        let t = ui.theme();
+        let network = if profile.network_name.is_empty() {
+            "未命名网络".to_string()
+        } else {
+            profile.network_name.clone()
+        };
         let hostname = {
             let trimmed = profile.hostname.trim();
             if trimmed.is_empty() {
@@ -286,67 +236,69 @@ fn profile_row_content(
                 trimmed.to_string()
             }
         };
-        let _ = t;
-        ui.row().gap(8).items_center().children(|ui| {
-            ui.row().gap(4).items_center().min_w(0).children(|ui| {
-                let t = ui.theme();
-                ui.icon(IconName::Server)
-                    .size(10.0)
-                    .text_color(t.muted_foreground.alpha(0.7));
-                ui.text(&hostname)
-                    .text_size(11.0)
-                    .text_color(dim_color(&t))
-                    .tooltip(format_args!("Hostname：{hostname}"));
-            });
-            let t = ui.theme();
-            ui.text("·")
-                .text_size(11.0)
-                .text_color(t.muted_foreground.alpha(0.4));
-            ui.row().gap(4).items_center().min_w(0).children(|ui| {
+        ui.row()
+            .gap(6)
+            .items_center()
+            .children(|ui| {
                 let t = ui.theme();
                 ui.icon(IconName::Globe)
-                    .size(10.0)
+                    .size(11.0)
                     .text_color(t.muted_foreground.alpha(0.7));
-                ui.text(&ip_text)
+                ui.text(format_args!("网络 {network}"))
+                    .text_size(11.5)
+                    .text_color(t.muted_foreground)
+                    .truncate();
+                ui.text("|")
+                    .text_size(11.0)
+                    .text_color(t.muted_foreground.alpha(0.35));
+                ui.icon(IconName::Server)
+                    .size(11.0)
+                    .text_color(t.muted_foreground.alpha(0.7));
+                ui.text(format_args!("Hostname {hostname}"))
+                    .text_size(11.5)
+                    .text_color(dim_color(&t))
+                    .truncate();
+                ui.text("|")
+                    .text_size(11.0)
+                    .text_color(t.muted_foreground.alpha(0.35));
+                ui.text(format_args!("IP {ip_text}"))
                     .mono()
                     .text_size(11.0)
                     .text_color(dim_color(&t))
-                    .tooltip(format_args!("IP：{ip_text}"));
+                    .truncate();
             });
-        });
     });
 
     // 行操作按钮
-    ui.container(Style::row().w(96).justify_end().gap(2).items_center())
-        .children(|ui| {
-            if widgets::button(ui, "删除配置", ButtonKind::Ghost)
-                .icon(IconName::Trash)
-                .icon_only()
-                .small()
-                .tooltip("删除")
-                .clicked()
-            {
-                actions.push(ProfilesAction::Delete(profile.clone()));
-            }
-            if widgets::button(ui, "导出脚本", ButtonKind::Ghost)
-                .icon(IconName::FileCode)
-                .icon_only()
-                .small()
-                .tooltip("导出脚本")
-                .clicked()
-            {
-                actions.push(ProfilesAction::ProxyExport(profile.clone()));
-            }
-            if widgets::button(ui, "编辑配置", ButtonKind::Ghost)
-                .icon(IconName::Edit)
-                .icon_only()
-                .small()
-                .tooltip("编辑")
-                .clicked()
-            {
-                actions.push(ProfilesAction::Edit(profile.clone()));
-            }
-        });
+    ui.row().gap(2).items_center().children(|ui| {
+        if widgets::button(ui, "删除配置", ButtonKind::Ghost)
+            .icon(IconName::Trash)
+            .icon_only()
+            .small()
+            .tooltip("删除")
+            .clicked()
+        {
+            actions.push(ProfilesAction::Delete(profile.clone()));
+        }
+        if widgets::button(ui, "导出脚本", ButtonKind::Ghost)
+            .icon(IconName::FileCode)
+            .icon_only()
+            .small()
+            .tooltip("导出脚本")
+            .clicked()
+        {
+            actions.push(ProfilesAction::ProxyExport(profile.clone()));
+        }
+        if widgets::button(ui, "编辑配置", ButtonKind::Ghost)
+            .icon(IconName::Edit)
+            .icon_only()
+            .small()
+            .tooltip("编辑")
+            .clicked()
+        {
+            actions.push(ProfilesAction::Edit(profile.clone()));
+        }
+    });
 }
 
 fn display_name(profile: &Profile) -> String {
@@ -574,202 +526,57 @@ impl HppetApp {
                         );
                     });
             } else {
-                let mut display = profiles_snapshot.clone();
-                // 拖拽中：把被拖项移到目标位置
-                if let Some(drag) = &self.profiles_ui.drag {
-                    if let Some(from) = display.iter().position(|profile| profile.id == drag.id) {
-                        let to = drag.to.min(display.len().saturating_sub(1));
-                        let item = display.remove(from);
-                        display.insert(to, item);
-                    }
-                }
-                // 按指针位置换算目标行号
-                if let Some(drag) = &mut self.profiles_ui.drag {
-                    if let Some((_, pointer_y)) = ui.pointer() {
-                        let rects = &self.profiles_ui.row_rects;
-                        if let Some((_, top, _, _)) = rects.first() {
-                            let avg_h =
-                                rects.iter().map(|row| row.3).sum::<f32>() / rects.len() as f32;
-                            if avg_h > 1.0 {
-                                let center = pointer_y - drag.offset + avg_h / 2.0;
-                                let last = display.len().saturating_sub(1) as isize;
-                                let to = ((center - top) / avg_h).round() as isize;
-                                drag.to = to.clamp(0, last) as usize;
-                            }
-                        }
-                    }
-                }
-                let mut row_rects: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(display.len());
-                widgets::plain_card(ui).children(|ui| {
-                    // 表头：手柄与状态点占位，操作列对齐
+                widgets::plain_card(ui).px(8).pb(8).gap(4).children(|ui| {
+                    // 列表标题
                     ui.row()
                         .w_fill()
                         .px(16)
-                        .py(6)
-                        .gap(8)
+                        .pt(14)
+                        .pb(6)
+                        .gap(4)
                         .items_center()
                         .children(|ui| {
                             let t = ui.theme();
-                            ui.container(Style::row().w(14));
-                            ui.container(Style::row().w(14));
-                            ui.text("配置")
-                                .text_size(11.5)
-                                .font_medium()
-                                .text_color(t.muted_foreground)
-                                .w_fill();
-                            ui.container(Style::row().w(96).justify_end()).children(|ui| {
-                                let t = ui.theme();
-                                ui.text("操作")
-                                    .text_size(11.5)
-                                    .font_medium()
-                                    .text_color(t.muted_foreground);
-                            });
+                            ui.text("配置列表")
+                                .text_size(13.5)
+                                .font_semibold()
+                                .text_color(t.foreground);
+                            ui.text(format_args!("（{}）", profiles_snapshot.len()))
+                                .text_size(12.0)
+                                .text_color(t.muted_foreground);
                         });
-                    widgets::divider(ui);
-                    for (index, profile) in display.iter().enumerate() {
+                    for profile in profiles_snapshot.iter() {
                         let t = ui.theme();
                         let active = selected_id.as_deref() == Some(profile.id.as_str());
                         let running = running_id.as_deref() == Some(profile.id.as_str());
-                        let dragging = self
-                            .profiles_ui
-                            .drag
-                            .as_ref()
-                            .is_some_and(|drag| drag.id == profile.id);
-                        if dragging {
-                            // 被拖的行浮起来，列表里留出等高的空位
-                            let height = self.profiles_ui.drag.as_ref().map_or(56.0, |drag| drag.h);
-                            let (_, empty) = ui
-                                .container(Style::column().w_fill().h(height))
-                                .children_with_response(|_| {});
-                            row_rects.push((
-                                empty.rect().x,
-                                empty.rect().y,
-                                empty.rect().w,
-                                empty.rect().h,
-                            ));
-                            continue;
-                        }
                         let hover_bg = t.muted.alpha(0.6);
-                        let row_style = Style::row()
+                        let mut row_style = Style::row()
                             .w_fill()
                             .bg(if active {
                                 t.accent.alpha(0.08)
                             } else {
                                 t.surface
                             })
+                            .rounded(t.radius)
                             .px(16)
-                            .py(6)
-                            .gap(8)
+                            .py(10)
+                            .gap(12)
                             .items_center();
+                        if active {
+                            row_style = row_style.border(1, t.accent.alpha(0.35));
+                        }
                         let mut row_builder = ui.container(row_style);
                         if !active {
                             row_builder = row_builder.hover(move |style| style.bg(hover_bg));
                         }
-                        let (_, row) = row_builder
-                            .children_with_response(|ui| {
-                                // 拖拽手柄：按下即开始拖动，不用长按
-                                let (_, handle) = ui
-                                    .container(
-                                        Style::row()
-                                            .w(14)
-                                            .h(20)
-                                            .items_center()
-                                            .justify_center(),
-                                    )
-                                    .children_with_response(|ui| {
-                                        let t = ui.theme();
-                                        ui.icon(IconName::GripVertical)
-                                            .size(14.0)
-                                            .text_color(t.muted_foreground.alpha(0.45))
-                                            .tooltip("按住拖动调整顺序");
-                                    });
-                                ui.grab(&handle);
-                                if handle.pressed() && self.profiles_ui.drag.is_none() {
-                                    if let Some((_, pointer_y)) = ui.pointer() {
-                                        let (x, top, w, h) = self
-                                            .profiles_ui
-                                            .row_rects
-                                            .get(index)
-                                            .copied()
-                                            .unwrap_or((0.0, pointer_y, 200.0, 56.0));
-                                        self.profiles_ui.drag = Some(ProfileDrag {
-                                            id: profile.id.clone(),
-                                            to: index,
-                                            offset: pointer_y - top,
-                                            x,
-                                            w,
-                                            h,
-                                        });
-                                    }
-                                }
-                                profile_row_content(ui, profile, active, running, &mut actions);
-                            });
-                        row_rects.push((row.rect().x, row.rect().y, row.rect().w, row.rect().h));
-                        if row.clicked() && self.profiles_ui.drag.is_none() {
+                        let (_, row) = row_builder.children_with_response(|ui| {
+                            profile_row_content(ui, profile, active, running, &mut actions);
+                        });
+                        if row.clicked() {
                             actions.push(ProfilesAction::Select(profile.id.clone()));
                         }
                     }
                 });
-                self.profiles_ui.row_rects = row_rects;
-                // 松开指针：提交新顺序
-                if self.profiles_ui.drag.is_some() && !ui.input().down {
-                    self.profiles_ui.drag = None;
-                    let ids: Vec<String> = display.iter().map(|profile| profile.id.clone()).collect();
-                    if ids != profiles_snapshot.iter().map(|p| p.id.clone()).collect::<Vec<_>>() {
-                        actions.push(ProfilesAction::Reorder(ids));
-                    }
-                }
-                // 悬浮跟随指针的拖拽行
-                if let Some(drag) = &self.profiles_ui.drag {
-                    if let (Some((_, pointer_y)), Some(profile)) = (
-                        ui.pointer(),
-                        profiles_snapshot.iter().find(|profile| profile.id == drag.id),
-                    ) {
-                        let t = ui.theme();
-                        let active = selected_id.as_deref() == Some(profile.id.as_str());
-                        let running = running_id.as_deref() == Some(profile.id.as_str());
-                        let mut float_actions: Vec<ProfilesAction> = Vec::new();
-                        let shadow = t.shadow.alpha(0.22);
-                        ui.overlay(Place::At(drag.x, pointer_y - drag.offset))
-                            .children(|ui| {
-                                ui.container(
-                                    Style::row()
-                                        .w(drag.w)
-                                        .h(drag.h)
-                                        .rounded(t.radius_lg)
-                                        .bg(t.surface)
-                                        .shadow(18, 4, shadow)
-                                        .px(16)
-                                        .py(6)
-                                        .gap(8)
-                                        .items_center(),
-                                )
-                                .children(|ui| {
-                                    ui.container(
-                                        Style::row()
-                                            .w(14)
-                                            .h(20)
-                                            .items_center()
-                                            .justify_center(),
-                                    )
-                                    .children(|ui| {
-                                        let t = ui.theme();
-                                        ui.icon(IconName::GripVertical)
-                                            .size(14.0)
-                                            .text_color(t.accent);
-                                    });
-                                    profile_row_content(
-                                        ui,
-                                        profile,
-                                        active,
-                                        running,
-                                        &mut float_actions,
-                                    );
-                                });
-                            });
-                        let _ = float_actions;
-                    }
-                }
             }
         });
 
@@ -818,7 +625,6 @@ impl HppetApp {
                     ));
                     ui.open_dialog("proxy-export");
                 }
-                ProfilesAction::Reorder(ids) => self.reorder_profiles(&ids),
                 ProfilesAction::ExportAll => {
                     ui.show_file_dialog(
                         "profiles-export",
