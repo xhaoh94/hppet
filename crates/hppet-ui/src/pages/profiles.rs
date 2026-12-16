@@ -620,8 +620,7 @@ impl HppetApp {
                     }
                 }
                 let mut row_rects: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(display.len());
-                ui.container(Style::column().w_fill().gap(8))
-                    .children(|ui| {
+                widgets::plain_card(ui).children(|ui| {
                     for (index, profile) in display.iter().enumerate() {
                         let t = ui.theme();
                         let active = selected_id.as_deref() == Some(profile.id.as_str());
@@ -643,25 +642,28 @@ impl HppetApp {
                                 empty.rect().w,
                                 empty.rect().h,
                             ));
+                            if index + 1 < display.len() {
+                                widgets::divider(ui);
+                            }
                             continue;
                         }
-                        let mut row_style = Style::row()
+                        let hover_bg = t.muted.alpha(0.6);
+                        let row_style = Style::row()
                             .w_fill()
                             .bg(if active {
                                 t.accent.alpha(0.08)
                             } else {
                                 t.surface
                             })
-                            .rounded(t.radius)
-                            .px(14)
-                            .py(12)
+                            .px(16)
+                            .py(10)
                             .gap(12)
                             .items_center();
-                        if active {
-                            row_style = row_style.border(1, t.accent.alpha(0.35));
+                        let mut row_builder = ui.container(row_style);
+                        if !active {
+                            row_builder = row_builder.hover(move |style| style.bg(hover_bg));
                         }
-                        let (_, row) = ui
-                            .container(row_style)
+                        let (_, row) = row_builder
                             .children_with_response(|ui| {
                                 // 拖拽手柄：按下即开始拖动，不用长按
                                 let (_, handle) = ui
@@ -704,6 +706,9 @@ impl HppetApp {
                         if row.clicked() && self.profiles_ui.drag.is_none() {
                             actions.push(ProfilesAction::Select(profile.id.clone()));
                         }
+                        if index + 1 < display.len() {
+                            widgets::divider(ui);
+                        }
                     }
                 });
                 self.profiles_ui.row_rects = row_rects;
@@ -732,11 +737,11 @@ impl HppetApp {
                                     Style::row()
                                         .w(drag.w)
                                         .h(drag.h)
-                                        .rounded(t.radius)
+                                        .rounded(t.radius_lg)
                                         .bg(t.surface)
                                         .shadow(18, 4, shadow)
-                                        .px(14)
-                                        .py(12)
+                                        .px(16)
+                                        .py(10)
                                         .gap(12)
                                         .items_center(),
                                 )
