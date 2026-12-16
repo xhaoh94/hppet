@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::app::{HppetApp, Tab, ToastTone};
 use crate::pages::peer_table::is_local_peer;
-use crate::theme::{dim_color, line_soft_color};
+use crate::theme::dim_color;
 use crate::widgets::{self, ButtonKind};
 
 pub(crate) struct PeerEntry {
@@ -594,9 +594,6 @@ impl HppetApp {
                         );
                     });
             } else {
-                let t = ui.theme();
-                let line_color = t.border;
-                let list_bg = t.surface;
                 let mut display = profiles_snapshot.clone();
                 // 拖拽中：把被拖项移到目标位置
                 if let Some(drag) = &self.profiles_ui.drag {
@@ -623,14 +620,8 @@ impl HppetApp {
                     }
                 }
                 let mut row_rects: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(display.len());
-                ui.container(
-                    Style::column()
-                        .w_fill()
-                        .bg(list_bg)
-                        .border(1, line_color)
-                        .rounded(t.radius_lg),
-                )
-                .children(|ui| {
+                ui.container(Style::column().w_fill().gap(8))
+                    .children(|ui| {
                     for (index, profile) in display.iter().enumerate() {
                         let t = ui.theme();
                         let active = selected_id.as_deref() == Some(profile.id.as_str());
@@ -654,33 +645,38 @@ impl HppetApp {
                             ));
                             continue;
                         }
-                        let active_bg = t.surface.mix(t.accent, 0.07);
-                        let bg = if active { active_bg } else { t.surface };
+                        let mut row_style = Style::row()
+                            .w_fill()
+                            .bg(if active {
+                                t.accent.alpha(0.08)
+                            } else {
+                                t.surface
+                            })
+                            .rounded(t.radius)
+                            .px(14)
+                            .py(12)
+                            .gap(12)
+                            .items_center();
+                        if active {
+                            row_style = row_style.border(1, t.accent.alpha(0.35));
+                        }
                         let (_, row) = ui
-                            .container(
-                                Style::row()
-                                    .w_fill()
-                                    .bg(bg)
-                                    .px(12)
-                                    .py(10)
-                                    .gap(10)
-                                    .items_center(),
-                            )
+                            .container(row_style)
                             .children_with_response(|ui| {
                                 // 拖拽手柄：按下即开始拖动，不用长按
                                 let (_, handle) = ui
                                     .container(
                                         Style::row()
-                                            .w(14)
-                                            .h(20)
+                                            .w(16)
+                                            .h(22)
                                             .items_center()
                                             .justify_center(),
                                     )
                                     .children_with_response(|ui| {
                                         let t = ui.theme();
                                         ui.icon(IconName::GripVertical)
-                                            .size(14.0)
-                                            .text_color(t.muted_foreground.alpha(0.5))
+                                            .size(15.0)
+                                            .text_color(t.muted_foreground.alpha(0.45))
                                             .tooltip("按住拖动调整顺序");
                                     });
                                 ui.grab(&handle);
@@ -708,12 +704,6 @@ impl HppetApp {
                         if row.clicked() && self.profiles_ui.drag.is_none() {
                             actions.push(ProfilesAction::Select(profile.id.clone()));
                         }
-                        ui.container(
-                            Style::row()
-                                .w_fill()
-                                .h(1)
-                                .bg(line_soft_color(&t)),
-                        );
                     }
                 });
                 self.profiles_ui.row_rects = row_rects;
@@ -742,26 +732,26 @@ impl HppetApp {
                                     Style::row()
                                         .w(drag.w)
                                         .h(drag.h)
-                                        .rounded(t.radius_lg)
+                                        .rounded(t.radius)
                                         .bg(t.surface)
                                         .shadow(18, 4, shadow)
-                                        .px(12)
-                                        .py(10)
-                                        .gap(10)
+                                        .px(14)
+                                        .py(12)
+                                        .gap(12)
                                         .items_center(),
                                 )
                                 .children(|ui| {
                                     ui.container(
                                         Style::row()
-                                            .w(14)
-                                            .h(20)
+                                            .w(16)
+                                            .h(22)
                                             .items_center()
                                             .justify_center(),
                                     )
                                     .children(|ui| {
                                         let t = ui.theme();
                                         ui.icon(IconName::GripVertical)
-                                            .size(14.0)
+                                            .size(15.0)
                                             .text_color(t.accent);
                                     });
                                     profile_row_content(
