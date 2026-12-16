@@ -674,7 +674,7 @@ pub(crate) fn peer_table(
     });
 
     // 运行日志弹窗：可复制、可清空
-    ui.dialog("run-logs").title("运行日志").children(|ui| {
+    ui.dialog("run-logs").children(|ui| {
         let logs = view.logs;
         let t = ui.theme();
         ui.row()
@@ -684,15 +684,10 @@ pub(crate) fn peer_table(
             .justify_between()
             .children(|ui| {
                 let t = ui.theme();
-                ui.row().gap(6).items_center().children(|ui| {
-                    ui.icon(IconName::Terminal)
-                        .size(13.0)
-                        .text_color(t.muted_foreground);
-                    ui.text(format_args!("{} 行", logs.len()))
-                        .mono()
-                        .text_size(11.5)
-                        .text_color(t.muted_foreground);
-                });
+                ui.text(format_args!("{} 行", logs.len()))
+                    .mono()
+                    .text_size(11.5)
+                    .text_color(t.muted_foreground);
                 ui.row().gap(6).children(|ui| {
                     if widgets::button(ui, "复制", ButtonKind::Ghost)
                         .icon(IconName::Copy)
@@ -852,13 +847,13 @@ fn peer_card_content(
         }
         ui.spacer();
         // 隐藏按钮固定占位，只在悬浮时可见，卡片尺寸不变；不弹 tooltip
-        let hide_hover = t.muted;
+        let hide_hover = t.muted.alpha(0.8);
         let hide_button = ui
             .container(
                 Style::row()
-                    .w(24)
-                    .h(22)
-                    .rounded(6)
+                    .w(20)
+                    .h(20)
+                    .rounded(5)
                     .items_center()
                     .justify_center()
                     .opacity(if hovered_prev { 1.0 } else { 0.0 }),
@@ -867,8 +862,8 @@ fn peer_card_content(
         let (_, hide_btn) = hide_button.children_with_response(|ui| {
             let t = ui.theme();
             ui.icon(IconName::EyeOff)
-                .size(12.0)
-                .text_color(t.muted_foreground);
+                .size(11.0)
+                .text_color(t.muted_foreground.alpha(0.65));
         });
         if hovered_prev && hide_btn.clicked() {
             actions.push(PeerTableAction::Hide(key.to_string()));
