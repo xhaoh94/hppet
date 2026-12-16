@@ -11,11 +11,11 @@ use std::{
     thread,
 };
 
-use tauri::{AppHandle, Emitter};
-#[cfg(target_os = "android")]
-use tauri::Manager;
-
+use crate::event::{CoreEvent, EventSink};
 use crate::models::{EngineStatus, Profile};
+
+#[cfg(target_os = "android")]
+use crate::vpn::{self, VpnPlatform};
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -197,24 +197,15 @@ fn push_multi(args: &mut Vec<String>, flag: &str, values: &[String]) {
     args.extend(items.into_iter().map(|v| v.to_string()));
 }
 
-
 #[cfg(target_os = "android")]
 pub async fn start_android(
-    app: &AppHandle,
-    engine: &std::sync::Mutex<Engine>,
+    engine: &Mutex<Engine>,
     profile: &Profile,
+    kernel_path: Option<&str>,
+    kernel_version: &str,
+    follow_app_exit: bool,
 ) -> Result<(), String> {
-    let kernel_path = app
-        .try_state::<crate::commands::AppState>()
-        .and_then(|state| {
-            state
-                .store
-                .lock()
-                .ok()
-                .map(|s| s.settings.android_kernel_path.clone())
-        })
-        .filter(|path| !path.trim().is_empty());
-
+    let kernel_path = kernel_path.map(str::trim).filter(|path| !path.is_empty());
     let Some(kernel_path) = kernel_path else {
         return Err("请先在设置中下载并选择 Android 内核".into());
     };
@@ -224,30 +215,37 @@ pub async fn start_android(
         if guard.android_starting {
             return Err("正在连接 VPN，请勿重复操作".into());
         }
-        let session = crate::vpn::status(app);
+        let session = guard.vpn.status();
         if !session.recovery.is_empty() {
             return Err("正在等待恢复原组网，请先取消恢复".into());
         }
         if session.running {
-            guard.stop(app, "重新启动内核");
+            guard.stop("重新启动内核");
         }
         guard.android_starting = true;
         guard.profile_id = Some(profile.id.clone());
         guard.started_at = Some(now_ms());
     }
 
-    match crate::vpn::start(app, profile, Some(&kernel_path)).await {
+    let payload =
+        vpn::build_start_payload(profile, kernel_path, kernel_version, follow_app_exit);
+    let platform = engine
+        .lock()
+        .map(|guard| guard.vpn.clone())
+        .map_err(|_| "读取内核状态失败".to_string());
+    let result = match (payload, platform) {
+        (Ok(payload), Ok(platform)) => platform.start(&payload).await,
+        (Err(error), _) | (_, Err(error)) => Err(error),
+    };
+
+    match result {
         Ok(()) => {
             if let Ok(mut guard) = engine.lock() {
-                guard.core_path = kernel_path;
+                guard.core_path = kernel_path.to_string();
                 guard.android_starting = false;
                 guard.profile_id = Some(profile.id.clone());
                 guard.started_at = Some(now_ms());
-                push_log(
-                    &guard.logs,
-                    app,
-                    format!("[hppet] 已启动 EasyTier：{}", profile.network_name),
-                );
+                guard.push_log(format!("[hppet] 已启动 EasyTier：{}", profile.network_name));
             }
             Ok(())
         }
@@ -256,7 +254,7 @@ pub async fn start_android(
                 guard.android_starting = false;
                 guard.profile_id = None;
                 guard.started_at = None;
-                push_log(&guard.logs, app, format!("[hppet] {error}"));
+                guard.push_log(format!("[hppet] {error}"));
             }
             Err(error)
         }
@@ -275,22 +273,41 @@ pub struct Engine {
     pub started_at: Option<u64>,
     pub core_path: String,
     pub logs: Arc<Mutex<VecDeque<String>>>,
+    sink: Arc<dyn EventSink>,
+    #[cfg(target_os = "android")]
+    pub vpn: Arc<dyn VpnPlatform>,
 }
 
-impl Default for Engine {
-    fn default() -> Self {
+impl Engine {
+    #[cfg(not(target_os = "android"))]
+    pub fn new(core_path: String, sink: Arc<dyn EventSink>) -> Self {
         Self {
-            #[cfg(target_os = "android")]
-            android_starting: false,
-            #[cfg(not(target_os = "android"))]
             child: None,
             #[cfg(windows)]
             job: None,
             profile_id: None,
             started_at: None,
-            core_path: String::new(),
+            core_path,
             logs: Arc::new(Mutex::new(VecDeque::new())),
+            sink,
         }
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn new(core_path: String, sink: Arc<dyn EventSink>, vpn: Arc<dyn VpnPlatform>) -> Self {
+        Self {
+            android_starting: false,
+            profile_id: None,
+            started_at: None,
+            core_path,
+            logs: Arc::new(Mutex::new(VecDeque::new())),
+            sink,
+            vpn,
+        }
+    }
+
+    fn push_log(&self, line: String) {
+        push_log(&self.logs, &self.sink, line);
     }
 }
 
@@ -342,7 +359,7 @@ fn close_job(job: Option<isize>) {
     }
 }
 
-fn push_log(logs: &Arc<Mutex<VecDeque<String>>>, app: &AppHandle, line: String) {
+fn push_log(logs: &Arc<Mutex<VecDeque<String>>>, sink: &Arc<dyn EventSink>, line: String) {
     if line.trim().is_empty() {
         return;
     }
@@ -352,22 +369,26 @@ fn push_log(logs: &Arc<Mutex<VecDeque<String>>>, app: &AppHandle, line: String) 
         }
         buf.push_back(line.clone());
     }
-    let _ = app.emit("engine-log", line);
+    sink.emit(CoreEvent::EngineLog(line));
 }
 
 #[cfg(not(target_os = "android"))]
-fn spawn_reader(logs: Arc<Mutex<VecDeque<String>>>, app: AppHandle, reader: impl std::io::Read + Send + 'static) {
+fn spawn_reader(
+    logs: Arc<Mutex<VecDeque<String>>>,
+    sink: Arc<dyn EventSink>,
+    reader: impl std::io::Read + Send + 'static,
+) {
     thread::spawn(move || {
         for line in BufReader::new(reader).lines().map_while(Result::ok) {
-            push_log(&logs, &app, line);
+            push_log(&logs, &sink, line);
         }
     });
 }
 
 impl Engine {
     #[cfg(not(target_os = "android"))]
-    pub fn start(&mut self, app: &AppHandle, profile: &Profile, core_path: &str) -> Result<(), String> {
-        self.stop(app, "重新启动内核");
+    pub fn start(&mut self, profile: &Profile, core_path: &str) -> Result<(), String> {
+        self.stop("重新启动内核");
 
         if core_path.trim().is_empty() {
             return Err("还没有选择 Easytier 内核，请先到「设置」里选择或下载一个版本".into());
@@ -405,7 +426,10 @@ impl Engine {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        push_log(&self.logs, app, format!("[hppet] 启动内核：{core_path} {}", args.join(" ")));
+        self.push_log(format!(
+            "[hppet] 启动内核：{core_path} {}",
+            args.join(" ")
+        ));
 
         let mut child = cmd.spawn().map_err(|e| {
             if cfg!(windows) {
@@ -416,10 +440,10 @@ impl Engine {
         })?;
 
         if let Some(stdout) = child.stdout.take() {
-            spawn_reader(self.logs.clone(), app.clone(), stdout);
+            spawn_reader(self.logs.clone(), self.sink.clone(), stdout);
         }
         if let Some(stderr) = child.stderr.take() {
-            spawn_reader(self.logs.clone(), app.clone(), stderr);
+            spawn_reader(self.logs.clone(), self.sink.clone(), stderr);
         }
 
         #[cfg(windows)]
@@ -438,12 +462,12 @@ impl Engine {
     }
 
     #[cfg(not(target_os = "android"))]
-    pub fn stop(&mut self, app: &AppHandle, reason: &str) {
+    pub fn stop(&mut self, reason: &str) {
         if let Some(mut child) = self.child.take() {
             let pid = child.id();
             let _ = child.kill();
             let _ = child.wait();
-            push_log(&self.logs, app, format!("[hppet] 已停止内核（PID {pid}）：{reason}"));
+            self.push_log(format!("[hppet] 已停止内核（PID {pid}）：{reason}"));
         }
         #[cfg(windows)]
         close_job(self.job.take());
@@ -452,7 +476,7 @@ impl Engine {
     }
 
     #[cfg(not(target_os = "android"))]
-    pub fn status(&mut self, app: &AppHandle) -> EngineStatus {
+    pub fn status(&mut self) -> EngineStatus {
         if let Some(child) = self.child.as_mut() {
             match child.try_wait() {
                 Ok(Some(code)) => {
@@ -460,10 +484,10 @@ impl Engine {
                     self.child = None;
                     self.profile_id = None;
                     self.started_at = None;
-                    push_log(&self.logs, app, format!("[hppet] 内核进程已退出（code {code}）"));
+                    self.push_log(format!("[hppet] 内核进程已退出（code {code}）"));
                 }
                 Ok(None) => {}
-                Err(err) => push_log(&self.logs, app, format!("[hppet] 查询进程状态失败：{err}")),
+                Err(err) => self.push_log(format!("[hppet] 查询进程状态失败：{err}")),
             }
         }
 
@@ -483,12 +507,11 @@ impl Engine {
     }
 
     #[cfg(target_os = "android")]
-    pub fn stop(&mut self, app: &AppHandle, reason: &str) {
-        if self.profile_id.is_some() || crate::vpn::status(app).has_session() {
-            if let Err(error) = crate::vpn::stop(app) {
-                push_log(&self.logs, app, format!("[hppet] 停止内置 EasyTier 失败：{error}"));
-            } else {
-                push_log(&self.logs, app, format!("[hppet] 已停止内置 EasyTier：{reason}"));
+    pub fn stop(&mut self, reason: &str) {
+        if self.profile_id.is_some() || self.vpn.status().has_session() {
+            match self.vpn.stop() {
+                Err(error) => self.push_log(format!("[hppet] 停止内置 EasyTier 失败：{error}")),
+                Ok(()) => self.push_log(format!("[hppet] 已停止内置 EasyTier：{reason}")),
             }
         }
         self.android_starting = false;
@@ -497,12 +520,12 @@ impl Engine {
     }
 
     #[cfg(target_os = "android")]
-    pub fn status(&mut self, app: &AppHandle) -> EngineStatus {
+    pub fn status(&mut self) -> EngineStatus {
         // 授权和内核启动期间不在持锁状态下向同一插件队列再次请求状态。
         let session = if self.android_starting {
-            crate::vpn::StatusResponse::default()
+            vpn::VpnStatus::default()
         } else {
-            crate::vpn::status(app)
+            self.vpn.status()
         };
         if session.has_session() {
             if !session.profile_id.is_empty() {
@@ -534,22 +557,70 @@ impl Engine {
         }
     }
 
-    pub fn is_running(&self, app: &AppHandle) -> bool {
-        #[cfg(target_os = "android")]
-        {
-            let _ = self;
-            crate::vpn::status(app).has_session()
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            let _ = app;
-            self.child.is_some()
-        }
+    #[cfg(target_os = "android")]
+    pub fn is_running(&self) -> bool {
+        self.vpn.status().has_session()
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn is_running(&self) -> bool {
+        self.child.is_some()
     }
 
     pub fn clear_logs(&self) {
         if let Ok(mut buf) = self.logs.lock() {
             buf.clear();
         }
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::*;
+    use crate::models::Profile;
+
+    fn has_flag(args: &[String], flag: &str) -> bool {
+        args.iter().any(|arg| arg == flag)
+    }
+
+    fn has_pair(args: &[String], flag: &str, value: &str) -> bool {
+        args.windows(2).any(|w| w[0] == flag && w[1] == value)
+    }
+
+    #[test]
+    fn build_args_uses_defaults() {
+        let args = build_args(&Profile::default());
+        assert!(has_flag(&args, "-d"));
+        assert!(has_pair(&args, "--multi-thread", "true"));
+        assert!(has_pair(&args, "--private-mode", "true"));
+        assert!(!has_flag(&args, "--disable-ipv6"));
+        assert!(has_pair(&args, "--rpc-portal", "127.0.0.1:15888"));
+    }
+
+    #[test]
+    fn build_args_maps_profile_fields() {
+        let mut profile = Profile::default();
+        profile.network_name = " net ".into();
+        profile.network_secret = " sec ".into();
+        profile.use_dhcp = false;
+        profile.ipv4 = "10.0.0.2/24".into();
+        profile.hostname = "host".into();
+        profile.peers = vec!["tcp://a:1".into(), "   ".into()];
+        profile.enable_ipv6 = false;
+        profile.compression = true;
+        profile.extra_args = "--foo bar".into();
+
+        let args = build_args(&profile);
+        assert!(has_pair(&args, "--network-name", "net"));
+        assert!(has_pair(&args, "--network-secret", "sec"));
+        assert!(has_pair(&args, "-i", "10.0.0.2/24"));
+        assert!(!has_flag(&args, "-d"));
+        assert!(has_pair(&args, "--hostname", "host"));
+        assert!(has_pair(&args, "-p", "tcp://a:1"));
+        assert_eq!(args.iter().filter(|arg| *arg == "-p").count(), 1);
+        assert!(has_pair(&args, "--disable-ipv6", "true"));
+        assert!(has_pair(&args, "--compression", "zstd"));
+        assert!(has_flag(&args, "--foo"));
+        assert!(has_flag(&args, "bar"));
     }
 }

@@ -1,0 +1,815 @@
+//! 已组网节点卡片网格：字段开关、隐藏节点、拖拽排序与手动刷新。
+
+use std::collections::{HashMap, HashSet};
+
+use cpui::{Align, Color, IconName, Style, Ui};
+use hppet_core::models::PeerInfo;
+
+use crate::format::{format_bytes, format_time_hms};
+use crate::theme::{dim_color, hover_color, line_soft_color};
+use crate::widgets::{self, BadgeTone, ButtonKind};
+
+pub const PEER_COLUMNS: [(&str, &str); 10] = [
+    ("cost", "链路"),
+    ("latMs", "延迟"),
+    ("natType", "NAT"),
+    ("ipv4", "地址"),
+    ("hostname", "主机名"),
+    ("tunnelProto", "协议"),
+    ("lossRate", "丢包率"),
+    ("version", "内核版本"),
+    ("rxBytes", "接收"),
+    ("txBytes", "发送"),
+];
+
+/// 显示设置菜单的顺序：地址固定第一，主机名不参与开关。
+const MENU_COLUMNS: [(&str, &str); 9] = [
+    ("ipv4", "地址"),
+    ("cost", "链路"),
+    ("latMs", "延迟"),
+    ("natType", "NAT"),
+    ("tunnelProto", "协议"),
+    ("lossRate", "丢包率"),
+    ("version", "内核版本"),
+    ("rxBytes", "接收"),
+    ("txBytes", "发送"),
+];
+
+pub const DEFAULT_PEER_COLUMNS: [&str; 8] = [
+    "ipv4",
+    "hostname",
+    "cost",
+    "latMs",
+    "natType",
+    "version",
+    "tunnelProto",
+    "lossRate",
+];
+
+const REFRESH_OPTIONS: [(u64, &str); 6] = [
+    (1000, "1 秒"),
+    (2000, "2 秒"),
+    (3000, "3 秒"),
+    (5000, "5 秒"),
+    (10000, "10 秒"),
+    (0, "手动"),
+];
+
+/// 本机节点判定：Android 是 `Local`，桌面 easytier-cli 输出 `relay(0)`。
+pub(crate) fn is_local_peer(peer: &PeerInfo) -> bool {
+    let cost = peer.cost.trim().to_lowercase();
+    cost == "local" || cost == "relay(0)"
+}
+
+fn is_blank(value: &str) -> bool {
+    value.is_empty() || value == "-"
+}
+
+/// 隐藏节点用主机名作为稳定标识；主机名为空时退回节点 ID。
+pub(crate) fn peer_hide_key(peer: &PeerInfo) -> String {
+    let key = if !peer.hostname.is_empty() {
+        &peer.hostname
+    } else {
+        &peer.id
+    };
+    key.trim().to_string()
+}
+
+fn peer_addr_key(peer: &PeerInfo) -> String {
+    if !peer.id.is_empty() {
+        peer.id.clone()
+    } else {
+        peer.hostname.clone()
+    }
+}
+
+fn nat_label(value: &str) -> String {
+    let label = match value.trim().to_lowercase().as_str() {
+        "unknown" => "未知",
+        "openinternet" => "开放互联网",
+        "nopat" => "无 NAT",
+        "fullcone" => "全锥形",
+        "restricted" => "地址受限",
+        "portrestricted" => "端口受限",
+        "symmetric" => "对称型",
+        "symudpfirewall" => "对称型 UDP 防火墙",
+        "symmetriceasyinc" => "对称型（易增）",
+        "symmetriceasydec" => "对称型（易减）",
+        _ => return value.to_string(),
+    };
+    label.to_string()
+}
+
+/// `tcp://host:port` → `host:port`；无法去掉 scheme 时原样返回。
+fn clean_server_addr(addr: &str) -> String {
+    let trimmed = addr.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.first().is_some_and(|b| b.is_ascii_alphabetic()) {
+        let mut index = 1;
+        while index < bytes.len()
+            && (bytes[index].is_ascii_alphanumeric()
+                || matches!(bytes[index], b'+' | b'.' | b'-'))
+        {
+            index += 1;
+        }
+        if trimmed[index..].starts_with("://") {
+            let rest = cleaned_rest(&trimmed[index + 3..]);
+            if !rest.is_empty() {
+                return rest.to_string();
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+fn cleaned_rest(rest: &str) -> &str {
+    rest.trim()
+}
+
+fn latency_color(t: &cpui::Theme, value: &str) -> Color {
+    let Ok(ms) = value.trim().parse::<f64>() else {
+        return t.muted_foreground;
+    };
+    if ms < 120.0 {
+        t.success
+    } else if ms < 300.0 {
+        t.warning
+    } else {
+        t.danger
+    }
+}
+
+fn field_value<'a>(peer: &'a PeerInfo, key: &str) -> &'a str {
+    match key {
+        "cost" => &peer.cost,
+        "latMs" => &peer.lat_ms,
+        "natType" => &peer.nat_type,
+        "ipv4" => &peer.ipv4,
+        "hostname" => &peer.hostname,
+        "tunnelProto" => &peer.tunnel_proto,
+        "lossRate" => &peer.loss_rate,
+        "version" => &peer.version,
+        "rxBytes" => &peer.rx_bytes,
+        "txBytes" => &peer.tx_bytes,
+        _ => "",
+    }
+}
+
+pub(crate) struct PeerTableView<'a> {
+    pub peers: &'a [PeerInfo],
+    pub running: bool,
+    pub updated_at: Option<u64>,
+    pub error: Option<&'a str>,
+    pub columns: &'a [String],
+    pub refresh_ms: u64,
+    pub server_addrs: &'a [String],
+    pub order: &'a [String],
+    pub hidden_peers: &'a [String],
+    pub fetching: bool,
+}
+
+pub(crate) enum PeerTableAction {
+    Refresh,
+    ChangeRefresh(u64),
+    ToggleColumn(String),
+    ResetColumns,
+    Reorder(Vec<String>),
+    Hide(String),
+    Unhide(String),
+}
+
+#[derive(Clone)]
+struct PeerDrag(String);
+
+fn server_addr_by_peer(
+    sorted: &[&PeerInfo],
+    server_addrs: &[String],
+) -> HashMap<String, String> {
+    let addrs: Vec<&str> = server_addrs
+        .iter()
+        .map(|addr| addr.trim())
+        .filter(|addr| !addr.is_empty())
+        .collect();
+    let mut map = HashMap::new();
+    if addrs.is_empty() {
+        return map;
+    }
+    let mut index = 0usize;
+    for peer in sorted {
+        if !is_blank(&peer.ipv4) {
+            continue;
+        }
+        let Some(addr) = addrs.get(index) else {
+            break;
+        };
+        index += 1;
+        map.insert(peer_addr_key(peer), clean_server_addr(addr));
+    }
+    map
+}
+
+pub(crate) fn peer_table(
+    ui: &mut Ui<'_>,
+    view: &PeerTableView<'_>,
+    actions: &mut Vec<PeerTableAction>,
+) {
+    let t = ui.theme();
+    let border = t.border.alpha(0.7);
+    let dim = dim_color(&t);
+    let muted = t.muted_foreground;
+
+    let hidden_set: HashSet<&str> = view.hidden_peers.iter().map(String::as_str).collect();
+    let visible: Vec<&PeerInfo> = view
+        .peers
+        .iter()
+        .filter(|peer| !hidden_set.contains(peer_hide_key(peer).as_str()))
+        .collect();
+    let hidden_list: Vec<&PeerInfo> = view
+        .peers
+        .iter()
+        .filter(|peer| hidden_set.contains(peer_hide_key(peer).as_str()))
+        .collect();
+
+    let order_index: HashMap<&str, usize> = view
+        .order
+        .iter()
+        .enumerate()
+        .map(|(index, key)| (key.as_str(), index))
+        .collect();
+    let mut sorted: Vec<&PeerInfo> = visible;
+    sorted.sort_by(|a, b| {
+        let a_key = peer_addr_key(a);
+        let b_key = peer_addr_key(b);
+        let ai = order_index.get(a_key.as_str()).copied();
+        let bi = order_index.get(b_key.as_str()).copied();
+        match (ai, bi) {
+            (Some(ai), Some(bi)) if ai != bi => return ai.cmp(&bi),
+            (Some(_), None) => return std::cmp::Ordering::Less,
+            (None, Some(_)) => return std::cmp::Ordering::Greater,
+            _ => {}
+        }
+        let a_local = is_local_peer(a);
+        let b_local = is_local_peer(b);
+        match (a_local, b_local) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.hostname.cmp(&b.hostname),
+        }
+    });
+    let sorted_keys: Vec<String> = sorted.iter().map(|peer| peer_addr_key(peer)).collect();
+    let server_addrs = server_addr_by_peer(&sorted, view.server_addrs);
+
+    let show_address = view.columns.iter().any(|column| column == "ipv4");
+    let fields: Vec<(&str, &str)> = PEER_COLUMNS
+        .iter()
+        .copied()
+        .filter(|(key, _)| {
+            *key != "hostname"
+                && *key != "ipv4"
+                && view.columns.iter().any(|column| column == key)
+        })
+        .collect();
+
+    widgets::plain_card(ui).children(|ui| {
+        // 标题栏
+        let t = ui.theme();
+        let dim = dim_color(&t);
+        ui.row()
+            .w_fill()
+            .px(16)
+            .py(8)
+            .gap(12)
+            .items_center()
+            .justify_between()
+            .children(|ui| {
+                ui.row().gap(6).items_center().min_w(0).children(|ui| {
+                    let t = ui.theme();
+                    ui.icon(IconName::Users).size(14.0).text_color(dim);
+                    ui.text("已组网节点").text_size(13.0).text_color(dim);
+                    ui.container(
+                        Style::row()
+                            .px(6)
+                            .py(2)
+                            .rounded(6)
+                            .bg(t.muted)
+                            .items_center(),
+                    )
+                    .children(|ui| {
+                        let color = ui.theme().muted_foreground;
+                        ui.text(sorted.len())
+                            .text_size(11.5)
+                            .text_color(color);
+                    });
+                    if !hidden_list.is_empty() {
+                        let trigger = widgets::button(
+                            ui,
+                            format_args!("隐藏 {}", hidden_list.len()),
+                            ButtonKind::Ghost,
+                        )
+                        .icon(IconName::EyeOff)
+                        .small()
+                        .tooltip("查看已隐藏节点")
+                        .response();
+                        ui.popover(&trigger)
+                            .w(220.0)
+                            .align(Align::Start)
+                            .children(|ui| {
+                                let t = ui.theme();
+                                ui.row()
+                                    .w_fill()
+                                    .px(8)
+                                    .py(4)
+                                    .justify_between()
+                                    .children(|ui| {
+                                        let t = ui.theme();
+                                        ui.text("已隐藏节点")
+                                            .text_size(11.5)
+                                            .font_medium()
+                                            .text_color(t.muted_foreground);
+                                        ui.text(hidden_list.len())
+                                            .mono()
+                                            .text_size(11.0)
+                                            .text_color(t.muted_foreground.alpha(0.7));
+                                    });
+                                ui.container(Style::column().w_fill().max_h(240.0))
+                                    .children(|ui| {
+                                        ui.scroll()
+                                            .w_fill()
+                                            .max_h(240.0)
+                                            .gap(2)
+                                            .scrollbar_gutter()
+                                            .children(|ui| {
+                                            for peer in &hidden_list {
+                                                let key = peer_hide_key(peer);
+                                                let label = if !peer.hostname.is_empty() {
+                                                    peer.hostname.clone()
+                                                } else if !peer.ipv4.is_empty() {
+                                                    peer.ipv4.clone()
+                                                } else {
+                                                    "未知主机".into()
+                                                };
+                                                let row = ui
+                                                    .container(
+                                                        Style::row()
+                                                            .w_fill()
+                                                            .gap(8)
+                                                            .px(8)
+                                                            .py(6)
+                                                            .items_center()
+                                                            .justify_between()
+                                                            .rounded(6),
+                                                    )
+                                                    .children_with_response(|ui| {
+                                                        let t = ui.theme();
+                                                        ui.text(label)
+                                                            .text_size(12.0)
+                                                            .text_color(dim_color(&t))
+                                                            .truncate();
+                                                        if widgets::button(
+                                                            ui,
+                                                            "取消隐藏",
+                                                            ButtonKind::Outline,
+                                                        )
+                                                        .icon(IconName::Eye)
+                                                        .icon_only()
+                                                        .small()
+                                                        .tooltip("取消隐藏")
+                                                        .clicked()
+                                                        {
+                                                            actions.push(PeerTableAction::Unhide(
+                                                                key.clone(),
+                                                            ));
+                                                        }
+                                                    });
+                                                let _ = row;
+                                            }
+                                        });
+                                    });
+                                let _ = t;
+                            });
+                    }
+                });
+
+                ui.row().gap(4).items_center().children(|ui| {
+                    let mut current_ms = view.refresh_ms;
+                    if ui
+                        .select(&mut current_ms, &REFRESH_OPTIONS)
+                        .small()
+                        .w(74)
+                        .tooltip("刷新频率")
+                        .changed()
+                    {
+                        actions.push(PeerTableAction::ChangeRefresh(current_ms));
+                    }
+                    if widgets::button(ui, "立即刷新", ButtonKind::Ghost)
+                        .icon(IconName::Refresh)
+                        .icon_only()
+                        .small()
+                        .loading(view.fetching)
+                        .tooltip("立即刷新")
+                        .clicked()
+                    {
+                        actions.push(PeerTableAction::Refresh);
+                    }
+                    let trigger = widgets::button(ui, "显示设置", ButtonKind::Ghost)
+                        .icon(IconName::Table)
+                        .icon_only()
+                        .small()
+                        .tooltip("显示设置")
+                        .response();
+                    let columns = view.columns;
+                    ui.popover(&trigger)
+                        .align(Align::End)
+                        .w(252.0)
+                        .children(|ui| {
+                            let enabled = MENU_COLUMNS
+                                .iter()
+                                .filter(|(key, _)| columns.iter().any(|item| item == key))
+                                .count();
+                            ui.row()
+                                .w_fill()
+                                .px(8)
+                                .py(4)
+                                .justify_between()
+                                .items_center()
+                                .children(|ui| {
+                                    let t = ui.theme();
+                                    ui.text("显示列")
+                                        .text_size(11.5)
+                                        .font_medium()
+                                        .text_color(t.muted_foreground);
+                                    ui.text(format_args!("{enabled}/{}", MENU_COLUMNS.len()))
+                                        .mono()
+                                        .text_size(11.0)
+                                        .text_color(t.muted_foreground.alpha(0.7));
+                                });
+                            ui.grid_cols(2).w_fill().gap(4).children(|ui| {
+                                for (key, label) in MENU_COLUMNS {
+                                    let mut active =
+                                        columns.iter().any(|item| item == key);
+                                    if ui.checkbox(&mut active, label).changed() {
+                                        actions.push(PeerTableAction::ToggleColumn(
+                                            key.to_string(),
+                                        ));
+                                    }
+                                }
+                            });
+                            widgets::divider(ui);
+                            if widgets::button(ui, "恢复默认", ButtonKind::Ghost)
+                                .icon(IconName::RotateCcw)
+                                .small()
+                                .w_fill()
+                                .clicked()
+                            {
+                                actions.push(PeerTableAction::ResetColumns);
+                            }
+                        });
+                });
+            });
+        widgets::divider(ui);
+
+        // 节点卡片网格
+        if sorted.is_empty() {
+            let message = if !hidden_list.is_empty() {
+                format!(
+                    "所有节点都已隐藏（{} 个），点击「隐藏 {}」可恢复",
+                    hidden_list.len(),
+                    hidden_list.len()
+                )
+            } else if view.running {
+                "已连接，正在等待其他节点加入".to_string()
+            } else {
+                "连接后这里会显示已组网的节点".to_string()
+            };
+            ui.column()
+                .w_fill()
+                .py(24)
+                .gap(4)
+                .items_center()
+                .justify_center()
+                .children(|ui| {
+                    let t = ui.theme();
+                    ui.text(message)
+                        .text_size(13.0)
+                        .text_color(t.muted_foreground);
+                    if let Some(error) = view.error {
+                        ui.text(error)
+                            .text_size(11.5)
+                            .text_color(t.danger.alpha(0.8));
+                    }
+                });
+        } else {
+            let show_address = show_address;
+            ui.grid(240.0).w_fill().p(12).gap(8).children(|ui| {
+                for peer in &sorted {
+                    let key = peer_addr_key(peer);
+                    let local = is_local_peer(peer);
+                    let dragged = ui
+                        .drag_payload::<PeerDrag>()
+                        .map(|payload| payload.0 == key)
+                        .unwrap_or(false);
+                    let drop_hover = ui.local(("peer-drop", key.as_str()), || false);
+                    let t = ui.theme();
+                    let (border_color, bg) = if local {
+                        (t.accent.alpha(0.35), t.accent.alpha(0.06))
+                    } else {
+                        (t.border.alpha(0.6), t.muted)
+                    };
+                    let (border_color, bg) = if drop_hover && !dragged {
+                        (t.accent.alpha(0.7), t.accent.alpha(0.1))
+                    } else {
+                        (border_color, bg)
+                    };
+                    let hover_border = t.accent.alpha(0.35);
+                    let style = Style::column()
+                        .w_fill()
+                        .min_w(0)
+                        .px(12)
+                        .py(10)
+                        .gap(0)
+                        .rounded(10)
+                        .border(1, border_color)
+                        .bg(bg)
+                        .when(dragged, |style| style.opacity(0.5));
+                    let (_, response) = ui
+                        .container(style)
+                        .hover(move |style| style.border(1, hover_border))
+                        .children_with_response(|ui| {
+                            // 标题：状态点 + 主机名 + 本机标记 + 隐藏按钮
+                            ui.row().w_fill().gap(6).items_center().children(|ui| {
+                                let t = ui.theme();
+                                let dot_color = if local { t.accent } else { t.success };
+                                let _ = ui.canvas(6, 6).paint(move |paint| {
+                                    paint.rounded(
+                                        cpui::Rect::new(0.0, 0.0, 6.0, 6.0),
+                                        3.0,
+                                        dot_color,
+                                    );
+                                });
+                                let hostname = if peer.hostname.is_empty() {
+                                    "未知主机".to_string()
+                                } else {
+                                    peer.hostname.clone()
+                                };
+                                {
+                                    let title = ui
+                                        .text(&hostname)
+                                        .text_size(13.0)
+                                        .font_medium()
+                                        .truncate()
+                                        .w_fill();
+                                    if !peer.hostname.is_empty() {
+                                        let _ = title.tooltip(&peer.hostname);
+                                    }
+                                }
+                                if local {
+                                    widgets::badge(ui, "本机", BadgeTone::Brand);
+                                }
+                                if widgets::button(ui, "隐藏此节点", ButtonKind::Ghost)
+                                    .icon(IconName::EyeOff)
+                                    .icon_only()
+                                    .small()
+                                    .tooltip("隐藏此节点")
+                                    .clicked()
+                                {
+                                    actions.push(PeerTableAction::Hide(key.clone()));
+                                }
+                            });
+
+                            // 地址
+                            if show_address {
+                                let t = ui.theme();
+                                let addr_key = peer_addr_key(peer);
+                                if !is_blank(&peer.ipv4) {
+                                    ui.text(&peer.ipv4)
+                                        .mono()
+                                        .tabular_nums(true)
+                                        .text_size(12.0)
+                                        .text_color(dim_color(&t))
+                                        .truncate();
+                                } else if let Some(server) =
+                                    server_addrs.get(addr_key.as_str())
+                                {
+                                    ui.text(server)
+                                        .mono()
+                                        .text_size(11.5)
+                                        .text_color(t.accent)
+                                        .tooltip("服务器节点地址")
+                                        .truncate();
+                                } else if !is_blank(&peer.id) {
+                                    ui.row().gap(4).items_center().children(|ui| {
+                                        let t = ui.theme();
+                                        ui.text("节点 ID")
+                                            .text_size(11.5)
+                                            .text_color(t.muted_foreground.alpha(0.7));
+                                        ui.text(&peer.id)
+                                            .mono()
+                                            .text_size(11.5)
+                                            .text_color(t.muted_foreground.alpha(0.7))
+                                            .truncate();
+                                    });
+                                } else {
+                                    ui.text("未分配地址")
+                                        .text_size(11.5)
+                                        .text_color(t.muted_foreground.alpha(0.6));
+                                }
+                            }
+
+                            // 字段 chips
+                            let card_fields: Vec<(&str, &str)> = fields
+                                .iter()
+                                .copied()
+                                .filter(|(field_key, _)| {
+                                    !(local && *field_key == "cost")
+                                        && !is_blank(field_value(peer, field_key))
+                                })
+                                .collect();
+                            if !card_fields.is_empty() {
+                                ui.container(Style::row().w_fill().flex_wrap().gap(4).mt(8))
+                                    .children(|ui| {
+                                        for (field_key, label) in card_fields {
+                                            let t = ui.theme();
+                                            ui.container(
+                                                Style::row()
+                                                    .gap(6)
+                                                    .items_center()
+                                                    .px(6)
+                                                    .py(2)
+                                                    .rounded(6)
+                                                    .bg(t.muted)
+                                                    .max_w(u32::MAX),
+                                            )
+                                            .children(|ui| {
+                                                let t = ui.theme();
+                                                ui.text(label)
+                                                    .text_size(11.0)
+                                                    .text_color(t.muted_foreground);
+                                                render_field_value(ui, peer, field_key);
+                                            });
+                                        }
+                                    });
+                            }
+                        });
+                    // 拖拽排序：整张卡片（除按钮外）都可拖动，卡片间可放置
+                    let drag_payload_key = key.clone();
+                    let _dragging_this =
+                        ui.drag_source(&response, || PeerDrag(drag_payload_key));
+                    let mut target = ui.drop_target::<PeerDrag>(&response);
+                    let hovered_now = target.hovered();
+                    let relative = target.pointer_relative();
+                    if let Some(payload) = target.drop() {
+                        if payload.0 != key {
+                            let after = relative.map(|(rx, _)| rx >= 0.5).unwrap_or(false);
+                            let mut keys = sorted_keys.clone();
+                            if let Some(from) = keys.iter().position(|item| item == &payload.0)
+                            {
+                                keys.remove(from);
+                            }
+                            if let Some(to) = keys.iter().position(|item| item == &key) {
+                                let insert = if after { to + 1 } else { to };
+                                keys.insert(insert.min(keys.len()), payload.0);
+                                actions.push(PeerTableAction::Reorder(keys));
+                            }
+                        }
+                    }
+                    let drop_key = key.clone();
+                    ui.local_mut(("peer-drop", drop_key.as_str()), || false, |value| {
+                        *value = hovered_now;
+                    });
+                }
+            });
+        }
+
+        // 更新时间
+        if let Some(updated_at) = view.updated_at {
+            widgets::divider(ui);
+            ui.row().w_fill().px(16).py(6).justify_end().children(|ui| {
+                let t = ui.theme();
+                ui.text(format_args!(
+                    "更新于 {}",
+                    format_time_hms(updated_at)
+                ))
+                .mono()
+                .text_size(11.0)
+                .text_color(t.muted_foreground.alpha(0.7));
+            });
+        }
+    });
+
+    // 拖拽时跟随指针显示主机名
+    if let Some(payload) = ui.drag_payload::<PeerDrag>() {
+        if let Some(peer) = view
+            .peers
+            .iter()
+            .find(|peer| peer_addr_key(peer) == payload.0)
+        {
+            let name = if peer.hostname.is_empty() {
+                "未知主机".to_string()
+            } else {
+                peer.hostname.clone()
+            };
+            ui.drag_preview(|ui| {
+                ui.text(name).text_size(12.0).font_medium();
+            });
+        }
+    }
+
+    let _ = (border, dim, muted, hover_color(&ui.theme()), line_soft_color(&ui.theme()));
+}
+
+/// 对应 JS `Number.parseInt(raw, 10)`：取开头可选的符号与连续数字，忽略后面的单位。
+fn parse_leading_i64(raw: &str) -> Option<i64> {
+    let trimmed = raw.trim();
+    let mut end = 0usize;
+    for (index, ch) in trimmed.char_indices() {
+        if index == 0 && (ch == '-' || ch == '+') {
+            end = ch.len_utf8();
+        } else if ch.is_ascii_digit() {
+            end = index + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if end == 0 {
+        return None;
+    }
+    trimmed[..end].parse::<i64>().ok()
+}
+
+fn render_field_value(ui: &mut Ui<'_>, peer: &PeerInfo, key: &str) {
+    let t = ui.theme();
+    match key {
+        "natType" => {
+            let label = nat_label(&peer.nat_type);
+            ui.text(label)
+                .text_size(11.5)
+                .text_color(t.foreground)
+                .tooltip(&peer.nat_type);
+        }
+        "tunnelProto" => {
+            ui.text(peer.tunnel_proto.to_uppercase())
+                .text_size(11.0)
+                .text_color(dim_color(&t));
+        }
+        "latMs" => {
+            let color = latency_color(&t, &peer.lat_ms);
+            ui.text(format_args!("{} ms", peer.lat_ms))
+                .mono()
+                .font_medium()
+                .tabular_nums(true)
+                .text_size(11.5)
+                .text_color(color);
+        }
+        "lossRate" => {
+            let loss = peer.loss_rate.trim().parse::<f64>().unwrap_or(0.0);
+            let color = if loss > 0.0 {
+                t.warning
+            } else {
+                dim_color(&t)
+            };
+            ui.text(&peer.loss_rate)
+                .mono()
+                .tabular_nums(true)
+                .text_size(11.5)
+                .text_color(color);
+        }
+        "version" => {
+            let version = peer.version.split('-').next().unwrap_or(&peer.version);
+            ui.text(version)
+                .mono()
+                .tabular_nums(true)
+                .text_size(11.5)
+                .text_color(dim_color(&t));
+        }
+        "cost" => {
+            let color = if peer.cost == "p2p" {
+                t.success
+            } else {
+                t.warning
+            };
+            ui.text(&peer.cost)
+                .text_size(11.5)
+                .text_color(color);
+        }
+        "rxBytes" | "txBytes" => {
+            let raw = if key == "rxBytes" {
+                &peer.rx_bytes
+            } else {
+                &peer.tx_bytes
+            };
+            let text = parse_leading_i64(raw)
+                .map(format_bytes)
+                .unwrap_or_else(|| "—".into());
+            ui.text(text)
+                .mono()
+                .tabular_nums(true)
+                .text_size(11.5)
+                .text_color(dim_color(&t));
+        }
+        _ => {
+            ui.text(field_value(peer, key))
+                .text_size(11.5)
+                .text_color(t.foreground);
+        }
+    }
+}

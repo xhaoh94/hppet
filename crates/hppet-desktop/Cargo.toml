@@ -1,0 +1,10 @@
+[package]
+name = "hppet-desktop"
+version = "0.1.16"
+description = "hppet - cpui desktop application"
+authors = ["ylk"]
+edition = "2024"
+
+[dependencies]
+cpui = "=0.3.0"
+hppet-ui = { path = "../hppet-ui" }

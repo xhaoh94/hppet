@@ -1,27 +1,38 @@
 mod commands;
-mod elevate;
-mod engine;
-mod kernel;
-mod models;
-mod monitor;
-mod probe;
-mod store;
+#[cfg(target_os = "android")]
 mod updater;
 #[cfg(target_os = "android")]
 mod vpn;
 
-use std::sync::Mutex;
+use std::sync::Arc;
+
+use hppet_core::app::{AppCore, CoreDeps};
+use hppet_core::event::{CoreEvent, EventSink};
 
 #[cfg(desktop)]
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
-#[cfg(desktop)]
-use tauri::Emitter;
-use tauri::{Manager, WindowEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 use commands::AppState;
+
+/// 把 core 的 `CoreEvent` 转发为 Tauri 事件。
+struct TauriEventSink(tauri::AppHandle);
+
+impl EventSink for TauriEventSink {
+    fn emit(&self, event: CoreEvent) {
+        match event {
+            CoreEvent::EngineLog(line) => {
+                let _ = self.0.emit("engine-log", line);
+            }
+            CoreEvent::UpdateProgress(progress) => {
+                let _ = self.0.emit("update-progress", progress);
+            }
+        }
+    }
+}
 
 /// 托盘的「连接 / 断开」菜单项句柄，用于跟随内核状态改文案
 #[cfg(desktop)]
@@ -131,24 +142,16 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
-            let store = store::Store::load(data_dir);
-            let core_path = store.settings.core_path.clone();
-
-            let http = reqwest::Client::builder()
-                .user_agent("hppet/0.1")
-                .timeout(std::time::Duration::from_secs(25))
-                .build()
-                .map_err(|e| e.to_string())?;
-
-            app.manage(AppState {
-                store: Mutex::new(store),
-                engine: Mutex::new(engine::Engine {
-                    core_path,
-                    ..Default::default()
-                }),
-                http,
-                external: Mutex::new(None),
-            });
+            let sink: Arc<dyn EventSink> = Arc::new(TauriEventSink(app.handle().clone()));
+            #[cfg(target_os = "android")]
+            let deps = CoreDeps {
+                sink,
+                vpn: Arc::new(vpn::TauriVpn::new(app.handle().clone())),
+            };
+            #[cfg(not(target_os = "android"))]
+            let deps = CoreDeps { sink };
+            let core = AppCore::new(data_dir, deps)?;
+            app.manage(core);
 
             let tray_ready = match setup_tray(app) {
                 Ok(()) => true,
@@ -264,7 +267,7 @@ pub fn run() {
                     }
                 }
                 if let Ok(mut engine) = state.engine.lock() {
-                    engine.stop(handle, "应用退出");
+                    engine.stop("应用退出");
                 }
             }
         }

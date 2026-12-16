@@ -198,6 +198,23 @@ pub struct EngineStatus {
     pub logs: Vec<String>,
 }
 
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerInfo {
+    pub id: String,
+    pub ipv4: String,
+    pub cidr: String,
+    pub hostname: String,
+    pub cost: String,
+    pub lat_ms: String,
+    pub loss_rate: String,
+    pub rx_bytes: String,
+    pub tx_bytes: String,
+    pub tunnel_proto: String,
+    pub nat_type: String,
+    pub version: String,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bootstrap {

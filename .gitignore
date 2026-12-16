@@ -23,6 +23,10 @@ dist-ssr
 *.sln
 *.sw?
 
+# Rust build artifacts (workspace root)
+/target
+/spikes/cpui-probe/target
+
 # Build and release artifacts
 releases/
 *.apk

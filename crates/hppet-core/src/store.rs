@@ -93,3 +93,95 @@ impl Store {
         self.dir.join("engines")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "hppet-store-test-{name}-{}-{unique}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn migrates_vpn_follow_app_exit_for_existing_settings() {
+        let dir = temp_dir("follow");
+        fs::create_dir_all(&dir).unwrap();
+
+        fs::write(dir.join("settings.json"), r#"{"vpnFollowAppExit":true}"#).unwrap();
+        assert!(Store::load(dir.clone()).settings.vpn_follow_app_exit);
+
+        fs::write(dir.join("settings.json"), r#"{"autoStart":false}"#).unwrap();
+        assert!(!Store::load(dir.clone()).settings.vpn_follow_app_exit);
+
+        let fresh = temp_dir("fresh");
+        let store = Store::load(fresh.clone());
+        assert!(store.settings.vpn_follow_app_exit);
+        assert!(fresh.join("settings.json").is_file());
+
+        fs::remove_dir_all(&dir).ok();
+        fs::remove_dir_all(&fresh).ok();
+    }
+
+    #[test]
+    fn migrates_old_default_peer_columns_once() {
+        let dir = temp_dir("columns");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("settings.json"),
+            r#"{"peerColumns":["ipv4","hostname","tunnelProto","lossRate","latMs","version"]}"#,
+        )
+        .unwrap();
+
+        let store = Store::load(dir.clone());
+        assert!(store.settings.peer_columns.iter().any(|c| c == "cost"));
+        let again = Store::load(dir.clone());
+        assert_eq!(
+            again
+                .settings
+                .peer_columns
+                .iter()
+                .filter(|c| *c == "cost")
+                .count(),
+            1
+        );
+
+        let custom = temp_dir("custom-columns");
+        fs::create_dir_all(&custom).unwrap();
+        fs::write(
+            custom.join("settings.json"),
+            r#"{"peerColumns":["hostname"]}"#,
+        )
+        .unwrap();
+        let store = Store::load(custom.clone());
+        assert_eq!(store.settings.peer_columns, vec!["hostname".to_string()]);
+        assert_eq!(store.engines_dir(), custom.join("engines"));
+
+        fs::remove_dir_all(&dir).ok();
+        fs::remove_dir_all(&custom).ok();
+    }
+
+    #[test]
+    fn detects_custom_engines_dir_from_legacy_settings() {
+        let dir = temp_dir("engines");
+        fs::create_dir_all(&dir).unwrap();
+        let custom = dir.join("other-engines");
+        fs::write(
+            dir.join("settings.json"),
+            serde_json::json!({ "enginesDir": custom.to_string_lossy() }).to_string(),
+        )
+        .unwrap();
+        let store = Store::load(dir.clone());
+        assert!(store.settings.engines_dir_custom);
+        assert_eq!(store.engines_dir(), custom);
+
+        fs::remove_dir_all(&dir).ok();
+    }
+}

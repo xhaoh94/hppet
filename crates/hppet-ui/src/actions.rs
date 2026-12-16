@@ -1,0 +1,677 @@
+//! 后台动作、异步回传消息处理、轮询与状态更新（从 `useApp.ts` 的 action 层迁移）。
+
+use std::time::Instant;
+
+use hppet_core::{
+    app::KernelDirResult,
+    kernel::KernelRelease,
+    models::{PeerInfo, Profile},
+    monitor::MonitorGroup,
+    probe::ExternalCore,
+    update::AppUpdate,
+};
+use serde_json::Value;
+
+use crate::app::{HppetApp, Tab, ToastTone, UiMessage, UpdateStage};
+use crate::format::now_ms;
+
+impl HppetApp {
+    pub(crate) fn external_found(&self) -> bool {
+        self.external.as_ref().map(|external| external.found).unwrap_or(false)
+    }
+
+    pub(crate) fn external_active(&self) -> bool {
+        !self.status.running && self.vpn_recovery().is_none() && self.external_found()
+    }
+
+    fn spawn_fetch_nodes(&mut self) {
+        let core = self.core.clone();
+        let tx = self.tx.clone();
+        let sink = self.sink.clone();
+        self.runtime.spawn(async move {
+            let result = core.fetch_monitor_nodes().await;
+            let _ = tx.send(UiMessage::NodesLoaded(result));
+            sink.wake();
+        });
+    }
+
+    pub(crate) fn pull_nodes(&mut self) {
+        if self.nodes_loading {
+            return;
+        }
+        self.nodes_loading = true;
+        self.spawn_fetch_nodes();
+    }
+
+    pub(crate) fn ensure_nodes_loaded(&mut self) {
+        let stale = match self.nodes_at {
+            Some(at) => now_ms().saturating_sub(at) > 60_000,
+            None => true,
+        };
+        if stale && !self.nodes_loading {
+            self.pull_nodes();
+        }
+    }
+
+    pub(crate) fn on_tab_changed(&mut self) {
+        match self.tab {
+            Tab::Nodes => self.ensure_nodes_loaded(),
+            Tab::Overview => self.last_peers_poll = None,
+            _ => {}
+        }
+    }
+
+    fn spawn_peers_fetch(&mut self) {
+        if self.peers_fetching {
+            return;
+        }
+        self.peers_fetching = true;
+        let core = self.core.clone();
+        let tx = self.tx.clone();
+        let sink = self.sink.clone();
+        self.runtime.spawn(async move {
+            let result = core.fetch_peers().await;
+            let _ = tx.send(UiMessage::PeersLoaded(result));
+            sink.wake();
+        });
+    }
+
+    pub(crate) fn poll_peers_if_due(&mut self) {
+        let active = self.tab == Tab::Overview
+            && (self.status.running || self.external_found());
+        if !active {
+            self.last_peers_poll = None;
+            return;
+        }
+        let now = Instant::now();
+        let refresh_ms = self.settings.peer_refresh_ms;
+        let due = match self.last_peers_poll {
+            None => true,
+            Some(last) => {
+                refresh_ms > 0 && now.duration_since(last).as_millis() as u64 >= refresh_ms
+            }
+        };
+        if due && !self.peers_fetching {
+            self.last_peers_poll = Some(now);
+            self.spawn_peers_fetch();
+        }
+    }
+
+    /// 手动刷新或轮询触发的节点拉取；未连接且没有外部内核时清空节点列表。
+    pub(crate) fn refresh_peers_now(&mut self) {
+        if !self.status.running && !self.external_found() {
+            self.peers.clear();
+            self.peers_at = None;
+            self.peers_error = None;
+            return;
+        }
+        self.spawn_peers_fetch();
+    }
+
+    pub(crate) fn load_external(&mut self) {
+        if self.status.running {
+            self.external = None;
+            return;
+        }
+        if self.probing_external {
+            return;
+        }
+        self.probing_external = true;
+        let core = self.core.clone();
+        let tx = self.tx.clone();
+        let sink = self.sink.clone();
+        self.runtime.spawn_blocking(move || {
+            let result = hppet_core::probe::probe();
+            let stored = core.set_external_core(result);
+            let _ = tx.send(UiMessage::ExternalProbed(Ok(stored)));
+            sink.wake();
+        });
+    }
+
+    pub(crate) fn kill_external(&mut self) {
+        let Some(external) = self.external.clone().filter(|external| external.found) else {
+            return;
+        };
+        match self.core.kill_external_core(external.pid) {
+            Ok(()) => {
+                self.running_false_streak = 0;
+                self.external = None;
+                self.peers.clear();
+                self.peers_at = None;
+                self.peers_error = None;
+                self.notify("已结束外部内核", ToastTone::Ok);
+            }
+            Err(error) => self.notify(error, ToastTone::Err),
+        }
+    }
+
+    pub(crate) fn load_kernels(&mut self) {
+        if self.kernels_loading {
+            return;
+        }
+        self.kernels_loading = true;
+        let core = self.core.clone();
+        let tx = self.tx.clone();
+        let sink = self.sink.clone();
+        self.runtime.spawn(async move {
+            let result = core.kernel_list().await;
+            let _ = tx.send(UiMessage::KernelsLoaded(result));
+            sink.wake();
+        });
+    }
+
+    pub(crate) fn install_kernel(&mut self, tag: String, url: String) {
+        if self.downloading_kernel.is_some() {
+            return;
+        }
+        self.downloading_kernel = Some(tag.clone());
+        let core = self.core.clone();
+        let tx = self.tx.clone();
+        let sink = self.sink.clone();
+        self.runtime.spawn(async move {
+            let result = core.kernel_download(&tag, &url).await;
+            let _ = tx.send(UiMessage::KernelInstalled { tag, result });
+            sink.wake();
+        });
+    }
+
+    pub(crate) fn delete_kernel(&mut self, tag: &str) {
+        match self.core.kernel_delete(tag) {
+            Ok(()) => {
+                self.load_kernels();
+                self.notify(format!("已删除内核 {tag}"), ToastTone::Ok);
+            }
+            Err(error) => self.notify(error, ToastTone::Err),
+        }
+    }
+
+    pub(crate) fn set_kernel_dir(&mut self, dir: String) {
+        if self.status.running {
+            self.notify(
+                "组网运行中，请先断开连接再更换内核目录",
+                ToastTone::Err,
+            );
+            return;
+        }
+        let core = self.core.clone();
+        let tx = self.tx.clone();
+        let sink = self.sink.clone();
+        self.runtime.spawn_blocking(move || {
+            let result = core.kernel_dir_set(&dir);
+            let _ = tx.send(UiMessage::KernelDirChanged {
+                reset: false,
+                result,
+            });
+            sink.wake();
+        });
+    }
+
+    pub(crate) fn reset_kernel_dir(&mut self) {
+        if self.status.running {
+            self.notify(
+                "组网运行中，请先断开连接再重置内核目录",
+                ToastTone::Err,
+            );
+            return;
+        }
+        let core = self.core.clone();
+        let tx = self.tx.clone();
+        let sink = self.sink.clone();
+        self.runtime.spawn_blocking(move || {
+            let result = core.kernel_dir_reset();
+            let _ = tx.send(UiMessage::KernelDirChanged {
+                reset: true,
+                result,
+            });
+            sink.wake();
+        });
+    }
+
+    pub(crate) fn update_settings(&mut self, patch: Value) {
+        match self.core.settings_save(patch) {
+            Ok(settings) => self.settings = settings,
+            Err(error) => self.notify(error, ToastTone::Err),
+        }
+    }
+
+    pub(crate) fn toggle_autostart(&mut self) {
+        let next = !self.autostart;
+        match hppet_core::autostart::set(next) {
+            Ok(enabled) => {
+                self.autostart = enabled;
+                self.notify(
+                    if enabled {
+                        "已开启开机自启"
+                    } else {
+                        "已关闭开机自启"
+                    },
+                    ToastTone::Ok,
+                );
+            }
+            Err(error) => self.notify(error, ToastTone::Err),
+        }
+    }
+
+    pub(crate) fn save_profile(&mut self, profile: Profile) -> Option<String> {
+        let is_new = profile.id.is_empty();
+        let original_id = profile.id.clone();
+        if self.vpn_recovery().is_some()
+            && !is_new
+            && self.status.profile_id.as_deref() == Some(profile.id.as_str())
+        {
+            self.notify("请先取消恢复，再修改该组网配置", ToastTone::Err);
+            return None;
+        }
+        match self.core.profile_save(profile) {
+            Ok(profiles) => {
+                let saved_id = if is_new {
+                    profiles.last().map(|profile| profile.id.clone())
+                } else {
+                    Some(original_id)
+                };
+                self.profiles = profiles;
+                if let Some(id) = &saved_id {
+                    self.selected_id = Some(id.clone());
+                }
+                if is_new {
+                    if let Some(id) = &saved_id {
+                        self.settings.last_profile_id = Some(id.clone());
+                    }
+                    self.notify("配置已创建", ToastTone::Ok);
+                } else {
+                    self.notify("配置已保存", ToastTone::Ok);
+                }
+                saved_id
+            }
+            Err(error) => {
+                self.notify(error, ToastTone::Err);
+                None
+            }
+        }
+    }
+
+    pub(crate) fn delete_profile(&mut self, id: &str) {
+        match self.core.profile_delete(id) {
+            Ok(profiles) => {
+                if self.selected_id.as_deref() == Some(id) {
+                    self.selected_id = profiles.first().map(|profile| profile.id.clone());
+                }
+                if self.settings.last_profile_id.as_deref() == Some(id) {
+                    self.settings.last_profile_id = None;
+                }
+                self.profiles = profiles;
+                self.notify("配置已删除", ToastTone::Info);
+            }
+            Err(error) => self.notify(error, ToastTone::Err),
+        }
+    }
+
+    pub(crate) fn reorder_profiles(&mut self, ids: &[String]) {
+        let mut ordered = Vec::with_capacity(self.profiles.len());
+        for id in ids {
+            if let Some(index) = self.profiles.iter().position(|profile| &profile.id == id) {
+                ordered.push(self.profiles.remove(index));
+            }
+        }
+        ordered.append(&mut self.profiles);
+        self.profiles = ordered;
+        match self.core.profile_reorder(ids) {
+            Ok(profiles) => self.profiles = profiles,
+            Err(error) => self.notify(error, ToastTone::Err),
+        }
+    }
+
+    pub(crate) fn append_peer(&mut self, address: String) {
+        let Some(selected_id) = self.selected_id.clone() else {
+            self.notify("请先在「配置」里选择一个配置", ToastTone::Err);
+            return;
+        };
+        let Some(profile) = self
+            .profiles
+            .iter()
+            .find(|profile| profile.id == selected_id)
+            .cloned()
+        else {
+            self.notify("请先在「配置」里选择一个配置", ToastTone::Err);
+            return;
+        };
+        if profile.peers.iter().any(|peer| peer == &address) {
+            self.notify("该节点已在当前配置中", ToastTone::Info);
+            return;
+        }
+        let next = {
+            let mut profile = profile;
+            profile.peers.push(address);
+            profile
+        };
+        let name = next.name.clone();
+        if self.save_profile(next).is_some() {
+            self.notify(format!("已加入 {name}"), ToastTone::Ok);
+        }
+    }
+
+    pub(crate) fn check_app_update(&mut self, manual: bool) {
+        if self.update_stage.is_checking() {
+            return;
+        }
+        self.update_stage = UpdateStage::Checking;
+        self.update_error = None;
+        let core = self.core.clone();
+        let version = self.app_version.clone();
+        let tx = self.tx.clone();
+        let sink = self.sink.clone();
+        self.runtime.spawn(async move {
+            let result = core.app_update_check(&version).await;
+            let _ = tx.send(UiMessage::UpdateChecked { manual, result });
+            sink.wake();
+        });
+    }
+
+    pub(crate) fn download_app_update(&mut self) {
+        let Some(info) = self.update_info.clone() else {
+            self.check_app_update(true);
+            return;
+        };
+        self.update_stage = UpdateStage::Downloading;
+        self.update_progress = 0;
+        self.update_error = None;
+        let core = self.core.clone();
+        let tx = self.tx.clone();
+        let sink = self.sink.clone();
+        self.runtime.spawn(async move {
+            let result = core
+                .desktop_update_download(&info.url, &info.version, &info.signature)
+                .await;
+            let _ = tx.send(UiMessage::UpdateDownloaded(result));
+            sink.wake();
+        });
+    }
+
+    pub(crate) fn install_app_update(&mut self) {
+        self.update_error = None;
+        #[cfg(target_os = "android")]
+        {
+            self.update_stage = UpdateStage::Error;
+            self.update_error = Some("Android 更新将在阶段 5 接入".into());
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let Some(info) = self.update_info.clone() else {
+                self.update_stage = UpdateStage::Error;
+                self.update_error = Some("更新信息已失效，请重新检查".into());
+                return;
+            };
+            self.update_stage = UpdateStage::Installing;
+            let core = self.core.clone();
+            let tx = self.tx.clone();
+            let sink = self.sink.clone();
+            self.runtime.spawn_blocking(move || {
+                let result = core.desktop_update_install(&info.version);
+                let _ = tx.send(UiMessage::UpdateInstalled(result));
+                sink.wake();
+            });
+        }
+    }
+
+    pub(crate) fn restart_app(&mut self) {
+        // 先释放单实例句柄，避免新进程启动时被转发回即将退出的旧进程。
+        #[cfg(not(target_os = "android"))]
+        {
+            self.instance = None;
+        }
+        match self.core.restart_after_update() {
+            Ok(()) => self.quit_requested = true,
+            Err(error) => {
+                #[cfg(not(target_os = "android"))]
+                if let crate::platform::desktop::InstanceOutcome::Held(instance) =
+                    crate::platform::desktop::acquire_instance()
+                {
+                    self.instance = Some(instance);
+                }
+                self.notify(error, ToastTone::Err);
+            }
+        }
+    }
+
+    pub(crate) fn run_startup_tasks(&mut self) {
+        if !self.status.running {
+            self.load_external();
+        }
+        let current = self.app_version.clone();
+        if !current.is_empty() {
+            let previous = self.prefs.last_version.clone();
+            let upgraded = previous
+                .as_deref()
+                .map(|version| !version.is_empty() && version != current)
+                .unwrap_or(false);
+            self.pending_upgrade_cleanup = upgraded && !self.status.running;
+            if previous.as_deref() != Some(current.as_str()) {
+                self.prefs.last_version = Some(current);
+                self.save_prefs();
+            }
+        }
+        self.check_app_update(false);
+    }
+
+    pub(crate) fn describe_update_error(raw: &str) -> String {
+        const MESSAGES: [(&str, &str); 7] = [
+            ("CHECKSUM_MISMATCH", "安装包校验失败，请重新下载"),
+            ("DOWNLOAD_TOO_LARGE", "安装包大小异常，已停止下载"),
+            ("DOWNLOAD_FAILED", "安装包下载失败，请检查网络后重试"),
+            ("INSTALL_FILE_MISSING", "安装包已失效，请重新下载"),
+            (
+                "INSTALL_PERMISSION_REQUIRED",
+                "请先允许 hppet 安装未知应用",
+            ),
+            ("UPDATE_REQUEST_INVALID", "更新请求无效，请稍后重试"),
+            ("UPDATE_METADATA_INVALID", "更新信息格式异常，请稍后重试"),
+        ];
+        let upper = raw.to_uppercase();
+        for (code, message) in MESSAGES {
+            if upper.contains(code) {
+                return message.to_string();
+            }
+        }
+        let lower = raw.to_lowercase();
+        if ["timeout", "timed out", "network", "failed to fetch", "connect", "dns"]
+            .iter()
+            .any(|needle| lower.contains(needle))
+        {
+            return "无法连接更新服务器，请检查网络后重试".into();
+        }
+        if ["404", "not found", "valid release json", "failed to fetch"]
+            .iter()
+            .any(|needle| lower.contains(needle))
+        {
+            return "暂时无法获取更新信息，请稍后重试".into();
+        }
+        if raw.trim().is_empty() {
+            "更新失败，请稍后重试".into()
+        } else {
+            raw.to_string()
+        }
+    }
+
+    pub(crate) fn handle_action_message(&mut self, message: UiMessage) {
+        match message {
+            UiMessage::Core(_) | UiMessage::EngineStarted { .. } => {}
+            UiMessage::NodesLoaded(result) => {
+                self.nodes_loading = false;
+                match result {
+                    Ok(nodes) => {
+                        self.nodes = nodes;
+                        self.nodes_at = Some(now_ms());
+                    }
+                    Err(error) => self.notify(error, ToastTone::Err),
+                }
+            }
+            UiMessage::PeersLoaded(result) => {
+                self.peers_fetching = false;
+                if !self.status.running && !self.external_found() {
+                    return;
+                }
+                match result {
+                    Ok(peers) => {
+                        // 内核瞬时无数据时会返回空列表（实例重建 / RPC 忙），此时保留旧列表，
+                        // 避免界面闪成「等待其他节点加入」。
+                        if peers.is_empty() && !self.peers.is_empty() {
+                            self.peers_error = None;
+                            return;
+                        }
+                        self.peers = peers;
+                        self.peers_at = Some(now_ms());
+                        self.peers_error = None;
+                    }
+                    Err(error) => self.peers_error = Some(error),
+                }
+            }
+            UiMessage::ExternalProbed(result) => {
+                self.probing_external = false;
+                let cleanup = std::mem::take(&mut self.pending_upgrade_cleanup);
+                let Ok(external) = result else {
+                    self.external = None;
+                    return;
+                };
+                if !external.found {
+                    self.external = None;
+                    return;
+                }
+                if cleanup
+                    && external.verified
+                    && !external.core_path.is_empty()
+                    && !self.settings.core_path.is_empty()
+                    && external
+                        .core_path
+                        .eq_ignore_ascii_case(&self.settings.core_path)
+                    && self.core.kill_external_core(external.pid).is_ok()
+                {
+                    self.external = None;
+                    self.notify("已清理上次升级遗留的内核进程", ToastTone::Info);
+                    return;
+                }
+                self.external = Some(external);
+            }
+            UiMessage::KernelsLoaded(result) => {
+                self.kernels_loading = false;
+                match result {
+                    Ok(kernels) => self.kernels = kernels,
+                    Err(error) => self.notify(error, ToastTone::Err),
+                }
+            }
+            UiMessage::KernelInstalled { tag, result } => {
+                self.downloading_kernel = None;
+                match result {
+                    Ok(path) => {
+                        self.settings.core_path = path;
+                        self.load_kernels();
+                        self.notify(
+                            format!("已安装 {tag} 并设为当前内核"),
+                            ToastTone::Ok,
+                        );
+                    }
+                    Err(error) => self.notify(error, ToastTone::Err),
+                }
+            }
+            UiMessage::KernelDirChanged { reset, result } => {
+                self.handle_kernel_dir_changed(reset, result);
+            }
+            UiMessage::UpdateChecked { manual, result } => {
+                self.handle_update_checked(manual, result);
+            }
+            UiMessage::UpdateDownloaded(result) => match result {
+                Ok(_) => {
+                    self.update_stage = UpdateStage::Downloaded;
+                    self.update_progress = 100;
+                }
+                Err(error) => {
+                    self.update_stage = UpdateStage::Error;
+                    self.update_error = Some(Self::describe_update_error(&error));
+                }
+            },
+            UiMessage::UpdateInstalled(result) => match result {
+                Ok(_) => {
+                    self.update_stage = UpdateStage::Installed;
+                    #[cfg(windows)]
+                    {
+                        // Windows 安装包会以 /R 参数在安装完成后自行重启应用。
+                        self.quit_requested = true;
+                    }
+                }
+                Err(error) => {
+                    self.update_stage = UpdateStage::Error;
+                    self.update_error = Some(Self::describe_update_error(&error));
+                }
+            },
+        }
+    }
+
+    fn handle_kernel_dir_changed(
+        &mut self,
+        reset: bool,
+        result: Result<KernelDirResult, String>,
+    ) {
+        match result {
+            Ok(result) => {
+                self.settings = result.settings;
+                self.load_kernels();
+                self.refresh_status_now();
+                let detail = if result.migrated > 0 {
+                    format!("，已迁移 {} 个内核版本", result.migrated)
+                } else {
+                    String::new()
+                };
+                if let Some(warning) = result.warning {
+                    self.notify(warning, ToastTone::Info);
+                } else if reset {
+                    self.notify(format!("已恢复默认内核目录{detail}"), ToastTone::Ok);
+                } else {
+                    self.notify(format!("内核目录已切换{detail}"), ToastTone::Ok);
+                }
+            }
+            Err(error) => {
+                self.refresh_status_now();
+                self.notify(error, ToastTone::Err);
+            }
+        }
+    }
+
+    fn handle_update_checked(&mut self, manual: bool, result: Result<Option<AppUpdate>, String>) {
+        match result {
+            Ok(None) => {
+                self.update_stage = if manual {
+                    UpdateStage::UpToDate
+                } else {
+                    UpdateStage::Idle
+                };
+                self.update_info = None;
+                if manual {
+                    self.notify("已是最新版本", ToastTone::Ok);
+                }
+            }
+            Ok(Some(info)) => {
+                let version = info.version.clone();
+                self.update_info = Some(info);
+                self.update_stage = UpdateStage::Available;
+                if !manual && self.notified_update_version.as_deref() != Some(version.as_str()) {
+                    self.notified_update_version = Some(version.clone());
+                    self.notify(
+                        format!("发现新版本 {version}，可在设置中更新"),
+                        ToastTone::Info,
+                    );
+                }
+            }
+            Err(error) => {
+                if manual {
+                    self.update_stage = UpdateStage::Error;
+                    self.update_error = Some(Self::describe_update_error(&error));
+                } else {
+                    self.update_stage = UpdateStage::Idle;
+                }
+            }
+        }
+    }
+}
+
+// 避免未使用告警：仅在某些平台分支使用到的类型别名。
+#[allow(dead_code)]
+type _Unused = (KernelRelease, PeerInfo, MonitorGroup, ExternalCore);

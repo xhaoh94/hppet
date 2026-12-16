@@ -658,3 +658,41 @@ fn save_android_so(path: &Path, bytes: &[u8], label: &str) -> Result<(), String>
     fs::rename(&temp, path).map_err(|e| format!("保存{label}失败：{e}"))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn android_version_parsing_and_support() {
+        assert_eq!(android_version_parts("v2.6.1"), Some((2, 6, 1)));
+        assert_eq!(android_version_parts("2.7"), Some((2, 7, 0)));
+        assert_eq!(android_version_parts("bad"), None);
+        assert!(android_version_supported("2.6.0"));
+        assert!(android_version_supported("v2.10.0-rc.1"));
+        assert!(!android_version_supported("2.5.9"));
+    }
+
+    #[test]
+    fn installed_android_path_uses_abi() {
+        let path = installed_android_path(Path::new("/data/app"), "2.6.1");
+        let expected = Path::new("/data/app")
+            .join("kernels")
+            .join("2.6.1")
+            .join(android_abi())
+            .join("libeasytier_android_jni.so");
+        assert_eq!(path, expected);
+    }
+
+    #[test]
+    fn matches_current_platform_asset() {
+        let asset = format!(
+            "easytier-{}-{}.zip",
+            std::env::consts::OS,
+            platform_arch_token()
+        );
+        assert!(matches_platform_asset(&asset));
+        assert!(!matches_platform_asset("easytier-other.zip"));
+        assert!(!matches_platform_asset(&asset.replace(".zip", ".tar.gz")));
+    }
+}

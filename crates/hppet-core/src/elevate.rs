@@ -34,6 +34,35 @@ pub fn is_elevated() -> bool {
     unsafe { IsUserAnAdmin() != 0 }
 }
 
+/// 用系统默认方式打开文件、安装包或 URL（Windows 走 ShellExecuteW，可触发 UAC 提权）。
+#[cfg(windows)]
+pub fn shell_open(file: &str, params: &str) -> Result<(), String> {
+    const SW_SHOWNORMAL: i32 = 1;
+    let file_w = wide(file);
+    let op_w = wide("open");
+    let params_w = wide(params);
+    let result = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            op_w.as_ptr(),
+            file_w.as_ptr(),
+            params_w.as_ptr(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (result as isize) <= 32 {
+        Err(format!("启动外部程序失败（错误码 {}）", result as isize))
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn shell_open(_file: &str, _params: &str) -> Result<(), String> {
+    Err("当前平台不支持 ShellExecute".into())
+}
+
 #[cfg(target_os = "linux")]
 pub fn is_elevated() -> bool {
     std::fs::read_to_string("/proc/self/status")
