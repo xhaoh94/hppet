@@ -248,6 +248,7 @@ fn nav_item(ui: &mut Ui<'_>, item: Tab, current: Tab) -> bool {
 pub fn bottom_bar(ui: &mut Ui<'_>, current: Tab, next: &mut Option<Tab>) {
     let t = ui.theme();
     let panel = panel_color(&t);
+    let active_bg = tint(&t, 0.05);
     // 每项等分整条窗口宽度，避免内容宽度不同导致最后一项没有居中。
     let item_width = (ui.window_size().0 / Tab::ALL.len() as f32).max(1.0);
     ui.container(
@@ -265,20 +266,13 @@ pub fn bottom_bar(ui: &mut Ui<'_>, current: Tab, next: &mut Option<Tab>) {
                 .h_fill()
                 .gap(2)
                 .items_center()
-                .justify_center();
+                .justify_center()
+                .bg(if active { active_bg } else { panel });
             let (_, response) = ui.container(style).children_with_response(|ui| {
                 let t = ui.theme();
                 let color = if active { t.accent } else { t.muted_foreground };
-                let icon_size = if active { 20.0 } else { 19.0 };
-                ui.icon(item.icon()).size(icon_size).text_color(color);
-                if active {
-                    ui.text(item.label())
-                        .text_size(11.5)
-                        .font_medium()
-                        .text_color(color);
-                } else {
-                    ui.text(item.label()).text_size(11.0).text_color(color);
-                }
+                ui.icon(item.icon()).size(19.0).text_color(color);
+                ui.text(item.label()).text_size(11.0).text_color(color);
             });
             if response.clicked() {
                 *next = Some(item);
