@@ -148,9 +148,26 @@ impl ProxyExportUi {
     }
 }
 
+/// 拖拽中的配置行：跟随指针，松开后插入目标位置。
+pub(crate) struct ProfileDrag {
+    id: String,
+    /// 目标位置（配置顺序中的索引）
+    to: usize,
+    /// 指针到行顶部的距离
+    offset: f32,
+    /// 行的左边界、宽度与高度，浮层用
+    x: f32,
+    w: f32,
+    h: f32,
+}
+
 pub(crate) struct ProfilesUi {
     pub draft: Option<ProfileDraft>,
     pub creating: bool,
+    /// 列表拖拽状态
+    pub drag: Option<ProfileDrag>,
+    /// 上一帧每行 (x, y, w, h)，按显示顺序
+    pub row_rects: Vec<(f32, f32, f32, f32)>,
     pub show_public: bool,
     pub sections: ProfileSections,
     /// 打开编辑弹窗时把表单滚动条复位到顶部。
@@ -165,6 +182,8 @@ impl Default for ProfilesUi {
         Self {
             draft: None,
             creating: false,
+            drag: None,
+            row_rects: Vec::new(),
             show_public: false,
             sections: ProfileSections::default(),
             scroll_to_top: false,
@@ -191,6 +210,163 @@ struct PublicNode {
     name: String,
     address: String,
     ping: Option<i64>,
+}
+
+/// 配置行主体：图标、名称摘要与操作按钮；列表行与拖拽浮层共用。
+fn profile_row_content(
+    ui: &mut Ui<'_>,
+    profile: &Profile,
+    active: bool,
+    running: bool,
+    actions: &mut Vec<ProfilesAction>,
+) {
+    let t = ui.theme();
+    // Wifi 图标方块
+                                                let icon_bg = if active {
+                                                    t.accent.alpha(0.1)
+                                                } else {
+                                                    t.muted
+                                                };
+                                                let icon_color = if active {
+                                                    t.accent
+                                                } else {
+                                                    t.muted_foreground
+                                                };
+                                                ui.container(
+                                                    Style::row()
+                                                        .w(28)
+                                                        .h(28)
+                                                        .rounded(8)
+                                                        .bg(icon_bg)
+                                                        .items_center()
+                                                        .justify_center(),
+                                                )
+                                                .children(|ui| {
+                                                    ui.icon(IconName::Wifi)
+                                                        .size(13.0)
+                                                        .text_color(icon_color);
+                                                });
+
+                                                // 名称与摘要
+                                                ui.column().w_fill().min_w(0).gap(2).children(|ui| {
+                                                    ui.row().gap(6).items_center().children(|ui| {
+                                                        let t = ui.theme();
+                                                        ui.text(display_name(profile))
+                                                            .text_size(13.0)
+                                                            .font_medium()
+                                                            .text_color(t.foreground)
+                                                            .truncate();
+                                                        if running {
+                                                            let dot = ui.canvas(6, 6).paint(move |paint| {
+                                                                paint.rounded(
+                                                                    cpui::Rect::new(
+                                                                        0.0, 0.0, 6.0, 6.0,
+                                                                    ),
+                                                                    3.0,
+                                                                    t.success,
+                                                                );
+                                                            });
+                                                            ui.tooltip(&dot, "运行中");
+                                                        }
+                                                        let t = ui.theme();
+                                                        ui.row().gap(4).items_center().min_w(0).children(|ui| {
+                                                            let t = ui.theme();
+                                                            ui.icon(IconName::Globe)
+                                                                .size(10.0)
+                                                                .text_color(t.muted_foreground.alpha(0.7));
+                                                            let network = if profile.network_name.is_empty() {
+                                                                "未命名网络".to_string()
+                                                            } else {
+                                                                profile.network_name.clone()
+                                                            };
+                                                            ui.text(network)
+                                                                .text_size(11.5)
+                                                                .text_color(t.muted_foreground)
+                                                                .truncate();
+                                                        });
+                                                        let _ = t;
+                                                    });
+                                                    let t = ui.theme();
+                                                    let hostname = {
+                                                        let trimmed = profile.hostname.trim();
+                                                        if trimmed.is_empty() {
+                                                            "自动".to_string()
+                                                        } else {
+                                                            trimmed.to_string()
+                                                        }
+                                                    };
+                                                    let ip_text = if profile.use_dhcp {
+                                                        "DHCP".to_string()
+                                                    } else {
+                                                        let trimmed = profile.ipv4.trim();
+                                                        if trimmed.is_empty() {
+                                                            "未设置".to_string()
+                                                        } else {
+                                                            trimmed.to_string()
+                                                        }
+                                                    };
+                                                    let _ = t;
+                                                    ui.row().gap(8).items_center().children(|ui| {
+                                                        ui.row().gap(4).items_center().min_w(0).children(|ui| {
+                                                            let t = ui.theme();
+                                                            ui.icon(IconName::Server)
+                                                                .size(10.0)
+                                                                .text_color(t.muted_foreground.alpha(0.7));
+                                                            ui.text(&hostname)
+                                                                .text_size(11.0)
+                                                                .text_color(dim_color(&t))
+                                                                .tooltip(format_args!("Hostname：{hostname}"));
+                                                        });
+                                                        let t = ui.theme();
+                                                        ui.text("·")
+                                                            .text_size(11.0)
+                                                            .text_color(t.muted_foreground.alpha(0.4));
+                                                        ui.row().gap(4).items_center().min_w(0).children(|ui| {
+                                                            let t = ui.theme();
+                                                            ui.icon(IconName::Globe)
+                                                                .size(10.0)
+                                                                .text_color(t.muted_foreground.alpha(0.7));
+                                                            ui.text(&ip_text)
+                                                                .mono()
+                                                                .text_size(11.0)
+                                                                .text_color(dim_color(&t))
+                                                                .tooltip(format_args!("IP：{ip_text}"));
+                                                        });
+                                                    });
+                                                });
+
+    // 行操作按钮
+                                                ui.row().gap(2).items_center().children(|ui| {
+                                                    if widgets::button(ui, "删除配置", ButtonKind::Ghost)
+                                                        .icon(IconName::Trash)
+                                                        .icon_only()
+                                                        .small()
+                                                        .tooltip("删除")
+                                                        .clicked()
+                                                    {
+                                                        actions.push(ProfilesAction::Delete(profile.clone()));
+                                                    }
+                                                    if widgets::button(ui, "导出脚本", ButtonKind::Ghost)
+                                                        .icon(IconName::FileCode)
+                                                        .icon_only()
+                                                        .small()
+                                                        .tooltip("导出脚本")
+                                                        .clicked()
+                                                    {
+                                                        actions.push(ProfilesAction::ProxyExport(
+                                                            profile.clone(),
+                                                        ));
+                                                    }
+                                                    if widgets::button(ui, "编辑配置", ButtonKind::Ghost)
+                                                        .icon(IconName::Edit)
+                                                        .icon_only()
+                                                        .small()
+                                                        .tooltip("编辑")
+                                                        .clicked()
+                                                    {
+                                                        actions.push(ProfilesAction::Edit(profile.clone()));
+                                                    }
+                                                });
 }
 
 fn display_name(profile: &Profile) -> String {
@@ -421,7 +597,32 @@ impl HppetApp {
                 let t = ui.theme();
                 let line_color = t.border;
                 let list_bg = t.surface;
-                let mut display = profiles_snapshot;
+                let mut display = profiles_snapshot.clone();
+                // 拖拽中：把被拖项移到目标位置
+                if let Some(drag) = &self.profiles_ui.drag {
+                    if let Some(from) = display.iter().position(|profile| profile.id == drag.id) {
+                        let to = drag.to.min(display.len().saturating_sub(1));
+                        let item = display.remove(from);
+                        display.insert(to, item);
+                    }
+                }
+                // 按指针位置换算目标行号
+                if let Some(drag) = &mut self.profiles_ui.drag {
+                    if let Some((_, pointer_y)) = ui.pointer() {
+                        let rects = &self.profiles_ui.row_rects;
+                        if let Some((_, top, _, _)) = rects.first() {
+                            let avg_h =
+                                rects.iter().map(|row| row.3).sum::<f32>() / rects.len() as f32;
+                            if avg_h > 1.0 {
+                                let center = pointer_y - drag.offset + avg_h / 2.0;
+                                let last = display.len().saturating_sub(1) as isize;
+                                let to = ((center - top) / avg_h).round() as isize;
+                                drag.to = to.clamp(0, last) as usize;
+                            }
+                        }
+                    }
+                }
+                let mut row_rects: Vec<(f32, f32, f32, f32)> = Vec::with_capacity(display.len());
                 ui.container(
                     Style::column()
                         .w_fill()
@@ -430,201 +631,151 @@ impl HppetApp {
                         .rounded(t.radius_lg),
                 )
                 .children(|ui| {
-                    let moved = ui
-                        .reorderable(&mut display, |profile| profile.id.clone())
-                        .w_fill()
-                        .show(|ui, profile, item| {
-                            let t = ui.theme();
-                            let active = selected_id.as_deref() == Some(profile.id.as_str());
-                            let running = running_id.as_deref() == Some(profile.id.as_str());
-                            let active_bg = t.surface.mix(t.accent, 0.07);
-                            let bg = if active {
-                                active_bg
-                            } else if item.hovered() {
-                                t.muted
-                            } else {
-                                t.surface
-                            };
-                            ui.container(Style::row().w_fill().bg(bg).px(12).py(10).gap(10).items_center())
-                                .children(|ui| {
-                                    // 行内容不要注册成独立控件，否则按下落在它上面时
-                                    // reorderable 的拖拽收不到 active，无法开始排序。
-                                    ui.container(
-                                        Style::row()
-                                            .w_fill()
-                                            .gap(10)
-                                            .items_center(),
-                                    )
-                                    .children(|ui| {
-                                            let t = ui.theme();
-                                            ui.icon(IconName::GripVertical)
-                                                .size(14.0)
-                                                .text_color(t.muted_foreground.alpha(0.5))
-                                                .tooltip("拖动调整配置顺序");
-                                            // Wifi 图标方块
-                                            let icon_bg = if active {
-                                                t.accent.alpha(0.1)
-                                            } else {
-                                                t.muted
-                                            };
-                                            let icon_color = if active {
-                                                t.accent
-                                            } else {
-                                                t.muted_foreground
-                                            };
-                                            ui.container(
-                                                Style::row()
-                                                    .w(28)
-                                                    .h(28)
-                                                    .rounded(8)
-                                                    .bg(icon_bg)
-                                                    .items_center()
-                                                    .justify_center(),
-                                            )
-                                            .children(|ui| {
-                                                ui.icon(IconName::Wifi)
-                                                    .size(13.0)
-                                                    .text_color(icon_color);
-                                            });
-
-                                            // 名称与摘要
-                                            ui.column().w_fill().min_w(0).gap(2).children(|ui| {
-                                                ui.row().gap(6).items_center().children(|ui| {
-                                                    let t = ui.theme();
-                                                    ui.text(display_name(profile))
-                                                        .text_size(13.0)
-                                                        .font_medium()
-                                                        .text_color(t.foreground)
-                                                        .truncate();
-                                                    if running {
-                                                        let dot = ui.canvas(6, 6).paint(move |paint| {
-                                                            paint.rounded(
-                                                                cpui::Rect::new(
-                                                                    0.0, 0.0, 6.0, 6.0,
-                                                                ),
-                                                                3.0,
-                                                                t.success,
-                                                            );
-                                                        });
-                                                        ui.tooltip(&dot, "运行中");
-                                                    }
-                                                    let t = ui.theme();
-                                                    ui.row().gap(4).items_center().min_w(0).children(|ui| {
-                                                        let t = ui.theme();
-                                                        ui.icon(IconName::Globe)
-                                                            .size(10.0)
-                                                            .text_color(t.muted_foreground.alpha(0.7));
-                                                        let network = if profile.network_name.is_empty() {
-                                                            "未命名网络".to_string()
-                                                        } else {
-                                                            profile.network_name.clone()
-                                                        };
-                                                        ui.text(network)
-                                                            .text_size(11.5)
-                                                            .text_color(t.muted_foreground)
-                                                            .truncate();
-                                                    });
-                                                    let _ = t;
-                                                });
-                                                let t = ui.theme();
-                                                let hostname = {
-                                                    let trimmed = profile.hostname.trim();
-                                                    if trimmed.is_empty() {
-                                                        "自动".to_string()
-                                                    } else {
-                                                        trimmed.to_string()
-                                                    }
-                                                };
-                                                let ip_text = if profile.use_dhcp {
-                                                    "DHCP".to_string()
-                                                } else {
-                                                    let trimmed = profile.ipv4.trim();
-                                                    if trimmed.is_empty() {
-                                                        "未设置".to_string()
-                                                    } else {
-                                                        trimmed.to_string()
-                                                    }
-                                                };
-                                                let _ = t;
-                                                ui.row().gap(8).items_center().children(|ui| {
-                                                    ui.row().gap(4).items_center().min_w(0).children(|ui| {
-                                                        let t = ui.theme();
-                                                        ui.icon(IconName::Server)
-                                                            .size(10.0)
-                                                            .text_color(t.muted_foreground.alpha(0.7));
-                                                        ui.text(&hostname)
-                                                            .text_size(11.0)
-                                                            .text_color(dim_color(&t))
-                                                            .tooltip(format_args!("Hostname：{hostname}"));
-                                                    });
-                                                    let t = ui.theme();
-                                                    ui.text("·")
-                                                        .text_size(11.0)
-                                                        .text_color(t.muted_foreground.alpha(0.4));
-                                                    ui.row().gap(4).items_center().min_w(0).children(|ui| {
-                                                        let t = ui.theme();
-                                                        ui.icon(IconName::Globe)
-                                                            .size(10.0)
-                                                            .text_color(t.muted_foreground.alpha(0.7));
-                                                        ui.text(&ip_text)
-                                                            .mono()
-                                                            .text_size(11.0)
-                                                            .text_color(dim_color(&t))
-                                                            .tooltip(format_args!("IP：{ip_text}"));
-                                                    });
-                                                });
-                                            });
-
-                                            // 行操作按钮
-                                            ui.row().gap(2).items_center().children(|ui| {
-                                                if widgets::button(ui, "删除配置", ButtonKind::Ghost)
-                                                    .icon(IconName::Trash)
-                                                    .icon_only()
-                                                    .small()
-                                                    .tooltip("删除")
-                                                    .clicked()
-                                                {
-                                                    actions.push(ProfilesAction::Delete(profile.clone()));
-                                                }
-                                                if widgets::button(ui, "导出脚本", ButtonKind::Ghost)
-                                                    .icon(IconName::FileCode)
-                                                    .icon_only()
-                                                    .small()
-                                                    .tooltip("导出脚本")
-                                                    .clicked()
-                                                {
-                                                    actions.push(ProfilesAction::ProxyExport(
-                                                        profile.clone(),
-                                                    ));
-                                                }
-                                                if widgets::button(ui, "编辑配置", ButtonKind::Ghost)
-                                                    .icon(IconName::Edit)
-                                                    .icon_only()
-                                                    .small()
-                                                    .tooltip("编辑")
-                                                    .clicked()
-                                                {
-                                                    actions.push(ProfilesAction::Edit(profile.clone()));
-                                                }
-                                            });
-                                        });
-                                    if item.clicked() {
-                                        actions.push(ProfilesAction::Select(profile.id.clone()));
-                                    }
-                                });
-                            ui.container(
+                    for (index, profile) in display.iter().enumerate() {
+                        let t = ui.theme();
+                        let active = selected_id.as_deref() == Some(profile.id.as_str());
+                        let running = running_id.as_deref() == Some(profile.id.as_str());
+                        let dragging = self
+                            .profiles_ui
+                            .drag
+                            .as_ref()
+                            .is_some_and(|drag| drag.id == profile.id);
+                        if dragging {
+                            // 被拖的行浮起来，列表里留出等高的空位
+                            let height = self.profiles_ui.drag.as_ref().map_or(56.0, |drag| drag.h);
+                            let (_, empty) = ui
+                                .container(Style::column().w_fill().h(height))
+                                .children_with_response(|_| {});
+                            row_rects.push((
+                                empty.rect().x,
+                                empty.rect().y,
+                                empty.rect().w,
+                                empty.rect().h,
+                            ));
+                            continue;
+                        }
+                        let active_bg = t.surface.mix(t.accent, 0.07);
+                        let bg = if active { active_bg } else { t.surface };
+                        let (_, row) = ui
+                            .container(
                                 Style::row()
                                     .w_fill()
-                                    .h(1)
-                                    .bg(line_soft_color(&t)),
-                            );
-                        });
-                    if let Some((_, _)) = moved {
-                        actions.push(ProfilesAction::Reorder(
-                            display.iter().map(|profile| profile.id.clone()).collect(),
-                        ));
+                                    .bg(bg)
+                                    .px(12)
+                                    .py(10)
+                                    .gap(10)
+                                    .items_center(),
+                            )
+                            .children_with_response(|ui| {
+                                // 拖拽手柄：按下即开始拖动，不用长按
+                                let (_, handle) = ui
+                                    .container(
+                                        Style::row()
+                                            .w(14)
+                                            .h(20)
+                                            .items_center()
+                                            .justify_center(),
+                                    )
+                                    .children_with_response(|ui| {
+                                        let t = ui.theme();
+                                        ui.icon(IconName::GripVertical)
+                                            .size(14.0)
+                                            .text_color(t.muted_foreground.alpha(0.5))
+                                            .tooltip("按住拖动调整顺序");
+                                    });
+                                ui.grab(&handle);
+                                if handle.pressed() && self.profiles_ui.drag.is_none() {
+                                    if let Some((_, pointer_y)) = ui.pointer() {
+                                        let (x, top, w, h) = self
+                                            .profiles_ui
+                                            .row_rects
+                                            .get(index)
+                                            .copied()
+                                            .unwrap_or((0.0, pointer_y, 200.0, 56.0));
+                                        self.profiles_ui.drag = Some(ProfileDrag {
+                                            id: profile.id.clone(),
+                                            to: index,
+                                            offset: pointer_y - top,
+                                            x,
+                                            w,
+                                            h,
+                                        });
+                                    }
+                                }
+                                profile_row_content(ui, profile, active, running, &mut actions);
+                            });
+                        row_rects.push((row.rect().x, row.rect().y, row.rect().w, row.rect().h));
+                        if row.clicked() && self.profiles_ui.drag.is_none() {
+                            actions.push(ProfilesAction::Select(profile.id.clone()));
+                        }
+                        ui.container(
+                            Style::row()
+                                .w_fill()
+                                .h(1)
+                                .bg(line_soft_color(&t)),
+                        );
                     }
                 });
+                self.profiles_ui.row_rects = row_rects;
+                // 松开指针：提交新顺序
+                if self.profiles_ui.drag.is_some() && !ui.input().down {
+                    self.profiles_ui.drag = None;
+                    let ids: Vec<String> = display.iter().map(|profile| profile.id.clone()).collect();
+                    if ids != profiles_snapshot.iter().map(|p| p.id.clone()).collect::<Vec<_>>() {
+                        actions.push(ProfilesAction::Reorder(ids));
+                    }
+                }
+                // 悬浮跟随指针的拖拽行
+                if let Some(drag) = &self.profiles_ui.drag {
+                    if let (Some((_, pointer_y)), Some(profile)) = (
+                        ui.pointer(),
+                        profiles_snapshot.iter().find(|profile| profile.id == drag.id),
+                    ) {
+                        let t = ui.theme();
+                        let active = selected_id.as_deref() == Some(profile.id.as_str());
+                        let running = running_id.as_deref() == Some(profile.id.as_str());
+                        let mut float_actions: Vec<ProfilesAction> = Vec::new();
+                        let shadow = t.shadow.alpha(0.22);
+                        ui.overlay(Place::At(drag.x, pointer_y - drag.offset))
+                            .children(|ui| {
+                                ui.container(
+                                    Style::row()
+                                        .w(drag.w)
+                                        .h(drag.h)
+                                        .rounded(t.radius_lg)
+                                        .bg(t.surface)
+                                        .shadow(18, 4, shadow)
+                                        .px(12)
+                                        .py(10)
+                                        .gap(10)
+                                        .items_center(),
+                                )
+                                .children(|ui| {
+                                    ui.container(
+                                        Style::row()
+                                            .w(14)
+                                            .h(20)
+                                            .items_center()
+                                            .justify_center(),
+                                    )
+                                    .children(|ui| {
+                                        let t = ui.theme();
+                                        ui.icon(IconName::GripVertical)
+                                            .size(14.0)
+                                            .text_color(t.accent);
+                                    });
+                                    profile_row_content(
+                                        ui,
+                                        profile,
+                                        active,
+                                        running,
+                                        &mut float_actions,
+                                    );
+                                });
+                            });
+                        let _ = float_actions;
+                    }
+                }
             }
         });
 
