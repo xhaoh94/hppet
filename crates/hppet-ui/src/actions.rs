@@ -173,6 +173,13 @@ impl HppetApp {
             self.external = None;
             return;
         }
+        // 本程序自己启动的内核（可能还在启动或退出中）不算外部内核
+        if let Ok(engine) = self.core.engine.lock() {
+            if engine.child.is_some() {
+                self.external = None;
+                return;
+            }
+        }
         if self.probing_external {
             return;
         }
