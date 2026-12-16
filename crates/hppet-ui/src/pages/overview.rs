@@ -424,7 +424,7 @@ impl HppetApp {
                                 profile.map(|item| item.id.clone()).unwrap_or_default();
                             let mut options: Vec<(String, String)> = Vec::new();
                             if profile.is_none() {
-                                options.push((String::new(), "无配置".to_string()));
+                                options.push((String::new(), "无配置\u{2002}\u{2002}".to_string()));
                             }
                             for item in profiles {
                                 let label = if !item.name.is_empty() {
@@ -434,7 +434,8 @@ impl HppetApp {
                                 } else {
                                     "未命名配置".to_string()
                                 };
-                                options.push((item.id.clone(), label));
+                                // 末尾留白，避免下拉里的勾贴住边框
+                                options.push((item.id.clone(), format!("{label}\u{2002}\u{2002}")));
                             }
                             ui.row()
                                 .w_fill()

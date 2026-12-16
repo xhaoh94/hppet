@@ -280,14 +280,29 @@ pub(crate) fn peer_table(
                             .text_color(color);
                     });
                     if !hidden_list.is_empty() {
-                        let trigger = widgets::button(
-                            ui,
-                            format_args!("隐藏 {}", hidden_list.len()),
-                            ButtonKind::Ghost,
-                        )
-                        .icon(IconName::EyeOff)
-                        .small()
-                        .response();
+                        let t = ui.theme();
+                        let chip_bg = t.muted.alpha(0.9);
+                        let chip_hover = t.border.alpha(0.6);
+                        let (_, trigger) = ui
+                            .container(
+                                Style::row()
+                                    .gap(4)
+                                    .px(8)
+                                    .py(3)
+                                    .rounded(6)
+                                    .items_center()
+                                    .bg(chip_bg),
+                            )
+                            .hover(move |style| style.bg(chip_hover))
+                            .children_with_response(|ui| {
+                                let t = ui.theme();
+                                ui.icon(IconName::EyeOff)
+                                    .size(11.0)
+                                    .text_color(t.muted_foreground);
+                                ui.text(format_args!("隐藏 {}", hidden_list.len()))
+                                    .text_size(11.5)
+                                    .text_color(t.muted_foreground);
+                            });
                         let hover_bg = ui.theme().muted.alpha(0.7);
                         ui.popover(&trigger)
                             .w(240.0)
@@ -337,8 +352,7 @@ pub(crate) fn peer_table(
                                                         .gap(8)
                                                         .px(8)
                                                         .py(4)
-                                                        .items_center()
-                                                        .justify_between(),
+                                                        .items_center(),
                                                 )
                                                 .hover(move |style| style.bg(hover_bg))
                                                 .children_with_response(|ui| {
@@ -347,14 +361,18 @@ pub(crate) fn peer_table(
                                                         .text_size(12.0)
                                                         .text_color(dim_color(&t))
                                                         .truncate();
-                                                    if widgets::button(
-                                                        ui,
-                                                        "取消隐藏",
-                                                        ButtonKind::Ghost,
-                                                    )
-                                                    .small()
-                                                    .clicked()
-                                                    {
+                                                    ui.spacer();
+                                                    let (_, unhide) = ui
+                                                        .container(
+                                                            Style::row().py(2),
+                                                        )
+                                                        .children_with_response(|ui| {
+                                                            let t = ui.theme();
+                                                            ui.text("取消隐藏")
+                                                                .text_size(12.0)
+                                                                .text_color(t.accent);
+                                                        });
+                                                    if unhide.clicked() {
                                                         actions.push(PeerTableAction::Unhide(
                                                             key.clone(),
                                                         ));
