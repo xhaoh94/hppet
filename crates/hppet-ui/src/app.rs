@@ -245,6 +245,7 @@ pub struct HppetApp {
     last_status_poll: Instant,
     pub(crate) running_false_streak: u32,
     hide_pending: bool,
+    pub(crate) window_hidden: bool,
     window_opened: bool,
     /// 首次绘制时把窗口缩到显示器工作区约 65%，避免默认窗口占满高 DPI 屏幕。
     window_sized: bool,
@@ -345,6 +346,7 @@ impl HppetApp {
             last_status_poll: Instant::now(),
             running_false_streak: 0,
             hide_pending: false,
+            window_hidden: false,
             window_opened: false,
             window_sized: false,
             auto_connect_pending: false,
@@ -499,7 +501,10 @@ impl HppetApp {
     }
 
     fn poll_status_if_due(&mut self) {
-        if !self.ready || self.last_status_poll.elapsed() < Duration::from_secs(2) {
+        if self.window_hidden
+            || !self.ready
+            || self.last_status_poll.elapsed() < Duration::from_secs(2)
+        {
             return;
         }
         self.last_status_poll = Instant::now();
@@ -653,6 +658,7 @@ impl HppetApp {
 
     /// 显示并聚焦主窗口；窗口不存在时按当前主题重新打开。
     fn show_main(&mut self, app: &mut AppControl<'_>) {
+        self.window_hidden = false;
         if app.windows().contains(&Window::MAIN) {
             app.show_window(Window::MAIN);
             app.focus_window(Window::MAIN);
@@ -684,6 +690,7 @@ impl App for HppetApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         if std::mem::take(&mut self.hide_pending) {
             ui.hide_window();
+            self.window_hidden = true;
         }
         if !self.window_sized {
             self.window_sized = true;

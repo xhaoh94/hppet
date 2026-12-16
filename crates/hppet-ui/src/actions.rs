@@ -137,6 +137,10 @@ impl HppetApp {
     }
 
     pub(crate) fn poll_peers_if_due(&mut self) {
+        // 窗口隐藏到托盘后不再轮询，回到前台时下一次调用会立即补上
+        if self.window_hidden {
+            return;
+        }
         // 组网页在前台时轮询：本程序的内核或外部内核都读节点列表
         let active = self.tab == Tab::Overview && (self.status.running || self.external_found());
         if !active {
