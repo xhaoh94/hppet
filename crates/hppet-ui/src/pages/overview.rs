@@ -407,9 +407,6 @@ impl HppetApp {
                                     }
                                 });
                             ui.grab(&switch);
-                            if external_active {
-                                ui.tooltip(&switch, "结束外部内核");
-                            }
                             if switch.clicked() && !busy {
                                 if external_active {
                                     kill_clicked = true;

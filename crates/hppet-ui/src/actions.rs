@@ -137,8 +137,8 @@ impl HppetApp {
     }
 
     pub(crate) fn poll_peers_if_due(&mut self) {
-        let active = self.tab == Tab::Overview
-            && (self.status.running || self.external_found());
+        // 外部内核读不到节点列表，不轮询，免得列表反复刷新
+        let active = self.tab == Tab::Overview && self.status.running;
         if !active {
             self.last_peers_poll = None;
             return;
