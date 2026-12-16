@@ -254,7 +254,24 @@ impl HppetApp {
                     ui.text("内核 .so 由独立服务组件加载；下载后点「使用」切换。")
                         .text_size(12.0)
                         .text_color(t.muted_foreground);
-                    if android_kernels_loading && android_kernels.is_empty() {
+                    // 正式版 / 预览版页签
+                    let stable = state.kernel_channel == KernelChannel::Stable;
+                    let preview = state.kernel_channel == KernelChannel::Preview;
+                    if let Some(index) =
+                        widgets::segmented(ui, &[("正式版", stable), ("预览版", preview)])
+                    {
+                        state.kernel_channel = if index == 0 {
+                            KernelChannel::Stable
+                        } else {
+                            KernelChannel::Preview
+                        };
+                    }
+                    let channel = state.kernel_channel.key();
+                    let filtered: Vec<_> = android_kernels
+                        .iter()
+                        .filter(|kernel| kernel.channel == channel)
+                        .collect();
+                    if android_kernels_loading && filtered.is_empty() {
                         ui.row().w_fill().py(16).gap(8).items_center().children(|ui| {
                             widgets::spinner(ui);
                             let t = ui.theme();
@@ -262,13 +279,20 @@ impl HppetApp {
                                 .text_size(12.5)
                                 .text_color(t.muted_foreground);
                         });
-                    } else if android_kernels.is_empty() {
+                    } else if filtered.is_empty() {
                         let t = ui.theme();
-                        ui.text("暂无内核版本，点右上角刷新。")
+                        let message = if android_kernels.is_empty() {
+                            "暂无内核版本，点右上角刷新。"
+                        } else if channel == "stable" {
+                            "暂无正式版内核"
+                        } else {
+                            "暂无预览版内核"
+                        };
+                        ui.text(message)
                             .text_size(12.0)
                             .text_color(t.muted_foreground);
                     }
-                    for kernel in &android_kernels {
+                    for kernel in filtered {
                         let busy = android_downloading.as_deref()
                             == Some(kernel.version.as_str());
                         ui.container(
@@ -309,8 +333,11 @@ impl HppetApp {
                             });
                             ui.row().gap(8).items_center().children(|ui| {
                                 if kernel.installed && !kernel.current {
-                                    if widgets::button(ui, "使用", ButtonKind::Outline)
+                                    if widgets::button(ui, "", ButtonKind::Ghost)
+                                        .icon(IconName::Check)
+                                        .icon_only()
                                         .small()
+                                        .tooltip("使用此内核")
                                         .clicked()
                                     {
                                         android_kernel_use = Some(kernel.version.clone());
@@ -322,8 +349,13 @@ impl HppetApp {
                                     } else {
                                         "下载"
                                     };
+                                    let icon = if kernel.installed {
+                                        IconName::RotateCcw
+                                    } else {
+                                        IconName::Download
+                                    };
                                     if widgets::button(ui, "", ButtonKind::Ghost)
-                                        .icon(IconName::Download)
+                                        .icon(icon)
                                         .icon_only()
                                         .small()
                                         .tooltip(label)
@@ -631,7 +663,7 @@ impl HppetApp {
                                 let preview = state.kernel_channel == KernelChannel::Preview;
                                 if let Some(index) = widgets::segmented(
                                     ui,
-                                    &[("稳定版", stable), ("预览版", preview)],
+                                    &[("正式版", stable), ("预览版", preview)],
                                 ) {
                                     state.kernel_channel = if index == 0 {
                                         KernelChannel::Stable
@@ -747,10 +779,13 @@ impl HppetApp {
                                             {
                                                 if widgets::button(
                                                     ui,
-                                                    "使用",
-                                                    ButtonKind::Outline,
+                                                    "",
+                                                    ButtonKind::Ghost,
                                                 )
+                                                .icon(IconName::Check)
+                                                .icon_only()
                                                 .small()
+                                                .tooltip("使用此内核")
                                                 .clicked()
                                                 {
                                                     if let Some(local_dir) =
@@ -771,8 +806,13 @@ impl HppetApp {
                                                 } else {
                                                     "下载"
                                                 };
+                                                let icon = if kernel.installed {
+                                                    IconName::RotateCcw
+                                                } else {
+                                                    IconName::Download
+                                                };
                                                 if widgets::button(ui, "", ButtonKind::Ghost)
-                                                    .icon(IconName::Download)
+                                                    .icon(icon)
                                                     .icon_only()
                                                     .small()
                                                     .tooltip(label)
