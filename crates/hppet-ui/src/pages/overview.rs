@@ -334,21 +334,6 @@ impl HppetApp {
                         None if starting => "正在连接虚拟网络".to_string(),
                         None => "当前未连接".to_string(),
                     };
-                    let ip_text = local_peer
-                        .map(|peer| peer.ipv4.clone())
-                        .filter(|ip| !ip.is_empty())
-                        .or_else(|| {
-                            profile.map(|item| {
-                                if item.use_dhcp {
-                                    "DHCP".to_string()
-                                } else if item.ipv4.is_empty() {
-                                    "—".to_string()
-                                } else {
-                                    item.ipv4.clone()
-                                }
-                            })
-                        })
-                        .unwrap_or_else(|| "—".to_string());
                     let white = Color::hex(0xffffff);
 
                     ui.row().w_fill().gap(20).items_center().children(|ui| {
@@ -463,6 +448,23 @@ impl HppetApp {
                                 .items_center()
                                 .flex_wrap()
                                 .children(|ui| {
+                                    let t = ui.theme();
+                                    ui.row().gap(6).items_center().children(|ui| {
+                                        let t = ui.theme();
+                                        ui.icon(IconName::Clock)
+                                            .size(12.0)
+                                            .text_color(t.muted_foreground);
+                                        let text = if running {
+                                            format_duration_hms(status.started_at, now_ms())
+                                        } else {
+                                            "未运行".to_string()
+                                        };
+                                        ui.text(text)
+                                            .mono()
+                                            .text_size(12.0)
+                                            .text_color(dim_color(&t));
+                                    });
+                                    ui.container(Style::row().w(1).h(12).bg(t.border));
                                     let response = ui
                                         .select(&mut selected, &options)
                                         .small()
@@ -498,33 +500,6 @@ impl HppetApp {
                                             }
                                         }
                                     }
-                                    let t = ui.theme();
-                                    ui.container(Style::row().w(1).h(12).bg(t.border));
-                                    ui.row().gap(6).items_center().children(|ui| {
-                                        let t = ui.theme();
-                                        ui.icon(IconName::Globe)
-                                            .size(12.0)
-                                            .text_color(t.muted_foreground.alpha(0.8));
-                                        ui.text(format_args!("IP：{ip_text}"))
-                                            .text_size(12.5)
-                                            .text_color(dim_color(&t));
-                                    });
-                                    ui.container(Style::row().w(1).h(12).bg(t.border));
-                                    ui.row().gap(6).items_center().children(|ui| {
-                                        let t = ui.theme();
-                                        ui.icon(IconName::Clock)
-                                            .size(12.0)
-                                            .text_color(t.muted_foreground);
-                                        let text = if running {
-                                            format_duration_hms(status.started_at, now_ms())
-                                        } else {
-                                            "未运行".to_string()
-                                        };
-                                        ui.text(text)
-                                            .mono()
-                                            .text_size(12.0)
-                                            .text_color(dim_color(&t));
-                                    });
                                 });
                         });
                     });
