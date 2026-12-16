@@ -824,8 +824,8 @@ fn peer_card_content(
                 .font_medium()
                 .truncate();
         }
-        // IP 跟在名字后面
-        if show_address {
+        // IP 跟在名字后面（本机不显示）
+        if show_address && !local {
             let t = ui.theme();
             let addr = if !is_blank(&peer.ipv4) {
                 Some(peer.ipv4.clone())
