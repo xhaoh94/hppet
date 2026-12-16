@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::app::{HppetApp, Tab, ToastTone};
 use crate::format::{format_duration, format_duration_hms, now_ms};
 use crate::pages::peer_table::{
-    self, PeerTableAction, PeerTableView, DEFAULT_PEER_COLUMNS, is_local_peer,
+    self, PeerTableAction, PeerTableView, is_local_peer,
 };
 use crate::theme::dim_color;
 use crate::widgets::{self, BadgeTone, ButtonKind};
@@ -620,7 +620,6 @@ impl HppetApp {
                 running,
                 updated_at: self.peers_at,
                 error: self.peers_error.as_deref(),
-                columns: &settings.peer_columns,
                 refresh_ms: settings.peer_refresh_ms,
                 server_addrs,
                 order: &settings.peer_order,
@@ -892,22 +891,6 @@ impl HppetApp {
             PeerTableAction::Refresh => self.refresh_peers_now(),
             PeerTableAction::ChangeRefresh(ms) => {
                 self.update_settings(json!({ "peerRefreshMs": ms }));
-            }
-            PeerTableAction::ToggleColumn(key) => {
-                let mut columns = self.settings.peer_columns.clone();
-                if let Some(index) = columns.iter().position(|column| column == &key) {
-                    columns.remove(index);
-                } else {
-                    columns.push(key);
-                }
-                self.update_settings(json!({ "peerColumns": columns }));
-            }
-            PeerTableAction::ResetColumns => {
-                let columns: Vec<String> = DEFAULT_PEER_COLUMNS
-                    .iter()
-                    .map(|column| column.to_string())
-                    .collect();
-                self.update_settings(json!({ "peerColumns": columns }));
             }
             PeerTableAction::Reorder(order) => {
                 self.update_settings(json!({ "peerOrder": order }));

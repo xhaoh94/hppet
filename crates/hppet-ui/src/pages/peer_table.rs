@@ -22,30 +22,6 @@ pub const PEER_COLUMNS: [(&str, &str); 10] = [
     ("txBytes", "发送"),
 ];
 
-/// 显示设置菜单的顺序：地址固定第一，主机名不参与开关。
-const MENU_COLUMNS: [(&str, &str); 9] = [
-    ("ipv4", "地址"),
-    ("cost", "链路"),
-    ("latMs", "延迟"),
-    ("natType", "NAT"),
-    ("tunnelProto", "协议"),
-    ("lossRate", "丢包率"),
-    ("version", "内核版本"),
-    ("rxBytes", "接收"),
-    ("txBytes", "发送"),
-];
-
-pub const DEFAULT_PEER_COLUMNS: [&str; 8] = [
-    "ipv4",
-    "hostname",
-    "cost",
-    "latMs",
-    "natType",
-    "version",
-    "tunnelProto",
-    "lossRate",
-];
-
 const REFRESH_OPTIONS: [(u64, &str); 6] = [
     (1000, "1 秒"),
     (2000, "2 秒"),
@@ -151,7 +127,6 @@ pub(crate) struct PeerTableView<'a> {
     pub running: bool,
     pub updated_at: Option<u64>,
     pub error: Option<&'a str>,
-    pub columns: &'a [String],
     pub refresh_ms: u64,
     pub server_addrs: &'a [String],
     pub order: &'a [String],
@@ -162,8 +137,6 @@ pub(crate) struct PeerTableView<'a> {
 pub(crate) enum PeerTableAction {
     Refresh,
     ChangeRefresh(u64),
-    ToggleColumn(String),
-    ResetColumns,
     Reorder(Vec<String>),
     Hide(String),
     Unhide(String),
@@ -262,15 +235,13 @@ pub(crate) fn peer_table(
     let sorted_keys: Vec<String> = sorted.iter().map(|peer| peer_addr_key(peer)).collect();
     let server_addrs = server_addr_by_peer(&sorted, view.server_addrs);
 
-    let show_address = view.columns.iter().any(|column| column == "ipv4");
+    let show_address = true;
+    // 卡片固定显示前 7 个字段（地址与主机名放在标题行）
     let fields: Vec<(&str, &str)> = PEER_COLUMNS
         .iter()
         .copied()
-        .filter(|(key, _)| {
-            *key != "hostname"
-                && *key != "ipv4"
-                && view.columns.iter().any(|column| column == key)
-        })
+        .filter(|(key, _)| *key != "hostname" && *key != "ipv4")
+        .take(7)
         .collect();
 
     widgets::plain_card(ui).children(|ui| {
@@ -409,59 +380,6 @@ pub(crate) fn peer_table(
                     {
                         actions.push(PeerTableAction::Refresh);
                     }
-                    let trigger = widgets::button(ui, "显示设置", ButtonKind::Ghost)
-                        .icon(IconName::Table)
-                        .icon_only()
-                        .small()
-                        .tooltip("显示设置")
-                        .response();
-                    let columns = view.columns;
-                    ui.popover(&trigger)
-                        .align(Align::End)
-                        .w(252.0)
-                        .children(|ui| {
-                            let enabled = MENU_COLUMNS
-                                .iter()
-                                .filter(|(key, _)| columns.iter().any(|item| item == key))
-                                .count();
-                            ui.row()
-                                .w_fill()
-                                .px(8)
-                                .py(4)
-                                .justify_between()
-                                .items_center()
-                                .children(|ui| {
-                                    let t = ui.theme();
-                                    ui.text("显示列")
-                                        .text_size(11.5)
-                                        .font_medium()
-                                        .text_color(t.muted_foreground);
-                                    ui.text(format_args!("{enabled}/{}", MENU_COLUMNS.len()))
-                                        .mono()
-                                        .text_size(11.0)
-                                        .text_color(t.muted_foreground.alpha(0.7));
-                                });
-                            ui.grid_cols(2).w_fill().gap(4).children(|ui| {
-                                for (key, label) in MENU_COLUMNS {
-                                    let mut active =
-                                        columns.iter().any(|item| item == key);
-                                    if ui.checkbox(&mut active, label).changed() {
-                                        actions.push(PeerTableAction::ToggleColumn(
-                                            key.to_string(),
-                                        ));
-                                    }
-                                }
-                            });
-                            widgets::divider(ui);
-                            if widgets::button(ui, "恢复默认", ButtonKind::Ghost)
-                                .icon(IconName::RotateCcw)
-                                .small()
-                                .w_fill()
-                                .clicked()
-                            {
-                                actions.push(PeerTableAction::ResetColumns);
-                            }
-                        });
                 });
             });
         widgets::divider(ui);
@@ -611,11 +529,16 @@ pub(crate) fn peer_table(
                             if *key == drag_state.key {
                                 continue;
                             }
-                            // 行优先：指针在卡片上半部，或同一行左半边，就插到它前面
-                            let above = pointer_y < rect.y + rect.h / 2.0;
-                            let before_in_row = pointer_y <= rect.y + rect.h
-                                && pointer_x < rect.x + rect.w / 2.0;
-                            if above || before_in_row {
+                            // 行优先：先看指针所在的那一行，再按列判断左右
+                            let same_row = pointer_y >= rect.y && pointer_y < rect.y + rect.h;
+                            if same_row {
+                                if pointer_x < rect.x + rect.w / 2.0 {
+                                    if let Some(pos) = order.iter().position(|item| item == key) {
+                                        insert_at = pos;
+                                    }
+                                    break;
+                                }
+                            } else if pointer_y < rect.y {
                                 if let Some(pos) = order.iter().position(|item| item == key) {
                                     insert_at = pos;
                                 }
