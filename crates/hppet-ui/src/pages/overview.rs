@@ -160,14 +160,17 @@ impl HppetApp {
                                                 };
                                                 options.push((item.id.clone(), label));
                                             }
-                                            if ui
+                                            let response = ui
                                                 .select(&mut selected, &options)
                                                 .small()
                                                 .w(130)
                                                 .disabled(vpn_recovery.is_some())
                                                 .tooltip("切换配置")
-                                                .changed()
-                                            {
+                                                .response();
+                                            if response.clicked() {
+                                                ui.request_repaint();
+                                            }
+                                            if response.changed() {
                                                 if let Some(target) = profiles
                                                     .iter()
                                                     .find(|item| item.id == selected)
@@ -548,13 +551,16 @@ impl HppetApp {
                                 options.push((item.id.clone(), label));
                             }
                             ui.row().gap(8).items_center().children(|ui| {
-                                if ui
+                                let response = ui
                                     .select(&mut selected, &options)
                                     .small()
                                     .disabled(vpn_recovery.is_some())
                                     .tooltip("切换配置")
-                                    .changed()
-                                {
+                                    .response();
+                                if response.clicked() {
+                                    ui.request_repaint();
+                                }
+                                if response.changed() {
                                     if let Some(target) =
                                         profiles.iter().find(|item| item.id == selected)
                                     {
