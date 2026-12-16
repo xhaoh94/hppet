@@ -393,9 +393,9 @@ impl HppetApp {
                 "内核运行中".into()
             } else if cfg!(target_os = "android") {
                 if settings.android_kernel_version.is_empty() {
-                    "请先在设置中下载".into()
+                    "未下载".into()
                 } else {
-                    "已选择下载内核".into()
+                    "已就绪".into()
                 }
             } else if settings.core_path.is_empty() {
                 "未配置内核".into()
@@ -404,8 +404,15 @@ impl HppetApp {
             };
             let node_hint = if running { "已组网节点" } else { "未连接" };
 
-            ui.grid(180.0).w_fill().gap(12).children(|ui| {
-                stat(ui, IconName::Cpu, "进程 PID", &pid_value, Some(pid_hint));
+            // Android 不需要进程 PID，剩下三张卡片一排等分；桌面保持四张。
+            let columns = if cfg!(target_os = "android") { 3.0 } else { 4.0 };
+            let gap = if cfg!(target_os = "android") { 8.0 } else { 12.0 };
+            let width =
+                ((ui.available_width() - gap * (columns - 1.0)) / columns).max(96.0);
+            ui.grid(width).w_fill().gap(gap).children(|ui| {
+                if !cfg!(target_os = "android") {
+                    stat(ui, IconName::Cpu, "进程 PID", &pid_value, Some(pid_hint));
+                }
                 stat(
                     ui,
                     IconName::Users,
@@ -416,6 +423,8 @@ impl HppetApp {
                 stat(ui, IconName::Globe, "虚拟 IP", &vpn_ip, Some(&vpn_hint));
                 stat(ui, IconName::ShieldCheck, "内核", &kernel_value, Some(kernel_hint.as_str()));
             });
+            #[cfg(target_os = "android")]
+            let _ = (&pid_value, &pid_hint);
 
             // ---- 已组网节点 ----
             let server_addrs: &[String] = profile

@@ -843,7 +843,9 @@ impl HppetApp {
             }
 
             // ================= 启动与常驻 =================
-            widgets::card(ui).p(16).gap(0).children(|ui| {
+            // 最后一行本身已有 py(8)，卡片再留 16 会让底部明显比顶部空，
+            // 这里把底部内边距收到 6，使最后一项与下边框的间距和标题到上边框一致。
+            widgets::card(ui).px(16).pt(16).pb(6).gap(0).children(|ui| {
                 ui.row().pb(10).gap(8).items_center().children(|ui| {
                     let t = ui.theme();
                     ui.icon(IconName::Rocket).size(15.0).text_color(t.accent);
