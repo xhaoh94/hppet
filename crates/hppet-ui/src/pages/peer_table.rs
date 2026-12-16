@@ -155,6 +155,9 @@ fn field_value<'a>(peer: &'a PeerInfo, key: &str) -> &'a str {
     }
 }
 
+/// 节点区域固定高度，避免刷新时高度变化带动下方卡片跳动。
+const PEER_AREA_H: f32 = 190.0;
+
 pub(crate) struct PeerTableView<'a> {
     pub peers: &'a [PeerInfo],
     pub running: bool,
@@ -481,13 +484,15 @@ pub(crate) fn peer_table(
             } else {
                 "连接后这里会显示已组网的节点".to_string()
             };
-            ui.column()
-                .w_fill()
-                .py(24)
-                .gap(4)
-                .items_center()
-                .justify_center()
-                .children(|ui| {
+            ui.container(
+                Style::column()
+                    .w_fill()
+                    .h(PEER_AREA_H)
+                    .gap(4)
+                    .items_center()
+                    .justify_center(),
+            )
+            .children(|ui| {
                     let t = ui.theme();
                     ui.text(message)
                         .text_size(13.0)
@@ -500,6 +505,11 @@ pub(crate) fn peer_table(
                 });
         } else {
             let show_address = show_address;
+            ui.scroll()
+                .w_fill()
+                .h(PEER_AREA_H)
+                .scrollbar_gutter()
+                .children(|ui| {
             ui.grid(240.0).w_fill().p(12).gap(8).children(|ui| {
                 for peer in &sorted {
                     let key = peer_addr_key(peer);
@@ -678,22 +688,22 @@ pub(crate) fn peer_table(
                     });
                 }
             });
+                });
         }
 
-        // 更新时间
-        if let Some(updated_at) = view.updated_at {
-            widgets::divider(ui);
-            ui.row().w_fill().px(16).py(6).justify_end().children(|ui| {
-                let t = ui.theme();
-                ui.text(format_args!(
-                    "更新于 {}",
-                    format_time_hms(updated_at)
-                ))
+        // 更新时间：没有数据时也占一行，免得刷新时卡片高度随之跳动
+        widgets::divider(ui);
+        ui.row().w_fill().px(16).py(6).justify_end().children(|ui| {
+            let t = ui.theme();
+            let text = match view.updated_at {
+                Some(updated_at) => format!("更新于 {}", format_time_hms(updated_at)),
+                None => "尚未更新".to_string(),
+            };
+            ui.text(text)
                 .mono()
                 .text_size(11.0)
                 .text_color(t.muted_foreground.alpha(0.7));
-            });
-        }
+        });
     });
 
     // 拖拽时跟随指针显示主机名

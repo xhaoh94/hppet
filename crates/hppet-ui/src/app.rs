@@ -687,12 +687,11 @@ impl App for HppetApp {
                 }
             }
         }
-        // 只有组网页需要跟运行时长与连接状态，其余页面低频轮询即可；
+        // 组网页按设置里的刷新间隔轮询，其余页面低频兜底；
         // 降低整帧重绘的频率，缓解软件渲染环境里的可见刷新。
         let repaint_ms = match self.tab {
-            Tab::Overview if self.status.running => 2000,
-            Tab::Overview => 3000,
-            _ => 5000,
+            Tab::Overview => self.settings.peer_refresh_ms.clamp(500, 10_000),
+            _ => 5_000,
         };
         ui.request_repaint_after(Duration::from_millis(repaint_ms));
         self.poll_status_if_due();
