@@ -132,6 +132,7 @@ pub(crate) struct PeerTableView<'a> {
     pub order: &'a [String],
     pub hidden_peers: &'a [String],
     pub fetching: bool,
+    pub logs: &'a [String],
 }
 
 pub(crate) enum PeerTableAction {
@@ -139,6 +140,7 @@ pub(crate) enum PeerTableAction {
     ChangeRefresh(u64),
     Reorder(Vec<String>),
     Hide(String),
+    ClearLogs,
     Unhide(String),
 }
 
@@ -236,12 +238,11 @@ pub(crate) fn peer_table(
     let server_addrs = server_addr_by_peer(&sorted, view.server_addrs);
 
     let show_address = true;
-    // 卡片固定显示前 7 个字段（地址与主机名放在标题行）
+    // 卡片固定显示字段：地址与主机名放在标题行，收发流量不显示
     let fields: Vec<(&str, &str)> = PEER_COLUMNS
         .iter()
         .copied()
-        .filter(|(key, _)| *key != "hostname" && *key != "ipv4")
-        .take(7)
+        .filter(|(key, _)| !matches!(*key, "hostname" | "ipv4" | "rxBytes" | "txBytes"))
         .collect();
 
     widgets::plain_card(ui).children(|ui| {
@@ -379,6 +380,26 @@ pub(crate) fn peer_table(
                         .clicked()
                     {
                         actions.push(PeerTableAction::Refresh);
+                    }
+                    let log_lines = view.logs.len();
+                    let (log_clicked, _) = ui
+                        .container(Style::row().gap(2).items_center())
+                        .children_with_response(|ui| {
+                            let clicked = widgets::button(ui, "运行日志", ButtonKind::Ghost)
+                                .icon(IconName::Terminal)
+                                .icon_only()
+                                .small()
+                                .tooltip(format_args!("运行日志（{log_lines} 行）"))
+                                .clicked();
+                            let t = ui.theme();
+                            ui.text(log_lines)
+                                .mono()
+                                .text_size(10.5)
+                                .text_color(t.muted_foreground);
+                            clicked
+                        });
+                    if log_clicked {
+                        ui.open_dialog("run-logs");
                     }
                 });
             });
@@ -625,6 +646,63 @@ pub(crate) fn peer_table(
                 .text_size(11.0)
                 .text_color(t.muted_foreground.alpha(0.7));
         });
+    });
+
+    // 运行日志弹窗：可复制、可清空
+    ui.dialog("run-logs").title("运行日志").children(|ui| {
+        let logs = view.logs;
+        ui.row().w_fill().justify_end().gap(6).children(|ui| {
+            if widgets::button(ui, "复制", ButtonKind::Ghost)
+                .icon(IconName::Copy)
+                .small()
+                .clicked()
+            {
+                ui.copy_text(logs.join("\n"));
+            }
+            if widgets::button(ui, "清空", ButtonKind::Ghost)
+                .icon(IconName::Trash)
+                .small()
+                .clicked()
+            {
+                actions.push(PeerTableAction::ClearLogs);
+            }
+        });
+        widgets::divider(ui);
+        if logs.is_empty() {
+            let t = ui.theme();
+            ui.text("还没有日志，连接后这里会显示内核输出")
+                .text_size(12.5)
+                .text_color(t.muted_foreground);
+        } else {
+            ui.scroll()
+                .w_fill()
+                .h(360.0)
+                .gap(2)
+                .stick_to_end()
+                .scrollbar_gutter()
+                .children(|ui| {
+                    for line in logs {
+                        let t = ui.theme();
+                        let lower = line.to_lowercase();
+                        let color = if lower.contains("error")
+                            || lower.contains("failed")
+                            || lower.contains("panic")
+                        {
+                            t.danger.alpha(0.9)
+                        } else if line.starts_with("[hppet]") {
+                            t.accent.alpha(0.8)
+                        } else {
+                            dim_color(&t)
+                        };
+                        ui.text(line)
+                            .mono()
+                            .text_size(12.0)
+                            .line_height(20.0)
+                            .text_color(color)
+                            .w_fill();
+                    }
+                });
+        }
     });
 
     let _ = (border, dim, muted, hover_color(&ui.theme()), line_soft_color(&ui.theme()));

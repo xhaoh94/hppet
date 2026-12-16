@@ -1,6 +1,5 @@
 //! 组网总览页：连接状态卡片、关键指标、已组网节点与运行日志。
 
-use std::time::{Duration, Instant};
 
 use cpui::{Color, IconName, Style, Ui};
 use hppet_core::models::PeerInfo;
@@ -22,14 +21,11 @@ pub(crate) struct SwitchConfirm {
 
 #[derive(Default)]
 pub(crate) struct OverviewUi {
-    pub logs_open: bool,
-    pub copied_until: Option<Instant>,
     pub switch_confirm: Option<SwitchConfirm>,
 }
 
 impl HppetApp {
     pub(crate) fn overview_page(&mut self, ui: &mut Ui<'_>) {
-        let mut state = std::mem::take(&mut self.overview_ui);
 
         let profiles = &self.profiles;
         let settings = &self.settings;
@@ -54,7 +50,6 @@ impl HppetApp {
         let mut detect_clicked = false;
         let mut kill_clicked = false;
         let mut open_profiles = false;
-        let mut clear_logs = false;
         let mut select_profile: Option<String> = None;
         let mut pending_switch: Option<SwitchConfirm> = None;
         let mut peer_actions: Vec<PeerTableAction> = Vec::new();
@@ -625,144 +620,9 @@ impl HppetApp {
                 order: &settings.peer_order,
                 hidden_peers,
                 fetching: self.peers_fetching,
+                logs,
             };
             peer_table::peer_table(ui, &table_view, &mut peer_actions);
-
-            // ---- 运行日志 ----
-            if state
-                .copied_until
-                .is_some_and(|deadline| Instant::now() >= deadline)
-            {
-                state.copied_until = None;
-            }
-            let logs_open = state.logs_open;
-            widgets::plain_card(ui).children(|ui| {
-                let t = ui.theme();
-                let dim = dim_color(&t);
-                ui.row()
-                    .w_fill()
-                    .px(16)
-                    .py(10)
-                    .gap(8)
-                    .items_center()
-                    .justify_between()
-                    .children(|ui| {
-                        let (_, header) = ui
-                            .container(
-                                Style::row()
-                                    .gap(8)
-                                    .items_center()
-                                    .min_w(0)
-                                    .w_fill()
-                                    .py(2),
-                            )
-                            .children_with_response(|ui| {
-                                let t = ui.theme();
-                                ui.icon(IconName::Terminal)
-                                    .size(14.0)
-                                    .text_color(dim_color(&t));
-                                ui.text("运行日志")
-                                    .text_size(13.0)
-                                    .text_color(dim_color(&t));
-                                ui.text(format_args!("{} 行", logs.len()))
-                                    .text_size(11.5)
-                                    .text_color(t.muted_foreground);
-                                let icon = if logs_open {
-                                    IconName::ChevronUp
-                                } else {
-                                    IconName::ChevronDown
-                                };
-                                ui.icon(icon)
-                                    .size(13.0)
-                                    .text_color(t.muted_foreground);
-                            });
-                        if header.clicked() {
-                            state.logs_open = !state.logs_open;
-                        }
-                        if logs_open {
-                            let copied = state.copied_until.is_some();
-                            let copy_label = if copied { "已复制" } else { "复制" };
-                            let copy_icon = if copied {
-                                IconName::Check
-                            } else {
-                                IconName::Copy
-                            };
-                            if widgets::button(ui, copy_label, ButtonKind::Ghost)
-                                .icon(copy_icon)
-                                .small()
-                                .clicked()
-                            {
-                                ui.copy_text(logs.join("\n"));
-                                state.copied_until =
-                                    Some(Instant::now() + Duration::from_millis(1400));
-                            }
-                            if widgets::button(ui, "清空", ButtonKind::Ghost)
-                                .icon(IconName::Trash)
-                                .small()
-                                .clicked()
-                            {
-                                clear_logs = true;
-                            }
-                        }
-                        let _ = (dim, t);
-                    });
-                if logs_open {
-                    widgets::divider(ui);
-                    let t = ui.theme();
-                    let bg = t.background.mix(t.surface, 0.25);
-                    ui.container(Style::column().w_fill().bg(bg)).children(|ui| {
-                        if logs.is_empty() {
-                            let t = ui.theme();
-                            ui.column()
-                                .w_fill()
-                                .h(240)
-                                .gap(4)
-                                .items_center()
-                                .justify_center()
-                                .children(|ui| {
-                                    let t = ui.theme();
-                                    ui.icon(IconName::Clock)
-                                        .size(16.0)
-                                        .text_color(t.muted_foreground);
-                                    ui.text("还没有日志，连接后这里会实时显示内核输出")
-                                        .text_size(12.5)
-                                        .text_color(t.muted_foreground);
-                                });
-                            let _ = t;
-                        } else {
-                            ui.scroll()
-                                .w_fill()
-                                .h(240)
-                                .p(12)
-                                .gap(2)
-                                .stick_to_end()
-                                .scrollbar_gutter()
-                                .children(|ui| {
-                                    for line in logs {
-                                        let t = ui.theme();
-                                        let lower = line.to_lowercase();
-                                        let color = if lower.contains("error")
-                                            || lower.contains("failed")
-                                            || lower.contains("panic")
-                                        {
-                                            t.danger.alpha(0.9)
-                                        } else if line.starts_with("[hppet]") {
-                                            t.accent.alpha(0.8)
-                                        } else {
-                                            dim_color(&t)
-                                        };
-                                        ui.text(line)
-                                            .mono()
-                                            .text_size(12.0)
-                                            .line_height(20.0)
-                                            .text_color(color)
-                                            .w_fill();
-                                    }
-                                });
-                        }
-                    });
-                }
-            });
 
             // ---- 没有任何配置时的引导 ----
             if profile.is_none() {
@@ -788,8 +648,6 @@ impl HppetApp {
                 });
             }
         });
-
-        self.overview_ui = state;
 
         if let Some(selected) = select_profile {
             self.selected_id = Some(selected);
@@ -820,10 +678,6 @@ impl HppetApp {
             }
         }
 
-        if clear_logs {
-            let _ = self.core.engine_clear_logs();
-            self.logs.clear();
-        }
         if connect_clicked {
             self.connect_from_overview();
         }
@@ -838,9 +692,6 @@ impl HppetApp {
         }
         if open_profiles {
             self.tab = Tab::Profiles;
-        }
-        if self.overview_ui.copied_until.is_some() {
-            ui.request_repaint_after(Duration::from_millis(300));
         }
     }
 
@@ -894,6 +745,10 @@ impl HppetApp {
             }
             PeerTableAction::Reorder(order) => {
                 self.update_settings(json!({ "peerOrder": order }));
+            }
+            PeerTableAction::ClearLogs => {
+                self.logs.clear();
+                let _ = self.core.engine_clear_logs();
             }
             PeerTableAction::Hide(key) => {
                 if self.prefs.hide_peer(&key) {

@@ -1067,7 +1067,6 @@ mod tests {
 
         // 常规页面（带数据）
         app.tab = Tab::Overview;
-        app.overview_ui.logs_open = true;
         let _ = ctx.frame(&mut target, &mut app);
         app.tab = Tab::Profiles;
         let _ = ctx.frame(&mut target, &mut app);
