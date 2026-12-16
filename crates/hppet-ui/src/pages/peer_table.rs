@@ -293,11 +293,11 @@ pub(crate) fn peer_table(
                             .w(240.0)
                             .align(Align::Start)
                             .children(|ui| {
-                                ui.column().w_fill().gap(2).children(|ui| {
+                                ui.column().w_fill().gap(0).children(|ui| {
                                     ui.row()
                                         .w_fill()
-                                        .px(4)
-                                        .py(4)
+                                        .px(8)
+                                        .py(6)
                                         .gap(8)
                                         .items_center()
                                         .children(|ui| {
@@ -316,10 +316,13 @@ pub(crate) fn peer_table(
                                     ui.scroll()
                                         .w_fill()
                                         .max_h(240.0)
-                                        .gap(2)
+                                        .gap(0)
                                         .scrollbar_gutter()
                                         .children(|ui| {
-                                            for peer in &hidden_list {
+                                            for (index, peer) in hidden_list.iter().enumerate() {
+                                                if index > 0 {
+                                                    widgets::divider(ui);
+                                                }
                                                 let key = peer_addr_key(peer);
                                                 let label = if !peer.hostname.is_empty() {
                                                     peer.hostname.clone()
@@ -333,8 +336,7 @@ pub(crate) fn peer_table(
                                                         .w_fill()
                                                         .gap(8)
                                                         .px(8)
-                                                        .py(6)
-                                                        .rounded(6)
+                                                        .py(4)
                                                         .items_center()
                                                         .justify_between(),
                                                 )
@@ -709,6 +711,7 @@ pub(crate) fn peer_table(
                 });
             });
         let bg = t.background.mix(t.surface, 0.3);
+        ui.column().w_fill().gap(8).children(|ui| {
         ui.container(
             Style::column()
                 .w_fill()
@@ -735,7 +738,8 @@ pub(crate) fn peer_table(
                     });
             } else {
                 ui.scroll()
-                    .fill()
+                    .w_fill()
+                    .h(380.0)
                     .p(12)
                     .gap(2)
                     .stick_to_end()
@@ -763,6 +767,7 @@ pub(crate) fn peer_table(
                         }
                     });
             }
+        });
         });
     });
 
