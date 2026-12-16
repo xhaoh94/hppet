@@ -1008,7 +1008,7 @@ impl HppetApp {
                         });
                         ui.row().gap(8).items_center().children(|ui| {
                             let active_color = current_accent.unwrap_or(0x06b6d4);
-                            for (name, hex) in ACCENT_PRESETS {
+                            for (_name, hex) in ACCENT_PRESETS {
                                 let active = active_color == hex;
                                 let response = ui.canvas(20, 20).paint(move |paint| {
                                     let t = *paint.theme();
@@ -1031,7 +1031,6 @@ impl HppetApp {
                                         );
                                     }
                                 });
-                                ui.tooltip(&response, name);
                                 if response.clicked() {
                                     next_accent = Some(Some(hex));
                                 }
@@ -1068,7 +1067,6 @@ impl HppetApp {
                                     Color::hex(swatch_color),
                                 );
                             });
-                            ui.tooltip(&picker, "自定义颜色");
                             if picker.clicked() {
                                 state.accent_picker =
                                     Some(Hsv::from_color(Color::hex(active_color)));

@@ -166,7 +166,6 @@ pub fn hint(ui: &mut Ui<'_>, text: &str) {
                 .font_medium()
                 .text_color(t.muted_foreground);
         });
-    ui.tooltip(&response, text);
     if response.clicked() {
         ui.open_dialog(text);
     }

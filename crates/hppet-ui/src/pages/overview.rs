@@ -418,7 +418,6 @@ impl HppetApp {
                                         .button("检测已有内核")
                                         .link()
                                         .small()
-                                        .tooltip("扫描本机是否已有 easytier-core 在运行")
                                         .clicked()
                                     {
                                         detect_clicked = true;
@@ -941,8 +940,7 @@ fn stat(ui: &mut Ui<'_>, icon: IconName, label: &str, value: &str, hint: Option<
             .text_size(15.5)
             .font_medium()
             .truncate()
-            .w_fill()
-            .tooltip(value);
+            .w_fill();
         if let Some(hint) = hint {
             ui.text(hint)
                 .text_size(11.5)

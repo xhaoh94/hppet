@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cpui::{Align, Color, IconName, Style, Ui};
+use cpui::{Align, Color, IconName, Place, Style, Ui};
 use hppet_core::models::PeerInfo;
 
 use crate::format::{format_bytes, format_time_hms};
@@ -172,8 +172,15 @@ pub(crate) enum PeerTableAction {
     Unhide(String),
 }
 
-#[derive(Clone)]
-struct PeerDrag(String);
+/// 拖动中的节点卡片：浮层跟随指针，网格里留出等高空位。
+#[derive(Clone, Default)]
+struct PeerCardDrag {
+    key: String,
+    x: f32,
+    offset: f32,
+    w: f32,
+    h: f32,
+}
 
 fn server_addr_by_peer(
     sorted: &[&PeerInfo],
@@ -303,7 +310,6 @@ pub(crate) fn peer_table(
                         )
                         .icon(IconName::EyeOff)
                         .small()
-                        .tooltip("查看已隐藏节点")
                         .response();
                         let hover_bg = ui.theme().muted.alpha(0.7);
                         ui.popover(&trigger)
@@ -388,7 +394,6 @@ pub(crate) fn peer_table(
                         .select(&mut current_ms, &REFRESH_OPTIONS)
                         .small()
                         .w(74)
-                        .tooltip("刷新频率")
                         .changed()
                     {
                         actions.push(PeerTableAction::ChangeRefresh(current_ms));
@@ -460,6 +465,9 @@ pub(crate) fn peer_table(
             });
         widgets::divider(ui);
 
+        // 拖动中的卡片：浮层跟随指针，网格里留出等高空位
+        let mut drag_state = ui.local(("peer-card-drag", ""), PeerCardDrag::default);
+
         // 节点卡片网格
         if sorted.is_empty() {
             let message = if !hidden_list.is_empty() {
@@ -500,25 +508,25 @@ pub(crate) fn peer_table(
                 .scrollbar_gutter()
                 .children(|ui| {
             ui.grid(240.0).w_fill().p(12).gap(8).children(|ui| {
+                let mut drag_start: Option<(String, f32, f32, f32, f32)> = None;
+                let mut rects: Vec<(String, cpui::Rect)> = Vec::new();
                 for peer in &sorted {
                     let key = peer_addr_key(peer);
                     let hovered_prev = ui.local(("peer-hover", key.as_str()), || false);
                     let local = is_local_peer(peer);
-                    let dragged = ui
-                        .drag_payload::<PeerDrag>()
-                        .map(|payload| payload.0 == key)
-                        .unwrap_or(false);
-                    let drop_hover = ui.local(("peer-drop", key.as_str()), || false);
+                    if drag_state.key == key {
+                        // 卡片被拖起：网格里留出等高的空位
+                        let height = drag_state.h.max(1.0);
+                        let _ = ui
+                            .container(Style::column().w_fill().h(height))
+                            .children_with_response(|_| {});
+                        continue;
+                    }
                     let t = ui.theme();
                     let (border_color, bg) = if local {
                         (t.accent.alpha(0.35), t.accent.alpha(0.06))
                     } else {
                         (t.border.alpha(0.6), t.muted)
-                    };
-                    let (border_color, bg) = if drop_hover && !dragged {
-                        (t.accent.alpha(0.7), t.accent.alpha(0.1))
-                    } else {
-                        (border_color, bg)
                     };
                     let hover_border = t.accent.alpha(0.35);
                     let style = Style::column()
@@ -529,173 +537,138 @@ pub(crate) fn peer_table(
                         .gap(0)
                         .rounded(10)
                         .border(1, border_color)
-                        .bg(bg)
-                        .when(dragged, |style| style.opacity(0.5));
+                        .bg(bg);
+                    let mut hide_hovered = false;
                     let (_, response) = ui
                         .container(style)
                         .hover(move |style| style.border(1, hover_border))
                         .children_with_response(|ui| {
-                            // 标题：状态点 + 主机名 + 本机标记 + 隐藏按钮
-                            ui.row().w_fill().gap(6).items_center().children(|ui| {
-                                let t = ui.theme();
-                                let dot_color = if local { t.accent } else { t.success };
-                                let _ = ui.canvas(6, 6).paint(move |paint| {
-                                    paint.rounded(
-                                        cpui::Rect::new(0.0, 0.0, 6.0, 6.0),
-                                        3.0,
-                                        dot_color,
-                                    );
-                                });
-                                let hostname = if peer.hostname.is_empty() {
-                                    "未知主机".to_string()
-                                } else {
-                                    peer.hostname.clone()
-                                };
-                                {
-                                    let title = ui
-                                        .text(&hostname)
-                                        .text_size(13.0)
-                                        .font_medium()
-                                        .truncate();
-                                    if !peer.hostname.is_empty() {
-                                        let _ = title.tooltip(&peer.hostname);
-                                    }
-                                }
-                                if local {
-                                    widgets::badge(ui, "本机", BadgeTone::Brand);
-                                }
-                                ui.spacer();
-                                // 隐藏按钮固定占位，只在悬浮时可见，卡片尺寸不变；不弹 tooltip
-                                let hide_hover = t.muted;
-                                let hide_button = ui
-                                    .container(
-                                        Style::row()
-                                            .w(24)
-                                            .h(22)
-                                            .rounded(6)
-                                            .items_center()
-                                            .justify_center()
-                                            .opacity(if hovered_prev { 1.0 } else { 0.0 }),
-                                    )
-                                    .hover(move |style| style.bg(hide_hover));
-                                let (_, hide_btn) = hide_button.children_with_response(|ui| {
-                                    let t = ui.theme();
-                                    ui.icon(IconName::EyeOff)
-                                        .size(12.0)
-                                        .text_color(t.muted_foreground);
-                                });
-                                if hovered_prev && hide_btn.clicked() {
-                                    actions.push(PeerTableAction::Hide(key.clone()));
-                                }
-                            });
-
-                            // 地址
-                            if show_address {
-                                let t = ui.theme();
-                                let addr_key = peer_addr_key(peer);
-                                if !is_blank(&peer.ipv4) {
-                                    ui.text(&peer.ipv4)
-                                        .mono()
-                                        .tabular_nums(true)
-                                        .text_size(12.0)
-                                        .text_color(dim_color(&t))
-                                        .truncate();
-                                } else if let Some(server) =
-                                    server_addrs.get(addr_key.as_str())
-                                {
-                                    ui.text(server)
-                                        .mono()
-                                        .text_size(11.5)
-                                        .text_color(t.accent)
-                                        .tooltip("服务器节点地址")
-                                        .truncate();
-                                } else if !is_blank(&peer.id) {
-                                    ui.row().gap(4).items_center().children(|ui| {
-                                        let t = ui.theme();
-                                        ui.text("节点 ID")
-                                            .text_size(11.5)
-                                            .text_color(t.muted_foreground.alpha(0.7));
-                                        ui.text(&peer.id)
-                                            .mono()
-                                            .text_size(11.5)
-                                            .text_color(t.muted_foreground.alpha(0.7))
-                                            .truncate();
-                                    });
-                                } else {
-                                    ui.text("未分配地址")
-                                        .text_size(11.5)
-                                        .text_color(t.muted_foreground.alpha(0.6));
-                                }
-                            }
-
-                            // 字段 chips
-                            let card_fields: Vec<(&str, &str)> = fields
-                                .iter()
-                                .copied()
-                                .filter(|(field_key, _)| {
-                                    !(local && *field_key == "cost")
-                                        && !is_blank(field_value(peer, field_key))
-                                })
-                                .collect();
-                            if !card_fields.is_empty() {
-                                ui.container(Style::row().w_fill().flex_wrap().gap(4).mt(8))
-                                    .children(|ui| {
-                                        for (field_key, label) in card_fields {
-                                            let t = ui.theme();
-                                            ui.container(
-                                                Style::row()
-                                                    .gap(6)
-                                                    .items_center()
-                                                    .px(6)
-                                                    .py(2)
-                                                    .rounded(6)
-                                                    .bg(t.muted)
-                                                    .max_w(u32::MAX),
-                                            )
-                                            .children(|ui| {
-                                                let t = ui.theme();
-                                                ui.text(label)
-                                                    .text_size(11.0)
-                                                    .text_color(t.muted_foreground);
-                                                render_field_value(ui, peer, field_key);
-                                            });
-                                        }
-                                    });
-                            }
+                            hide_hovered = peer_card_content(
+                                ui,
+                                peer,
+                                &key,
+                                local,
+                                hovered_prev,
+                                show_address,
+                                &fields,
+                                &server_addrs,
+                                actions,
+                            );
                         });
                     // 记录悬浮状态，隐藏按钮只在指针停在卡片上时出现
                     ui.local_mut(("peer-hover", key.as_str()), || false, |value| {
                         *value = response.hovered();
                     });
-                    // 拖拽排序：整张卡片（除按钮外）都可拖动，卡片间可放置
-                    let drag_payload_key = key.clone();
-                    let _dragging_this =
-                        ui.drag_source(&response, || PeerDrag(drag_payload_key));
-                    let mut target = ui.drop_target::<PeerDrag>(&response);
-                    let hovered_now = target.hovered();
-                    let relative = target.pointer_relative();
-                    if let Some(payload) = target.drop() {
-                        if payload.0 != key {
-                            let after = relative.map(|(rx, _)| rx >= 0.5).unwrap_or(false);
-                            let mut keys = sorted_keys.clone();
-                            if let Some(from) = keys.iter().position(|item| item == &payload.0)
-                            {
-                                keys.remove(from);
+                    // 拖拽排序：按住卡片拖动，松手后按落点排序
+                    ui.grab(&response);
+                    let rect = response.rect();
+                    let pressed_here = response.pressed()
+                        || (ui.input().pressed
+                            && !hide_hovered
+                            && ui
+                                .pointer()
+                                .is_some_and(|(px, py)| rect.contains(px, py)));
+                    if pressed_here && drag_state.key.is_empty() {
+                        if let Some((_, pointer_y)) = ui.pointer() {
+                            drag_start = Some((
+                                key.clone(),
+                                rect.x,
+                                pointer_y - rect.y,
+                                rect.w,
+                                rect.h,
+                            ));
+                        }
+                    }
+                    rects.push((key.clone(), rect));
+                }
+                if let Some((key, x, offset, w, h)) = drag_start.take() {
+                    if drag_state.key.is_empty() {
+                        drag_state = PeerCardDrag {
+                            key,
+                            x,
+                            offset,
+                            w,
+                            h,
+                        };
+                    }
+                }
+                // 松手：按落点提交新顺序
+                if !ui.input().down && !drag_state.key.is_empty() {
+                    let dragged_key = drag_state.key.clone();
+                    let mut keys = sorted_keys.clone();
+                    if let Some(from) = keys.iter().position(|item| item == &dragged_key) {
+                        keys.remove(from);
+                    }
+                    let mut insert_at = keys.len();
+                    if let Some((_, pointer_y)) = ui.pointer() {
+                        for (key, rect) in &rects {
+                            if *key == dragged_key {
+                                continue;
                             }
-                            if let Some(to) = keys.iter().position(|item| item == &key) {
-                                let insert = if after { to + 1 } else { to };
-                                keys.insert(insert.min(keys.len()), payload.0);
-                                actions.push(PeerTableAction::Reorder(keys));
+                            if pointer_y < rect.y + rect.h / 2.0 {
+                                if let Some(pos) = keys.iter().position(|item| item == key) {
+                                    insert_at = pos;
+                                }
+                                break;
                             }
                         }
                     }
-                    let drop_key = key.clone();
-                    ui.local_mut(("peer-drop", drop_key.as_str()), || false, |value| {
-                        *value = hovered_now;
-                    });
+                    keys.insert(insert_at.min(keys.len()), dragged_key);
+                    if keys != sorted_keys {
+                        actions.push(PeerTableAction::Reorder(keys));
+                    }
+                    drag_state = PeerCardDrag::default();
                 }
             });
                 });
+            ui.local_mut(("peer-card-drag", ""), PeerCardDrag::default, |state| {
+                *state = drag_state.clone();
+            });
+            if !drag_state.key.is_empty()
+                && let Some((_, pointer_y)) = ui.pointer()
+                && let Some(peer) = sorted
+                    .iter()
+                    .find(|peer| peer_addr_key(peer) == drag_state.key)
+            {
+                let t = ui.theme();
+                let local = is_local_peer(peer);
+                let (border_color, bg) = if local {
+                    (t.accent.alpha(0.35), t.accent.alpha(0.06))
+                } else {
+                    (t.border.alpha(0.6), t.muted)
+                };
+                let shadow = t.shadow.alpha(0.22);
+                let mut float_actions: Vec<PeerTableAction> = Vec::new();
+                ui.overlay(Place::At(drag_state.x, pointer_y - drag_state.offset))
+                    .children(|ui| {
+                        ui.container(
+                            Style::column()
+                                .w(drag_state.w)
+                                .h(drag_state.h)
+                                .px(12)
+                                .py(10)
+                                .gap(0)
+                                .rounded(10)
+                                .border(1, border_color)
+                                .bg(bg)
+                                .shadow(18, 4, shadow),
+                        )
+                        .children(|ui| {
+                            peer_card_content(
+                                ui,
+                                peer,
+                                &drag_state.key,
+                                local,
+                                false,
+                                show_address,
+                                &fields,
+                                &server_addrs,
+                                &mut float_actions,
+                            );
+                        });
+                    });
+                let _ = float_actions;
+            }
         }
 
         // 更新时间：没有数据时也占一行，免得刷新时卡片高度随之跳动
@@ -712,24 +685,6 @@ pub(crate) fn peer_table(
                 .text_color(t.muted_foreground.alpha(0.7));
         });
     });
-
-    // 拖拽时跟随指针显示主机名
-    if let Some(payload) = ui.drag_payload::<PeerDrag>() {
-        if let Some(peer) = view
-            .peers
-            .iter()
-            .find(|peer| peer_addr_key(peer) == payload.0)
-        {
-            let name = if peer.hostname.is_empty() {
-                "未知主机".to_string()
-            } else {
-                peer.hostname.clone()
-            };
-            ui.drag_preview(|ui| {
-                ui.text(name).text_size(12.0).font_medium();
-            });
-        }
-    }
 
     let _ = (border, dim, muted, hover_color(&ui.theme()), line_soft_color(&ui.theme()));
 }
@@ -753,6 +708,147 @@ fn parse_leading_i64(raw: &str) -> Option<i64> {
     trimmed[..end].parse::<i64>().ok()
 }
 
+#[allow(clippy::too_many_arguments)]
+fn peer_card_content(
+    ui: &mut Ui<'_>,
+    peer: &PeerInfo,
+    key: &str,
+    local: bool,
+    hovered_prev: bool,
+    show_address: bool,
+    fields: &[(&'static str, &'static str)],
+    server_addrs: &HashMap<String, String>,
+    actions: &mut Vec<PeerTableAction>,
+) -> bool {
+    let mut hide_hovered = false;
+    // 标题：状态点 + 主机名 + 本机标记 + 隐藏按钮
+    ui.row().w_fill().gap(6).items_center().children(|ui| {
+        let t = ui.theme();
+        let dot_color = if local { t.accent } else { t.success };
+        let _ = ui.canvas(6, 6).paint(move |paint| {
+            paint.rounded(
+                cpui::Rect::new(0.0, 0.0, 6.0, 6.0),
+                3.0,
+                dot_color,
+            );
+        });
+        let hostname = if peer.hostname.is_empty() {
+            "未知主机".to_string()
+        } else {
+            peer.hostname.clone()
+        };
+        {
+            let _ = ui
+                .text(&hostname)
+                .text_size(13.0)
+                .font_medium()
+                .truncate();
+        }
+        if local {
+            widgets::badge(ui, "本机", BadgeTone::Brand);
+        }
+        ui.spacer();
+        // 隐藏按钮固定占位，只在悬浮时可见，卡片尺寸不变；不弹 tooltip
+        let hide_hover = t.muted;
+        let hide_button = ui
+            .container(
+                Style::row()
+                    .w(24)
+                    .h(22)
+                    .rounded(6)
+                    .items_center()
+                    .justify_center()
+                    .opacity(if hovered_prev { 1.0 } else { 0.0 }),
+            )
+            .hover(move |style| style.bg(hide_hover));
+        let (_, hide_btn) = hide_button.children_with_response(|ui| {
+            let t = ui.theme();
+            ui.icon(IconName::EyeOff)
+                .size(12.0)
+                .text_color(t.muted_foreground);
+        });
+        if hovered_prev && hide_btn.clicked() {
+            actions.push(PeerTableAction::Hide(key.to_string()));
+        }
+        hide_hovered = hide_btn.hovered();
+    });
+
+    // 地址
+    if show_address {
+        let t = ui.theme();
+        let addr_key = peer_addr_key(peer);
+        if !is_blank(&peer.ipv4) {
+            ui.text(&peer.ipv4)
+                .mono()
+                .tabular_nums(true)
+                .text_size(12.0)
+                .text_color(dim_color(&t))
+                .truncate();
+        } else if let Some(server) =
+            server_addrs.get(addr_key.as_str())
+        {
+            ui.text(server)
+                .mono()
+                .text_size(11.5)
+                .text_color(t.accent)
+                .truncate();
+        } else if !is_blank(&peer.id) {
+            ui.row().gap(4).items_center().children(|ui| {
+                let t = ui.theme();
+                ui.text("节点 ID")
+                    .text_size(11.5)
+                    .text_color(t.muted_foreground.alpha(0.7));
+                ui.text(&peer.id)
+                    .mono()
+                    .text_size(11.5)
+                    .text_color(t.muted_foreground.alpha(0.7))
+                    .truncate();
+            });
+        } else {
+            ui.text("未分配地址")
+                .text_size(11.5)
+                .text_color(t.muted_foreground.alpha(0.6));
+        }
+    }
+
+    // 字段 chips
+    let card_fields: Vec<(&str, &str)> = fields
+        .iter()
+        .copied()
+        .filter(|(field_key, _)| {
+            !(local && *field_key == "cost")
+                && !is_blank(field_value(peer, field_key))
+        })
+        .collect();
+    if !card_fields.is_empty() {
+        ui.container(Style::row().w_fill().flex_wrap().gap(4).mt(8))
+            .children(|ui| {
+                for (field_key, label) in card_fields {
+                    let t = ui.theme();
+                    ui.container(
+                        Style::row()
+                            .gap(6)
+                            .items_center()
+                            .px(6)
+                            .py(2)
+                            .rounded(6)
+                            .bg(t.muted)
+                            .max_w(u32::MAX),
+                    )
+                    .children(|ui| {
+                        let t = ui.theme();
+                        ui.text(label)
+                            .text_size(11.0)
+                            .text_color(t.muted_foreground);
+                        render_field_value(ui, peer, field_key);
+                    });
+                }
+            });
+    }
+
+    hide_hovered
+}
+
 fn render_field_value(ui: &mut Ui<'_>, peer: &PeerInfo, key: &str) {
     let t = ui.theme();
     match key {
@@ -760,8 +856,7 @@ fn render_field_value(ui: &mut Ui<'_>, peer: &PeerInfo, key: &str) {
             let label = nat_label(&peer.nat_type);
             ui.text(label)
                 .text_size(11.5)
-                .text_color(t.foreground)
-                .tooltip(&peer.nat_type);
+                .text_color(t.foreground);
         }
         "tunnelProto" => {
             ui.text(peer.tunnel_proto.to_uppercase())

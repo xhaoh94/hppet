@@ -352,8 +352,7 @@ fn render_monitor(
                 ui.text(&label)
                     .text_size(12.5)
                     .text_color(t.foreground)
-                    .truncate()
-                    .tooltip(&monitor.name);
+                    .truncate();
                 widgets::badge(ui, monitor.kind.to_uppercase(), BadgeTone::Neutral);
                 if monitor.masked {
                     widgets::badge(ui, "打码", BadgeTone::Warn);
@@ -364,8 +363,7 @@ fn render_monitor(
                 .mono()
                 .text_size(11.5)
                 .text_color(t.muted_foreground)
-                .truncate()
-                .tooltip(monitor.address.as_deref().unwrap_or(""));
+                .truncate();
         });
 
         // 延迟

@@ -206,6 +206,7 @@ enum ProfilesAction {
 }
 
 struct PublicNode {
+    #[allow(dead_code)]
     group: String,
     name: String,
     address: String,
@@ -277,8 +278,7 @@ fn profile_row_content(
                 ui.text(&hostname)
                     .text_size(11.5)
                     .text_color(dim_color(&t))
-                    .truncate()
-                    .tooltip(format_args!("Hostname：{hostname}"));
+                    .truncate();
                 ui.text("|")
                     .text_size(11.0)
                     .text_color(t.muted_foreground.alpha(0.35));
@@ -286,8 +286,7 @@ fn profile_row_content(
                     .mono()
                     .text_size(11.0)
                     .text_color(dim_color(&t))
-                    .truncate()
-                    .tooltip(format_args!("IP：{ip_text}"));
+                    .truncate();
             });
     });
 
@@ -1138,8 +1137,7 @@ impl HppetApp {
                                                         ui.text(label)
                                                             .text_size(12.5)
                                                             .text_color(t.foreground)
-                                                            .truncate()
-                                                            .tooltip(&node.group);
+                                                            .truncate();
                                                         ui.text(&node.address)
                                                             .mono()
                                                             .text_size(11.0)
