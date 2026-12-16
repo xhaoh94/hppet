@@ -104,47 +104,6 @@ impl Default for SettingsUi {
     }
 }
 
-/// 内核频道页签：不画选中背景，只改字号与颜色；返回是否切换了频道。
-fn channel_tabs(ui: &mut Ui<'_>, channel: &mut KernelChannel) -> bool {
-    let mut changed = false;
-    ui.row().gap(18).items_center().children(|ui| {
-        for (index, label) in ["正式版", "预览版"].into_iter().enumerate() {
-            let selected = (*channel == KernelChannel::Stable) == (index == 0);
-            let t = ui.theme();
-            let color = if selected {
-                t.foreground
-            } else {
-                t.muted_foreground
-            };
-            let (_, response) = ui
-                .container(Style::row().px(2).py(3))
-                .children_with_response(|ui| {
-                    if selected {
-                        ui.text(label)
-                            .text_size(13.5)
-                            .font_medium()
-                            .text_color(color);
-                    } else {
-                        ui.text(label).text_size(12.5).text_color(color);
-                    }
-                });
-            ui.grab(&response);
-            if response.clicked() {
-                let next = if index == 0 {
-                    KernelChannel::Stable
-                } else {
-                    KernelChannel::Preview
-                };
-                if *channel != next {
-                    *channel = next;
-                    changed = true;
-                }
-            }
-        }
-    });
-    changed
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UpdateAction {
     None,
@@ -306,7 +265,18 @@ impl HppetApp {
                             .items_center()
                             .justify_between()
                             .children(|ui| {
-                                channel_tabs(ui, &mut state.kernel_channel);
+                                let stable = state.kernel_channel == KernelChannel::Stable;
+                                let preview = state.kernel_channel == KernelChannel::Preview;
+                                if let Some(index) = widgets::segmented(
+                                    ui,
+                                    &[("稳定版", stable), ("预览版", preview)],
+                                ) {
+                                    state.kernel_channel = if index == 0 {
+                                        KernelChannel::Stable
+                                    } else {
+                                        KernelChannel::Preview
+                                    };
+                                }
                                 if widgets::button(ui, "刷新", ButtonKind::Ghost)
                                     .icon(IconName::Refresh)
                                     .icon_only()
@@ -712,7 +682,18 @@ impl HppetApp {
                             .items_center()
                             .justify_between()
                             .children(|ui| {
-                                channel_tabs(ui, &mut state.kernel_channel);
+                                let stable = state.kernel_channel == KernelChannel::Stable;
+                                let preview = state.kernel_channel == KernelChannel::Preview;
+                                if let Some(index) = widgets::segmented(
+                                    ui,
+                                    &[("稳定版", stable), ("预览版", preview)],
+                                ) {
+                                    state.kernel_channel = if index == 0 {
+                                        KernelChannel::Stable
+                                    } else {
+                                        KernelChannel::Preview
+                                    };
+                                }
                                 if widgets::button(ui, "刷新内核列表", ButtonKind::Ghost)
                                     .icon(IconName::Refresh)
                                     .icon_only()
