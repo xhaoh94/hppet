@@ -445,21 +445,23 @@ impl HppetApp {
                                     .text_size(12.5)
                                     .text_color(state_color);
                             });
-                            ui.row().gap(6).items_center().children(|ui| {
-                                let t = ui.theme();
-                                ui.icon(IconName::Clock)
-                                    .size(12.0)
-                                    .text_color(t.muted_foreground);
-                                let duration = if running {
-                                    format_duration_hms(status.started_at, now_ms())
-                                } else {
-                                    "--:--:--".to_string()
-                                };
-                                ui.text(duration)
-                                    .mono()
-                                    .text_size(12.0)
-                                    .text_color(dim_color(&t));
-                            });
+                            if !external_active {
+                                ui.row().gap(6).items_center().children(|ui| {
+                                    let t = ui.theme();
+                                    ui.icon(IconName::Clock)
+                                        .size(12.0)
+                                        .text_color(t.muted_foreground);
+                                    let duration = if running {
+                                        format_duration_hms(status.started_at, now_ms())
+                                    } else {
+                                        "--:--:--".to_string()
+                                    };
+                                    ui.text(duration)
+                                        .mono()
+                                        .text_size(12.0)
+                                        .text_color(dim_color(&t));
+                                });
+                            }
                         });
 
                         // 右侧：标题、指标与配置选择
@@ -475,7 +477,11 @@ impl HppetApp {
                                 } else if starting {
                                     widgets::badge(ui, "连接中", BadgeTone::Brand);
                                 } else if external_active {
-                                    widgets::badge(ui, "非本程序启动", BadgeTone::Warn);
+                                    let text = external.map_or_else(
+                                        || "非本程序启动".to_string(),
+                                        |ext| format!("非本程序启动 · PID {}", ext.pid),
+                                    );
+                                    widgets::badge(ui, text, BadgeTone::Warn);
                                 } else if vpn_recovery.is_some() {
                                     widgets::badge(ui, "恢复中", BadgeTone::Warn);
                                 }
@@ -528,16 +534,6 @@ impl HppetApp {
                                             .text_size(12.5)
                                             .text_color(dim_color(&t));
                                     });
-                                    if external_active {
-                                        if let Some(ext) = external {
-                                            ui.container(
-                                                Style::row().w(1).h(12).bg(t.border),
-                                            );
-                                            ui.text(format_args!("外部进程 PID {}", ext.pid))
-                                                .text_size(12.0)
-                                                .text_color(t.muted_foreground);
-                                        }
-                                    }
                                 });
                             // 第三行：配置选择
                             let mut selected =
@@ -547,23 +543,19 @@ impl HppetApp {
                                 options.push((String::new(), "无配置".to_string()));
                             }
                             for item in profiles {
-                                let mut label = if !item.name.is_empty() {
+                                let label = if !item.name.is_empty() {
                                     item.name.clone()
                                 } else if !item.network_name.is_empty() {
                                     item.network_name.clone()
                                 } else {
                                     "未命名配置".to_string()
                                 };
-                                if !item.name.is_empty() && !item.network_name.is_empty() {
-                                    label = format!("{label} · {}", item.network_name);
-                                }
                                 options.push((item.id.clone(), label));
                             }
                             ui.row().gap(8).items_center().children(|ui| {
                                 if ui
                                     .select(&mut selected, &options)
                                     .small()
-                                    .w(240)
                                     .disabled(vpn_recovery.is_some())
                                     .tooltip("切换配置")
                                     .changed()
