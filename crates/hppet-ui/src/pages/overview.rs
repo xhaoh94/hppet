@@ -165,7 +165,6 @@ impl HppetApp {
                                                 .small()
                                                 .w(130)
                                                 .disabled(vpn_recovery.is_some())
-                                                .tooltip("切换配置")
                                                 .response();
                                             if response.clicked() {
                                                 ui.request_repaint();
@@ -321,7 +320,6 @@ impl HppetApp {
                     });
                 } else {
                     // 桌面：左侧大开关与运行状态，右侧标题、指标与配置选择
-                    let t = ui.theme();
                     let title = match vpn_recovery.as_deref() {
                         Some("waiting") => "等待 VPN 释放".to_string(),
                         Some(_) => "正在恢复组网".to_string(),
@@ -335,26 +333,6 @@ impl HppetApp {
                         },
                         None if starting => "正在连接虚拟网络".to_string(),
                         None => "当前未连接".to_string(),
-                    };
-                    let state_text = if running {
-                        "运行中"
-                    } else if starting {
-                        "连接中"
-                    } else if vpn_recovery.is_some() {
-                        "恢复中"
-                    } else if external_active {
-                        "外部内核"
-                    } else {
-                        "未运行"
-                    };
-                    let state_color = if running {
-                        t.success
-                    } else if starting {
-                        t.accent
-                    } else if external_active || vpn_recovery.is_some() {
-                        t.warning
-                    } else {
-                        t.muted_foreground
                     };
                     let ip_text = local_peer
                         .map(|peer| peer.ipv4.clone())
@@ -441,25 +419,20 @@ impl HppetApp {
                             }
                             ui.container(Style::row().w(60).h(1).bg(t.border.alpha(0.7)));
                             ui.row().gap(6).items_center().children(|ui| {
-                                ui.container(
-                                    Style::row().w(6).h(6).rounded(3).bg(state_color),
-                                );
-                                ui.text(state_text)
-                                    .text_size(12.5)
-                                    .text_color(state_color);
+                                let t = ui.theme();
+                                ui.icon(IconName::Clock)
+                                    .size(12.0)
+                                    .text_color(t.muted_foreground);
+                                let text = if running {
+                                    format_duration_hms(status.started_at, now_ms())
+                                } else {
+                                    "未运行".to_string()
+                                };
+                                ui.text(text)
+                                    .mono()
+                                    .text_size(12.0)
+                                    .text_color(dim_color(&t));
                             });
-                            if running {
-                                ui.row().gap(6).items_center().children(|ui| {
-                                    let t = ui.theme();
-                                    ui.icon(IconName::Clock)
-                                        .size(12.0)
-                                        .text_color(t.muted_foreground);
-                                    ui.text(format_duration_hms(status.started_at, now_ms()))
-                                        .mono()
-                                        .text_size(12.0)
-                                        .text_color(dim_color(&t));
-                                });
-                            }
                         });
 
                         // 右侧：标题、指标与配置选择
@@ -555,7 +528,6 @@ impl HppetApp {
                                     .select(&mut selected, &options)
                                     .small()
                                     .disabled(vpn_recovery.is_some())
-                                    .tooltip("切换配置")
                                     .response();
                                 if response.clicked() {
                                     ui.request_repaint();

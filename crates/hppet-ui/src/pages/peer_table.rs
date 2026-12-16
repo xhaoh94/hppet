@@ -66,15 +66,6 @@ fn is_blank(value: &str) -> bool {
 }
 
 /// 隐藏节点用主机名作为稳定标识；主机名为空时退回节点 ID。
-pub(crate) fn peer_hide_key(peer: &PeerInfo) -> String {
-    let key = if !peer.hostname.is_empty() {
-        &peer.hostname
-    } else {
-        &peer.id
-    };
-    key.trim().to_string()
-}
-
 fn peer_addr_key(peer: &PeerInfo) -> String {
     if !peer.id.is_empty() {
         peer.id.clone()
@@ -343,7 +334,7 @@ pub(crate) fn peer_table(
                                             .scrollbar_gutter()
                                             .children(|ui| {
                                             for peer in &hidden_list {
-                                                let key = peer_hide_key(peer);
+                                                let key = peer_addr_key(peer);
                                                 let label = if !peer.hostname.is_empty() {
                                                     peer.hostname.clone()
                                                 } else if !peer.ipv4.is_empty() {
@@ -567,8 +558,7 @@ pub(crate) fn peer_table(
                                         .text(&hostname)
                                         .text_size(13.0)
                                         .font_medium()
-                                        .truncate()
-                                        .w_fill();
+                                        .truncate();
                                     if !peer.hostname.is_empty() {
                                         let _ = title.tooltip(&peer.hostname);
                                     }
@@ -576,16 +566,28 @@ pub(crate) fn peer_table(
                                 if local {
                                     widgets::badge(ui, "本机", BadgeTone::Brand);
                                 }
-                                if hovered_prev
-                                    && widgets::button(ui, "隐藏此节点", ButtonKind::Ghost)
+                                ui.spacer();
+                                // 隐藏按钮固定占位，只在悬浮时可见，卡片尺寸不变
+                                ui.container(
+                                    Style::row()
+                                        .w(24)
+                                        .h(22)
+                                        .items_center()
+                                        .justify_center()
+                                        .opacity(if hovered_prev { 1.0 } else { 0.0 }),
+                                )
+                                .children(|ui| {
+                                    if widgets::button(ui, "隐藏此节点", ButtonKind::Ghost)
                                         .icon(IconName::EyeOff)
                                         .icon_only()
                                         .small()
+                                        .disabled(!hovered_prev)
                                         .tooltip("隐藏此节点")
                                         .clicked()
-                                {
-                                    actions.push(PeerTableAction::Hide(key.clone()));
-                                }
+                                    {
+                                        actions.push(PeerTableAction::Hide(key.clone()));
+                                    }
+                                });
                             });
 
                             // 地址
