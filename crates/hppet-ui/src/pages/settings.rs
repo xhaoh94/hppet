@@ -343,16 +343,22 @@ impl HppetApp {
                                         ));
                                     }
                                 }
-                                if kernel.installed && !kernel.current {
-                                    if widgets::button(ui, "", ButtonKind::Ghost)
-                                        .icon(IconName::Trash)
-                                        .icon_only()
-                                        .small()
-                                        .tooltip("删除内核")
-                                        .clicked()
-                                    {
-                                        android_kernel_delete = Some(kernel.version.clone());
-                                    }
+                                let can_delete = kernel.installed && !kernel.current;
+                                if widgets::button(ui, "", ButtonKind::Ghost)
+                                    .icon(IconName::Trash)
+                                    .icon_only()
+                                    .small()
+                                    .tooltip(if can_delete {
+                                        "删除已下载的内核"
+                                    } else if kernel.current {
+                                        "当前内核使用中，无法删除"
+                                    } else {
+                                        "尚未下载"
+                                    })
+                                    .disabled(!can_delete)
+                                    .clicked()
+                                {
+                                    android_kernel_delete = Some(kernel.version.clone());
                                 }
                             });
                         });
@@ -373,12 +379,6 @@ impl HppetApp {
                     .and_then(|value| value.get("running"))
                     .and_then(|value| value.as_bool())
                     .unwrap_or(false);
-                let version = vpn_service
-                    .as_ref()
-                    .and_then(|value| value.get("version"))
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("")
-                    .to_string();
                 let error = vpn_service
                     .as_ref()
                     .and_then(|value| value.get("error"))
@@ -420,23 +420,7 @@ impl HppetApp {
                                 vpn_service_refresh = true;
                             }
                         });
-                    let hint = if installed {
-                        format!(
-                            "独立服务包负责建立 TUN 与内核进程，版本 {}；升级或切换内核后重装服务组件即可生效。",
-                            if version.is_empty() {
-                                "未知"
-                            } else {
-                                version.as_str()
-                            }
-                        )
-                    } else {
-                        "连接前需要安装独立服务组件；它承载 EasyTier 内核与 TUN，主应用只负责界面。"
-                            .to_string()
-                    };
                     let t = ui.theme();
-                    ui.text(hint)
-                        .text_size(12.0)
-                        .text_color(t.muted_foreground);
                     if !error.is_empty() {
                         ui.text(&error)
                             .text_size(11.5)

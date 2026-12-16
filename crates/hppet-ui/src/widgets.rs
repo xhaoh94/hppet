@@ -146,9 +146,41 @@ pub fn check(ui: &mut Ui<'_>, checked: &mut bool, label: impl Display, tip: Opti
     changed
 }
 
-/// 对应 `Hint`：鼠标悬停时显示说明。
+/// 对应 `Hint`：鼠标悬停显示说明，点击问号打开说明弹窗（触屏没有悬停）。
 pub fn hint(ui: &mut Ui<'_>, text: &str) {
-    ui.text("?").muted().text_sm().tooltip(text);
+    let t = ui.theme();
+    let (_, response) = ui
+        .container(
+            Style::row()
+                .w(16)
+                .h(16)
+                .rounded(8)
+                .items_center()
+                .justify_center()
+                .bg(t.border.alpha(0.45)),
+        )
+        .children_with_response(|ui| {
+            let t = ui.theme();
+            ui.text("?")
+                .text_size(10.0)
+                .font_medium()
+                .text_color(t.muted_foreground);
+        });
+    ui.tooltip(&response, text);
+    if response.clicked() {
+        ui.open_dialog(text);
+    }
+    ui.dialog(text).title("说明").children(|ui| {
+        let t = ui.theme();
+        ui.text(text)
+            .text_size(13.0)
+            .text_color(t.foreground);
+        ui.row().w_fill().justify_end().children(|ui| {
+            if ui.button("知道了").primary().clicked() {
+                ui.close_dialog(text);
+            }
+        });
+    });
 }
 
 /// 对应 `Field`：标签 + 可选说明 + 表单控件。

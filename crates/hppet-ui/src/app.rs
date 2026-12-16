@@ -1227,8 +1227,8 @@ mod tests {
         app.profiles_ui.draft = Some(make_draft());
         let _ = ctx.frame(&mut target, &mut app);
         let _ = ctx.frame(&mut target, &mut app);
-        // 面板左上角内边距（居中面板约 x=112..1008、y=43..677）不是遮罩，点击不应关闭
-        click_at(&mut ctx, &mut target, &mut app, 120.0, 60.0);
+        // 面板内边距（居中面板约 x=112..1008、y=72..648）不是遮罩，点击不应关闭
+        click_at(&mut ctx, &mut target, &mut app, 200.0, 120.0);
         assert!(
             app.profiles_ui.draft.is_some(),
             "点击居中面板内部不应关闭配置弹窗"

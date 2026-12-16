@@ -96,7 +96,7 @@ impl HppetApp {
                             _ if running => "已连接到虚拟网络",
                             _ if starting => "正在连接虚拟网络",
                             _ if external_active => "检测到外部内核",
-                            _ => "当前未连接",
+                            _ => "未连接",
                         };
                         ui.row().gap(8).items_center().children(|ui| {
                             let t = ui.theme();
@@ -170,7 +170,7 @@ impl HppetApp {
                                         if profile.is_none() {
                                             options.push((
                                                 String::new(),
-                                                "未选择配置".to_string(),
+                                                "无配置".to_string(),
                                             ));
                                         }
                                         for item in profiles {
@@ -225,12 +225,12 @@ impl HppetApp {
                                         let name = profile
                                             .map(|item| {
                                                 if item.name.is_empty() {
-                                                    "未选择配置".to_string()
+                                                    "无配置".to_string()
                                                 } else {
                                                     item.name.clone()
                                                 }
                                             })
-                                            .unwrap_or_else(|| "未选择配置".to_string());
+                                            .unwrap_or_else(|| "无配置".to_string());
                                         ui.text(name)
                                             .text_size(13.0)
                                             .text_color(dim_color(&t));

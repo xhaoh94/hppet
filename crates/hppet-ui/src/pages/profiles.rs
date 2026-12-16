@@ -86,14 +86,14 @@ pub(crate) struct ProfileSections {
 
 impl Default for ProfileSections {
     fn default() -> Self {
-        // 默认展开全部分组，打开弹窗即可看到完整配置项。
+        // 默认折叠，打开弹窗先看到概览；需要时再展开分组。
         Self {
-            local: true,
-            connection: true,
-            proxy: true,
-            performance: true,
-            forwarding: true,
-            listeners: true,
+            local: false,
+            connection: false,
+            proxy: false,
+            performance: false,
+            forwarding: false,
+            listeners: false,
         }
     }
 }
@@ -347,6 +347,8 @@ fn profile_section<'a>(
                     .size(14.0)
                     .text_color(t.muted_foreground);
             });
+        // 触摸设备上滚动区会先接管按下事件，显式 grab 才能让整行标题收到点击。
+        ui.grab(&header);
         if header.clicked() {
             *open = !*open;
         }
@@ -777,14 +779,14 @@ impl HppetApp {
             let (win_w, win_h) = ui.window_size();
             let android = cfg!(target_os = "android");
             let panel_width = if android {
-                (win_w - 24.0).clamp(280.0, 672.0)
+                (win_w - 48.0).clamp(280.0, 640.0)
             } else {
                 (win_w - 32.0).clamp(320.0, 896.0)
             };
             let panel_height = if android {
-                (win_h * 0.88).max(200.0)
+                (win_h * 0.72).max(200.0)
             } else {
-                ((win_h - 48.0).min(win_h * 0.88)).max(200.0)
+                ((win_h - 48.0).min(win_h * 0.8)).max(200.0)
             };
             let panel_style = Style::column()
                 .w(panel_width)
@@ -821,7 +823,7 @@ impl HppetApp {
                     .fill()
                     .w_fill()
                     .gap(12)
-                    .scrollbar_gutter()
+                    .scrollbar(cpui::Scrollbar::Never)
                     .children_with_response(|ui| {
                         // 基本信息
                         ui.grid(330.0).w_fill().gap(12).children(|ui| {
