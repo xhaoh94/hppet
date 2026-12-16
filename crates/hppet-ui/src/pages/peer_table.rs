@@ -567,26 +567,28 @@ pub(crate) fn peer_table(
                                     widgets::badge(ui, "本机", BadgeTone::Brand);
                                 }
                                 ui.spacer();
-                                // 隐藏按钮固定占位，只在悬浮时可见，卡片尺寸不变
-                                ui.container(
-                                    Style::row()
-                                        .w(24)
-                                        .h(22)
-                                        .items_center()
-                                        .justify_center()
-                                        .opacity(if hovered_prev { 1.0 } else { 0.0 }),
-                                )
-                                .children(|ui| {
-                                    if widgets::button(ui, "隐藏此节点", ButtonKind::Ghost)
-                                        .icon(IconName::EyeOff)
-                                        .icon_only()
-                                        .small()
-                                        .disabled(!hovered_prev)
-                                        .clicked()
-                                    {
-                                        actions.push(PeerTableAction::Hide(key.clone()));
-                                    }
+                                // 隐藏按钮固定占位，只在悬浮时可见，卡片尺寸不变；不弹 tooltip
+                                let hide_hover = t.muted;
+                                let hide_button = ui
+                                    .container(
+                                        Style::row()
+                                            .w(24)
+                                            .h(22)
+                                            .rounded(6)
+                                            .items_center()
+                                            .justify_center()
+                                            .opacity(if hovered_prev { 1.0 } else { 0.0 }),
+                                    )
+                                    .hover(move |style| style.bg(hide_hover));
+                                let (_, hide_btn) = hide_button.children_with_response(|ui| {
+                                    let t = ui.theme();
+                                    ui.icon(IconName::EyeOff)
+                                        .size(12.0)
+                                        .text_color(t.muted_foreground);
                                 });
+                                if hovered_prev && hide_btn.clicked() {
+                                    actions.push(PeerTableAction::Hide(key.clone()));
+                                }
                             });
 
                             // 地址
