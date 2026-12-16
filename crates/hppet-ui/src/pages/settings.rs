@@ -104,6 +104,47 @@ impl Default for SettingsUi {
     }
 }
 
+/// 内核频道页签：不画选中背景，只改字号与颜色；返回是否切换了频道。
+fn channel_tabs(ui: &mut Ui<'_>, channel: &mut KernelChannel) -> bool {
+    let mut changed = false;
+    ui.row().gap(18).items_center().children(|ui| {
+        for (index, label) in ["正式版", "预览版"].into_iter().enumerate() {
+            let selected = (*channel == KernelChannel::Stable) == (index == 0);
+            let t = ui.theme();
+            let color = if selected {
+                t.foreground
+            } else {
+                t.muted_foreground
+            };
+            let (_, response) = ui
+                .container(Style::row().px(2).py(3))
+                .children_with_response(|ui| {
+                    if selected {
+                        ui.text(label)
+                            .text_size(13.5)
+                            .font_medium()
+                            .text_color(color);
+                    } else {
+                        ui.text(label).text_size(12.5).text_color(color);
+                    }
+                });
+            ui.grab(&response);
+            if response.clicked() {
+                let next = if index == 0 {
+                    KernelChannel::Stable
+                } else {
+                    KernelChannel::Preview
+                };
+                if *channel != next {
+                    *channel = next;
+                    changed = true;
+                }
+            }
+        }
+    });
+    changed
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UpdateAction {
     None,
@@ -198,7 +239,10 @@ impl HppetApp {
         let mut vpn_service_refresh = false;
         let mut vpn_service_action: Option<&'static str> = None;
         #[cfg(target_os = "android")]
-        if self.android_kernels.is_empty() && !self.android_kernels_loading {
+        if state.kernel_open
+            && self.android_kernels.is_empty()
+            && !self.android_kernels_loading
+        {
             self.load_android_kernels();
         }
         let android_kernels = self.android_kernels.clone();
@@ -215,12 +259,15 @@ impl HppetApp {
             // ================= Android：内核版本 =================
             if cfg!(target_os = "android") {
                 widgets::card(ui).p(16).gap(10).children(|ui| {
-                    ui.row()
-                        .w_fill()
-                        .gap(8)
-                        .items_center()
-                        .flex_wrap()
-                        .children(|ui| {
+                    let (_, header) = ui
+                        .container(
+                            Style::row()
+                                .w_fill()
+                                .gap(8)
+                                .items_center()
+                                .flex_wrap(),
+                        )
+                        .children_with_response(|ui| {
                             let t = ui.theme();
                             ui.icon(IconName::Download)
                                 .size(15.0)
@@ -239,153 +286,159 @@ impl HppetApp {
                                 );
                             }
                             ui.spacer();
-                            if widgets::button(ui, "刷新", ButtonKind::Ghost)
-                                .icon(IconName::Refresh)
-                                .icon_only()
-                                .small()
-                                .tooltip("刷新内核列表")
-                                .loading(android_kernels_loading)
-                                .clicked()
-                            {
-                                android_kernels_refresh = true;
-                            }
-                        });
-                    let t = ui.theme();
-                    ui.text("内核 .so 由独立服务组件加载；下载后点「使用」切换。")
-                        .text_size(12.0)
-                        .text_color(t.muted_foreground);
-                    // 正式版 / 预览版页签
-                    let stable = state.kernel_channel == KernelChannel::Stable;
-                    let preview = state.kernel_channel == KernelChannel::Preview;
-                    if let Some(index) =
-                        widgets::segmented(ui, &[("正式版", stable), ("预览版", preview)])
-                    {
-                        state.kernel_channel = if index == 0 {
-                            KernelChannel::Stable
-                        } else {
-                            KernelChannel::Preview
-                        };
-                    }
-                    let channel = state.kernel_channel.key();
-                    let filtered: Vec<_> = android_kernels
-                        .iter()
-                        .filter(|kernel| kernel.channel == channel)
-                        .collect();
-                    if android_kernels_loading && filtered.is_empty() {
-                        ui.row().w_fill().py(16).gap(8).items_center().children(|ui| {
-                            widgets::spinner(ui);
                             let t = ui.theme();
-                            ui.text("正在获取版本列表…")
-                                .text_size(12.5)
+                            let chevron = if state.kernel_open {
+                                IconName::ChevronUp
+                            } else {
+                                IconName::ChevronDown
+                            };
+                            ui.icon(chevron)
+                                .size(15.0)
                                 .text_color(t.muted_foreground);
                         });
-                    } else if filtered.is_empty() {
-                        let t = ui.theme();
-                        let message = if android_kernels.is_empty() {
-                            "暂无内核版本，点右上角刷新。"
-                        } else if channel == "stable" {
-                            "暂无正式版内核"
-                        } else {
-                            "暂无预览版内核"
-                        };
-                        ui.text(message)
-                            .text_size(12.0)
-                            .text_color(t.muted_foreground);
+                    ui.grab(&header);
+                    if header.clicked() {
+                        state.kernel_open = !state.kernel_open;
                     }
-                    for kernel in filtered {
-                        let busy = android_downloading.as_deref()
-                            == Some(kernel.version.as_str());
-                        ui.container(
-                            Style::row()
-                                .w_fill()
-                                .py(6)
-                                .gap(10)
-                                .items_center()
-                                .justify_between(),
-                        )
-                        .children(|ui| {
-                            ui.column().min_w(0).gap(2).children(|ui| {
-                                ui.row().gap(8).items_center().children(|ui| {
-                                    let t = ui.theme();
-                                    ui.text(&kernel.version)
-                                        .mono()
-                                        .text_size(13.0)
-                                        .text_color(t.foreground);
-                                    if kernel.channel == "preview" {
-                                        widgets::badge(ui, "预览", BadgeTone::Warn);
-                                    }
-                                    if kernel.installed {
-                                        widgets::badge(ui, "已安装", BadgeTone::Ok);
-                                    }
-                                    if kernel.current {
-                                        widgets::badge(ui, "当前", BadgeTone::Brand);
-                                    }
-                                });
-                                let t = ui.theme();
-                                let mut detail = format_date(&kernel.published_at);
-                                if kernel.asset_size > 0 {
-                                    detail.push_str(" · ");
-                                    detail.push_str(&format_bytes(kernel.asset_size as i64));
+                    if state.kernel_open {
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .justify_between()
+                            .children(|ui| {
+                                channel_tabs(ui, &mut state.kernel_channel);
+                                if widgets::button(ui, "刷新", ButtonKind::Ghost)
+                                    .icon(IconName::Refresh)
+                                    .icon_only()
+                                    .small()
+                                    .tooltip("刷新内核列表")
+                                    .loading(android_kernels_loading)
+                                    .clicked()
+                                {
+                                    android_kernels_refresh = true;
                                 }
-                                ui.text(detail)
-                                    .text_size(11.5)
+                            });
+                        let channel = state.kernel_channel.key();
+                        let filtered: Vec<_> = android_kernels
+                            .iter()
+                            .filter(|kernel| kernel.channel == channel)
+                            .collect();
+                        if android_kernels_loading && filtered.is_empty() {
+                            ui.row().w_fill().py(16).gap(8).items_center().children(|ui| {
+                                widgets::spinner(ui);
+                                let t = ui.theme();
+                                ui.text("正在获取版本列表…")
+                                    .text_size(12.5)
                                     .text_color(t.muted_foreground);
                             });
-                            ui.row().gap(8).items_center().children(|ui| {
-                                if kernel.installed && !kernel.current {
-                                    if widgets::button(ui, "", ButtonKind::Ghost)
-                                        .icon(IconName::Check)
-                                        .icon_only()
-                                        .small()
-                                        .tooltip("使用此内核")
-                                        .clicked()
-                                    {
-                                        android_kernel_use = Some(kernel.version.clone());
+                        } else if filtered.is_empty() {
+                            let t = ui.theme();
+                            let message = if android_kernels.is_empty() {
+                                "暂无内核版本，点右上角刷新。"
+                            } else if channel == "stable" {
+                                "暂无正式版内核"
+                            } else {
+                                "暂无预览版内核"
+                            };
+                            ui.text(message)
+                                .text_size(12.0)
+                                .text_color(t.muted_foreground);
+                        }
+                        for kernel in filtered {
+                            let busy = android_downloading.as_deref()
+                                == Some(kernel.version.as_str());
+                            ui.container(
+                                Style::row()
+                                    .w_fill()
+                                    .py(6)
+                                    .gap(10)
+                                    .items_center()
+                                    .justify_between(),
+                            )
+                            .children(|ui| {
+                                ui.column().min_w(0).gap(2).children(|ui| {
+                                    ui.row().gap(8).items_center().children(|ui| {
+                                        let t = ui.theme();
+                                        ui.text(&kernel.version)
+                                            .mono()
+                                            .text_size(13.0)
+                                            .text_color(t.foreground);
+                                        if kernel.channel == "preview" {
+                                            widgets::badge(ui, "预览", BadgeTone::Warn);
+                                        }
+                                        if kernel.installed {
+                                            widgets::badge(ui, "已安装", BadgeTone::Ok);
+                                        }
+                                        if kernel.current {
+                                            widgets::badge(ui, "当前", BadgeTone::Brand);
+                                        }
+                                    });
+                                    let t = ui.theme();
+                                    let mut detail = format_date(&kernel.published_at);
+                                    if kernel.asset_size > 0 {
+                                        detail.push_str(" · ");
+                                        detail.push_str(&format_bytes(kernel.asset_size as i64));
                                     }
-                                }
-                                if !kernel.download_url.is_empty() {
-                                    let label = if kernel.installed {
-                                        "重新下载"
-                                    } else {
-                                        "下载"
-                                    };
-                                    let icon = if kernel.installed {
-                                        IconName::RotateCcw
-                                    } else {
-                                        IconName::Download
-                                    };
-                                    if widgets::button(ui, "", ButtonKind::Ghost)
-                                        .icon(icon)
-                                        .icon_only()
-                                        .small()
-                                        .tooltip(label)
-                                        .loading(busy)
-                                        .disabled(
-                                            android_downloading.is_some() && !busy,
-                                        )
-                                        .clicked()
-                                    {
-                                        android_kernel_install = Some((
-                                            kernel.version.clone(),
-                                            kernel.download_url.clone(),
-                                            kernel.sha256.clone(),
-                                        ));
+                                    ui.text(detail)
+                                        .text_size(11.5)
+                                        .text_color(t.muted_foreground);
+                                });
+                                ui.row().gap(8).items_center().children(|ui| {
+                                    if kernel.installed && !kernel.current {
+                                        if widgets::button(ui, "", ButtonKind::Ghost)
+                                            .icon(IconName::Check)
+                                            .icon_only()
+                                            .small()
+                                            .tooltip("使用此内核")
+                                            .clicked()
+                                        {
+                                            android_kernel_use = Some(kernel.version.clone());
+                                        }
                                     }
-                                }
-                                if kernel.installed && !kernel.current {
-                                    if widgets::button(ui, "", ButtonKind::Ghost)
-                                        .icon(IconName::Trash)
-                                        .icon_only()
-                                        .small()
-                                        .tooltip("删除已下载的内核")
-                                        .clicked()
-                                    {
-                                        android_kernel_delete = Some(kernel.version.clone());
+                                    if !kernel.download_url.is_empty() {
+                                        let label = if kernel.installed {
+                                            "重新下载"
+                                        } else {
+                                            "下载"
+                                        };
+                                        let icon = if kernel.installed {
+                                            IconName::RotateCcw
+                                        } else {
+                                            IconName::Download
+                                        };
+                                        if widgets::button(ui, "", ButtonKind::Ghost)
+                                            .icon(icon)
+                                            .icon_only()
+                                            .small()
+                                            .tooltip(label)
+                                            .loading(busy)
+                                            .disabled(
+                                                android_downloading.is_some() && !busy,
+                                            )
+                                            .clicked()
+                                        {
+                                            android_kernel_install = Some((
+                                                kernel.version.clone(),
+                                                kernel.download_url.clone(),
+                                                kernel.sha256.clone(),
+                                            ));
+                                        }
                                     }
-                                }
+                                    if kernel.installed && !kernel.current {
+                                        if widgets::button(ui, "", ButtonKind::Ghost)
+                                            .icon(IconName::Trash)
+                                            .icon_only()
+                                            .small()
+                                            .tooltip("删除已下载的内核")
+                                            .clicked()
+                                        {
+                                            android_kernel_delete = Some(kernel.version.clone());
+                                        }
+                                    }
+                                });
                             });
-                        });
-                        widgets::divider(ui);
+                            widgets::divider(ui);
+                        }
                     }
                 });
             }
@@ -659,18 +712,7 @@ impl HppetApp {
                             .items_center()
                             .justify_between()
                             .children(|ui| {
-                                let stable = state.kernel_channel == KernelChannel::Stable;
-                                let preview = state.kernel_channel == KernelChannel::Preview;
-                                if let Some(index) = widgets::segmented(
-                                    ui,
-                                    &[("正式版", stable), ("预览版", preview)],
-                                ) {
-                                    state.kernel_channel = if index == 0 {
-                                        KernelChannel::Stable
-                                    } else {
-                                        KernelChannel::Preview
-                                    };
-                                }
+                                channel_tabs(ui, &mut state.kernel_channel);
                                 if widgets::button(ui, "刷新内核列表", ButtonKind::Ghost)
                                     .icon(IconName::Refresh)
                                     .icon_only()
