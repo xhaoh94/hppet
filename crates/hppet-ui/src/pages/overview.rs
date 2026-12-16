@@ -426,8 +426,15 @@ impl HppetApp {
                                     }
                                 });
                             ui.grab(&switch);
+                            if external_active {
+                                ui.tooltip(&switch, "结束外部内核");
+                            }
                             if switch.clicked() && !busy {
-                                connect_clicked = true;
+                                if external_active {
+                                    kill_clicked = true;
+                                } else {
+                                    connect_clicked = true;
+                                }
                             }
                             ui.container(Style::row().w(60).h(1).bg(t.border.alpha(0.7)));
                             ui.row().gap(6).items_center().children(|ui| {
