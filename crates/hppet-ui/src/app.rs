@@ -725,7 +725,6 @@ impl App for HppetApp {
         let tab = self.tab;
         let running = self.status.running;
         let can_minimize_to_tray = self.settings.minimize_to_tray && self.tray_ready();
-        let core_path = self.settings.core_path.clone();
         let show_warning = self.ready && !self.elevated && !self.core_prepared();
         let mut next_tab: Option<Tab> = None;
         let mut relaunch_clicked = false;
@@ -733,7 +732,7 @@ impl App for HppetApp {
         ui.column().fill().bg(background).children(|ui| {
             ui.row().fill().children(|ui| {
                 if !narrow {
-                    layout::sidebar(ui, tab, running, &core_path, &mut next_tab);
+                    layout::sidebar(ui, tab, running, &mut next_tab);
                 }
                 ui.column().fill().children(|ui| {
                     if !narrow {

@@ -232,6 +232,13 @@ pub(crate) fn peer_table(
         .collect();
     let mut sorted: Vec<&PeerInfo> = visible;
     sorted.sort_by(|a, b| {
+        // 本机永远排最前
+        match (is_local_peer(a), is_local_peer(b)) {
+            (true, false) => return std::cmp::Ordering::Less,
+            (false, true) => return std::cmp::Ordering::Greater,
+            _ => {}
+        }
+        // 其余按上次拖拽记住的顺序
         let a_key = peer_addr_key(a);
         let b_key = peer_addr_key(b);
         let ai = order_index.get(a_key.as_str()).copied();
@@ -242,13 +249,7 @@ pub(crate) fn peer_table(
             (None, Some(_)) => return std::cmp::Ordering::Greater,
             _ => {}
         }
-        let a_local = is_local_peer(a);
-        let b_local = is_local_peer(b);
-        match (a_local, b_local) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            _ => a.hostname.cmp(&b.hostname),
-        }
+        a.hostname.cmp(&b.hostname)
     });
     let sorted_keys: Vec<String> = sorted.iter().map(|peer| peer_addr_key(peer)).collect();
     let server_addrs = server_addr_by_peer(&sorted, view.server_addrs);
@@ -304,35 +305,37 @@ pub(crate) fn peer_table(
                         .small()
                         .tooltip("查看已隐藏节点")
                         .response();
+                        let hover_bg = ui.theme().muted.alpha(0.7);
                         ui.popover(&trigger)
-                            .w(220.0)
+                            .w(240.0)
                             .align(Align::Start)
                             .children(|ui| {
-                                let t = ui.theme();
-                                ui.row()
-                                    .w_fill()
-                                    .px(8)
-                                    .py(4)
-                                    .justify_between()
-                                    .children(|ui| {
-                                        let t = ui.theme();
-                                        ui.text("已隐藏节点")
-                                            .text_size(11.5)
-                                            .font_medium()
-                                            .text_color(t.muted_foreground);
-                                        ui.text(hidden_list.len())
-                                            .mono()
-                                            .text_size(11.0)
-                                            .text_color(t.muted_foreground.alpha(0.7));
-                                    });
-                                ui.container(Style::column().w_fill().max_h(240.0))
-                                    .children(|ui| {
-                                        ui.scroll()
-                                            .w_fill()
-                                            .max_h(240.0)
-                                            .gap(2)
-                                            .scrollbar_gutter()
-                                            .children(|ui| {
+                                ui.column().w_fill().gap(2).children(|ui| {
+                                    ui.row()
+                                        .w_fill()
+                                        .px(4)
+                                        .py(4)
+                                        .gap(8)
+                                        .items_center()
+                                        .children(|ui| {
+                                            let t = ui.theme();
+                                            ui.text("已隐藏节点")
+                                                .text_size(12.0)
+                                                .font_medium()
+                                                .text_color(t.foreground)
+                                                .w_fill();
+                                            ui.text(hidden_list.len())
+                                                .mono()
+                                                .text_size(11.0)
+                                                .text_color(t.muted_foreground);
+                                        });
+                                    widgets::divider(ui);
+                                    ui.scroll()
+                                        .w_fill()
+                                        .max_h(240.0)
+                                        .gap(2)
+                                        .scrollbar_gutter()
+                                        .children(|ui| {
                                             for peer in &hidden_list {
                                                 let key = peer_addr_key(peer);
                                                 let label = if !peer.hostname.is_empty() {
@@ -342,44 +345,39 @@ pub(crate) fn peer_table(
                                                 } else {
                                                     "未知主机".into()
                                                 };
-                                                let row = ui
-                                                    .container(
-                                                        Style::row()
-                                                            .w_fill()
-                                                            .gap(8)
-                                                            .px(8)
-                                                            .py(6)
-                                                            .items_center()
-                                                            .justify_between()
-                                                            .rounded(6),
+                                                ui.container(
+                                                    Style::row()
+                                                        .w_fill()
+                                                        .gap(8)
+                                                        .px(8)
+                                                        .py(6)
+                                                        .rounded(6)
+                                                        .items_center()
+                                                        .justify_between(),
+                                                )
+                                                .hover(move |style| style.bg(hover_bg))
+                                                .children_with_response(|ui| {
+                                                    let t = ui.theme();
+                                                    ui.text(label)
+                                                        .text_size(12.0)
+                                                        .text_color(dim_color(&t))
+                                                        .truncate();
+                                                    if widgets::button(
+                                                        ui,
+                                                        "取消隐藏",
+                                                        ButtonKind::Ghost,
                                                     )
-                                                    .children_with_response(|ui| {
-                                                        let t = ui.theme();
-                                                        ui.text(label)
-                                                            .text_size(12.0)
-                                                            .text_color(dim_color(&t))
-                                                            .truncate();
-                                                        if widgets::button(
-                                                            ui,
-                                                            "取消隐藏",
-                                                            ButtonKind::Outline,
-                                                        )
-                                                        .icon(IconName::Eye)
-                                                        .icon_only()
-                                                        .small()
-                                                        .tooltip("取消隐藏")
-                                                        .clicked()
-                                                        {
-                                                            actions.push(PeerTableAction::Unhide(
-                                                                key.clone(),
-                                                            ));
-                                                        }
-                                                    });
-                                                let _ = row;
+                                                    .small()
+                                                    .clicked()
+                                                    {
+                                                        actions.push(PeerTableAction::Unhide(
+                                                            key.clone(),
+                                                        ));
+                                                    }
+                                                });
                                             }
                                         });
-                                    });
-                                let _ = t;
+                                });
                             });
                     }
                 });

@@ -114,7 +114,6 @@ pub fn sidebar(
     ui: &mut Ui<'_>,
     current: Tab,
     running: bool,
-    core_path: &str,
     next: &mut Option<Tab>,
 ) {
     let t = ui.theme();
@@ -194,7 +193,7 @@ pub fn sidebar(
                     t.muted_foreground.alpha(0.5)
                 },
             );
-            ui.text(format_args!("内核 {}", kernel_version(core_path)))
+            ui.text(format_args!("v{}", env!("CARGO_PKG_VERSION")))
                 .muted()
                 .text_size(11.5)
                 .truncate();
