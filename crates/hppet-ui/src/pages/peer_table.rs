@@ -762,6 +762,24 @@ fn peer_card_content(
                 .font_medium()
                 .truncate();
         }
+        // IP 跟在名字后面
+        if show_address {
+            let t = ui.theme();
+            let addr = if !is_blank(&peer.ipv4) {
+                Some(peer.ipv4.clone())
+            } else {
+                server_addrs.get(peer_addr_key(peer).as_str()).cloned()
+            };
+            if let Some(addr) = addr.filter(|addr| !addr.is_empty()) {
+                let _ = ui
+                    .text(addr)
+                    .mono()
+                    .tabular_nums(true)
+                    .text_size(11.0)
+                    .text_color(dim_color(&t))
+                    .truncate();
+            }
+        }
         if local {
             widgets::badge(ui, "本机", BadgeTone::Brand);
         }
@@ -791,44 +809,6 @@ fn peer_card_content(
         hide_hovered = hide_btn.hovered();
     });
 
-    // 地址
-    if show_address {
-        let t = ui.theme();
-        let addr_key = peer_addr_key(peer);
-        if !is_blank(&peer.ipv4) {
-            ui.text(&peer.ipv4)
-                .mono()
-                .tabular_nums(true)
-                .text_size(12.0)
-                .text_color(dim_color(&t))
-                .truncate();
-        } else if let Some(server) =
-            server_addrs.get(addr_key.as_str())
-        {
-            ui.text(server)
-                .mono()
-                .text_size(11.5)
-                .text_color(t.accent)
-                .truncate();
-        } else if !is_blank(&peer.id) {
-            ui.row().gap(4).items_center().children(|ui| {
-                let t = ui.theme();
-                ui.text("节点 ID")
-                    .text_size(11.5)
-                    .text_color(t.muted_foreground.alpha(0.7));
-                ui.text(&peer.id)
-                    .mono()
-                    .text_size(11.5)
-                    .text_color(t.muted_foreground.alpha(0.7))
-                    .truncate();
-            });
-        } else {
-            ui.text("未分配地址")
-                .text_size(11.5)
-                .text_color(t.muted_foreground.alpha(0.6));
-        }
-    }
-
     // 字段 chips
     let card_fields: Vec<(&str, &str)> = fields
         .iter()
@@ -838,47 +818,59 @@ fn peer_card_content(
                 && !is_blank(field_value(peer, field_key))
         })
         .collect();
-    if !card_fields.is_empty() {
-        ui.container(Style::row().w_fill().flex_wrap().gap(4).mt(8))
+    // 底部固定两行：字段一多就缩字号，尽量塞进两行
+    let text_size = match card_fields.len() {
+        0..=4 => 11.0,
+        5..=6 => 10.5,
+        _ => 10.0,
+    };
+    ui.container(
+        Style::row()
+            .w_fill()
+            .flex_wrap()
+            .gap(4)
+            .mt(8)
+            .h(38.0)
+            .overflow_hidden(),
+    )
+    .children(|ui| {
+        for (field_key, label) in card_fields {
+            let t = ui.theme();
+            ui.container(
+                Style::row()
+                    .gap(6)
+                    .items_center()
+                    .px(6)
+                    .py(2)
+                    .rounded(6)
+                    .bg(t.muted)
+                    .max_w(u32::MAX),
+            )
             .children(|ui| {
-                for (field_key, label) in card_fields {
-                    let t = ui.theme();
-                    ui.container(
-                        Style::row()
-                            .gap(6)
-                            .items_center()
-                            .px(6)
-                            .py(2)
-                            .rounded(6)
-                            .bg(t.muted)
-                            .max_w(u32::MAX),
-                    )
-                    .children(|ui| {
-                        let t = ui.theme();
-                        ui.text(label)
-                            .text_size(11.0)
-                            .text_color(t.muted_foreground);
-                        render_field_value(ui, peer, field_key);
-                    });
-                }
+                let t = ui.theme();
+                ui.text(label)
+                    .text_size(text_size)
+                    .text_color(t.muted_foreground);
+                render_field_value(ui, peer, field_key, text_size);
             });
-    }
+        }
+    });
 
     hide_hovered
 }
 
-fn render_field_value(ui: &mut Ui<'_>, peer: &PeerInfo, key: &str) {
+fn render_field_value(ui: &mut Ui<'_>, peer: &PeerInfo, key: &str, text_size: f32) {
     let t = ui.theme();
     match key {
         "natType" => {
             let label = nat_label(&peer.nat_type);
             ui.text(label)
-                .text_size(11.5)
+                .text_size(text_size)
                 .text_color(t.foreground);
         }
         "tunnelProto" => {
             ui.text(peer.tunnel_proto.to_uppercase())
-                .text_size(11.0)
+                .text_size(text_size)
                 .text_color(dim_color(&t));
         }
         "latMs" => {
@@ -887,7 +879,7 @@ fn render_field_value(ui: &mut Ui<'_>, peer: &PeerInfo, key: &str) {
                 .mono()
                 .font_medium()
                 .tabular_nums(true)
-                .text_size(11.5)
+                .text_size(text_size)
                 .text_color(color);
         }
         "lossRate" => {
@@ -900,7 +892,7 @@ fn render_field_value(ui: &mut Ui<'_>, peer: &PeerInfo, key: &str) {
             ui.text(&peer.loss_rate)
                 .mono()
                 .tabular_nums(true)
-                .text_size(11.5)
+                .text_size(text_size)
                 .text_color(color);
         }
         "version" => {
@@ -908,7 +900,7 @@ fn render_field_value(ui: &mut Ui<'_>, peer: &PeerInfo, key: &str) {
             ui.text(version)
                 .mono()
                 .tabular_nums(true)
-                .text_size(11.5)
+                .text_size(text_size)
                 .text_color(dim_color(&t));
         }
         "cost" => {
