@@ -146,9 +146,6 @@ fn field_value<'a>(peer: &'a PeerInfo, key: &str) -> &'a str {
     }
 }
 
-/// 节点区域固定高度，避免刷新时高度变化带动下方卡片跳动。
-const PEER_AREA_H: f32 = 150.0;
-
 pub(crate) struct PeerTableView<'a> {
     pub peers: &'a [PeerInfo],
     pub running: bool,
@@ -484,7 +481,7 @@ pub(crate) fn peer_table(
             ui.container(
                 Style::column()
                     .w_fill()
-                    .h(PEER_AREA_H)
+                    .py(28)
                     .gap(4)
                     .items_center()
                     .justify_center(),
@@ -504,7 +501,6 @@ pub(crate) fn peer_table(
             let show_address = show_address;
             ui.scroll()
                 .w_fill()
-                .h(PEER_AREA_H)
                 .scrollbar_gutter()
                 .children(|ui| {
             ui.grid(240.0).w_fill().p(12).gap(8).children(|ui| {
@@ -600,12 +596,16 @@ pub(crate) fn peer_table(
                         keys.remove(from);
                     }
                     let mut insert_at = keys.len();
-                    if let Some((_, pointer_y)) = ui.pointer() {
+                    if let Some((pointer_x, pointer_y)) = ui.pointer() {
                         for (key, rect) in &rects {
                             if *key == dragged_key {
                                 continue;
                             }
-                            if pointer_y < rect.y + rect.h / 2.0 {
+                            // 行优先：指针在卡片上半部，或同一行左半边，就插到它前面
+                            let above = pointer_y < rect.y + rect.h / 2.0;
+                            let before_in_row = pointer_y <= rect.y + rect.h
+                                && pointer_x < rect.x + rect.w / 2.0;
+                            if above || before_in_row {
                                 if let Some(pos) = keys.iter().position(|item| item == key) {
                                     insert_at = pos;
                                 }
