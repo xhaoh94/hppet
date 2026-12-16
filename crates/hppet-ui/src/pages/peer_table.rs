@@ -177,6 +177,10 @@ struct PeerCardDrag {
     offset_y: f32,
     w: f32,
     h: f32,
+    /// 拖动中的预览顺序，松手后按它保存。
+    order: Vec<String>,
+    /// 拖动开始时各卡片的位置，用来判断落点。
+    rects: Vec<(String, cpui::Rect)>,
 }
 
 fn server_addr_by_peer(
@@ -504,11 +508,20 @@ pub(crate) fn peer_table(
             ui.grid(240.0).w_fill().p(12).gap(8).children(|ui| {
                 let mut drag_start: Option<(String, f32, f32, f32, f32)> = None;
                 let mut rects: Vec<(String, cpui::Rect)> = Vec::new();
-                for peer in &sorted {
-                    let key = peer_addr_key(peer);
+                // 拖动中按预览顺序渲染：被拖卡片让位，其余卡片顶上
+                let render_order: Vec<String> = if drag_state.key.is_empty() {
+                    sorted_keys.clone()
+                } else {
+                    drag_state.order.clone()
+                };
+                for key in &render_order {
+                    let Some(peer) = sorted.iter().find(|peer| peer_addr_key(peer) == *key)
+                    else {
+                        continue;
+                    };
                     let hovered_prev = ui.local(("peer-hover", key.as_str()), || false);
                     let local = is_local_peer(peer);
-                    if drag_state.key == key {
+                    if drag_state.key == *key {
                         // 卡片被拖起：网格里留出等高的空位
                         let height = drag_state.h.max(1.0);
                         let _ = ui
@@ -583,20 +596,19 @@ pub(crate) fn peer_table(
                             offset_y,
                             w,
                             h,
+                            order: sorted_keys.clone(),
+                            rects: rects.clone(),
                         };
                     }
                 }
-                // 松手：按落点提交新顺序
-                if !ui.input().down && !drag_state.key.is_empty() {
-                    let dragged_key = drag_state.key.clone();
-                    let mut keys = sorted_keys.clone();
-                    if let Some(from) = keys.iter().position(|item| item == &dragged_key) {
-                        keys.remove(from);
-                    }
-                    let mut insert_at = keys.len();
+                // 拖动中：按指针落点实时预览顺序，目标位置的卡片让位
+                if !drag_state.key.is_empty() {
                     if let Some((pointer_x, pointer_y)) = ui.pointer() {
-                        for (key, rect) in &rects {
-                            if *key == dragged_key {
+                        let mut order: Vec<String> = sorted_keys.clone();
+                        order.retain(|item| *item != drag_state.key);
+                        let mut insert_at = order.len();
+                        for (key, rect) in &drag_state.rects {
+                            if *key == drag_state.key {
                                 continue;
                             }
                             // 行优先：指针在卡片上半部，或同一行左半边，就插到它前面
@@ -604,14 +616,19 @@ pub(crate) fn peer_table(
                             let before_in_row = pointer_y <= rect.y + rect.h
                                 && pointer_x < rect.x + rect.w / 2.0;
                             if above || before_in_row {
-                                if let Some(pos) = keys.iter().position(|item| item == key) {
+                                if let Some(pos) = order.iter().position(|item| item == key) {
                                     insert_at = pos;
                                 }
                                 break;
                             }
                         }
+                        order.insert(insert_at.min(order.len()), drag_state.key.clone());
+                        drag_state.order = order;
                     }
-                    keys.insert(insert_at.min(keys.len()), dragged_key);
+                }
+                // 松手：按预览顺序保存
+                if !ui.input().down && !drag_state.key.is_empty() {
+                    let keys = drag_state.order.clone();
                     if keys != sorted_keys {
                         actions.push(PeerTableAction::Reorder(keys));
                     }
