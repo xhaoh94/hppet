@@ -249,6 +249,8 @@ pub fn bottom_bar(ui: &mut Ui<'_>, current: Tab, next: &mut Option<Tab>) {
     let t = ui.theme();
     let panel = panel_color(&t);
     let active_bg = tint(&t, 0.05);
+    // 每项等分整条窗口宽度，避免内容宽度不同导致最后一项没有居中。
+    let item_width = (ui.window_size().0 / Tab::ALL.len() as f32).max(1.0);
     ui.container(
         Style::row()
             .w_fill()
@@ -260,7 +262,7 @@ pub fn bottom_bar(ui: &mut Ui<'_>, current: Tab, next: &mut Option<Tab>) {
         for item in Tab::ALL {
             let active = item == current;
             let style = Style::column()
-                .w_fill()
+                .w(item_width)
                 .h_fill()
                 .gap(2)
                 .items_center()

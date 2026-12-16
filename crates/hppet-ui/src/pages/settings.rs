@@ -32,10 +32,65 @@ impl Default for KernelChannel {
     }
 }
 
+/// 自定义主题颜色的色相、饱和度与明度，保留编辑中的取值。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Hsv {
+    pub hue: f32,
+    pub saturation: f32,
+    pub value: f32,
+}
+
+impl Hsv {
+    pub fn from_color(color: Color) -> Self {
+        let (r, g, b) = (color.r, color.g, color.b);
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        let delta = max - min;
+        let hue = if delta <= f32::EPSILON {
+            0.0
+        } else if max == r {
+            60.0 * (((g - b) / delta) % 6.0)
+        } else if max == g {
+            60.0 * ((b - r) / delta + 2.0)
+        } else {
+            60.0 * ((r - g) / delta + 4.0)
+        };
+        Self {
+            hue: hue.rem_euclid(360.0),
+            saturation: if max <= f32::EPSILON { 0.0 } else { delta / max },
+            value: max,
+        }
+    }
+
+    pub fn color(self) -> Color {
+        let hue = self.hue.rem_euclid(360.0);
+        let saturation = self.saturation.clamp(0.0, 1.0);
+        let value = self.value.clamp(0.0, 1.0);
+        let chroma = value * saturation;
+        let x = chroma * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs());
+        let m = value - chroma;
+        let (r, g, b) = match hue as u32 / 60 {
+            0 => (chroma, x, 0.0),
+            1 => (x, chroma, 0.0),
+            2 => (0.0, chroma, x),
+            3 => (0.0, x, chroma),
+            4 => (x, 0.0, chroma),
+            _ => (chroma, 0.0, x),
+        };
+        Color {
+            r: r + m,
+            g: g + m,
+            b: b + m,
+            a: 1.0,
+        }
+    }
+}
+
 pub(crate) struct SettingsUi {
     pub kernel_channel: KernelChannel,
     pub kernel_open: bool,
     pub delete_kernel_confirm: Option<String>,
+    pub accent_picker: Option<Hsv>,
 }
 
 impl Default for SettingsUi {
@@ -44,6 +99,7 @@ impl Default for SettingsUi {
             kernel_channel: KernelChannel::Stable,
             kernel_open: false,
             delete_kernel_confirm: None,
+            accent_picker: None,
         }
     }
 }
@@ -155,126 +211,6 @@ impl HppetApp {
 
         ui.scroll().fill().p(24).gap(12).children(|ui| {
             widgets::page_header(ui, "设置", None, |_ui| {});
-
-            // ================= Android：VPN 服务组件 =================
-            if cfg!(target_os = "android") {
-                let installed = vpn_service
-                    .as_ref()
-                    .and_then(|value| value.get("installed"))
-                    .and_then(|value| value.as_bool())
-                    .unwrap_or(false);
-                let running = vpn_service
-                    .as_ref()
-                    .and_then(|value| value.get("running"))
-                    .and_then(|value| value.as_bool())
-                    .unwrap_or(false);
-                let version = vpn_service
-                    .as_ref()
-                    .and_then(|value| value.get("version"))
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let error = vpn_service
-                    .as_ref()
-                    .and_then(|value| value.get("error"))
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                widgets::card(ui).p(16).gap(12).children(|ui| {
-                    ui.row()
-                        .w_fill()
-                        .gap(8)
-                        .items_center()
-                        .flex_wrap()
-                        .children(|ui| {
-                            let t = ui.theme();
-                            ui.icon(IconName::ShieldCheck)
-                                .size(15.0)
-                                .text_color(t.accent);
-                            ui.text("VPN 服务组件")
-                                .text_size(14.0)
-                                .font_medium()
-                                .text_color(t.foreground);
-                            if !error.is_empty() {
-                                widgets::badge(ui, "不可用", widgets::BadgeTone::Danger);
-                            } else if installed {
-                                widgets::badge(ui, "已安装", widgets::BadgeTone::Ok);
-                            } else {
-                                widgets::badge(ui, "未安装", widgets::BadgeTone::Warn);
-                            }
-                            if running {
-                                widgets::badge(ui, "运行中", widgets::BadgeTone::Brand);
-                            }
-                            ui.spacer();
-                            if widgets::button(ui, "刷新", ButtonKind::Ghost)
-                                .icon(IconName::Refresh)
-                                .small()
-                                .loading(vpn_service_loading)
-                                .clicked()
-                            {
-                                vpn_service_refresh = true;
-                            }
-                        });
-                    let hint = if installed {
-                        format!(
-                            "独立服务包负责建立 TUN 与内核进程，版本 {}；升级或切换内核后可重启服务组件。",
-                            if version.is_empty() {
-                                "未知"
-                            } else {
-                                version.as_str()
-                            }
-                        )
-                    } else {
-                        "连接前需要安装独立服务组件；它承载 EasyTier 内核与 TUN，主应用只负责界面。"
-                            .to_string()
-                    };
-                    let t = ui.theme();
-                    ui.text(hint)
-                        .text_size(12.0)
-                        .text_color(t.muted_foreground);
-                    if !error.is_empty() {
-                        ui.text(&error)
-                            .text_size(11.5)
-                            .text_color(t.danger);
-                    }
-                    ui.row().w_fill().gap(8).flex_wrap().children(|ui| {
-                        if widgets::button(
-                            ui,
-                            if installed {
-                                "重装服务组件"
-                            } else {
-                                "安装服务组件"
-                            },
-                            ButtonKind::Primary,
-                        )
-                        .icon(IconName::Download)
-                        .small()
-                        .loading(vpn_service_loading)
-                        .clicked()
-                        {
-                            vpn_service_action = Some("install");
-                        }
-                        if installed {
-                            if widgets::button(ui, "重启服务", ButtonKind::Outline)
-                                .icon(IconName::Refresh)
-                                .small()
-                                .loading(vpn_service_loading)
-                                .clicked()
-                            {
-                                vpn_service_action = Some("restart");
-                            }
-                            if widgets::button(ui, "卸载服务组件", ButtonKind::Danger)
-                                .icon(IconName::Trash)
-                                .small()
-                                .loading(vpn_service_loading)
-                                .clicked()
-                            {
-                                vpn_service_action = Some("uninstall");
-                            }
-                        }
-                    });
-                });
-            }
 
             // ================= Android：内核版本 =================
             if cfg!(target_os = "android") {
@@ -422,6 +358,118 @@ impl HppetApp {
                         });
                         widgets::divider(ui);
                     }
+                });
+            }
+
+            // ================= Android：VPN 服务组件 =================
+            if cfg!(target_os = "android") {
+                let installed = vpn_service
+                    .as_ref()
+                    .and_then(|value| value.get("installed"))
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false);
+                let running = vpn_service
+                    .as_ref()
+                    .and_then(|value| value.get("running"))
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false);
+                let version = vpn_service
+                    .as_ref()
+                    .and_then(|value| value.get("version"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let error = vpn_service
+                    .as_ref()
+                    .and_then(|value| value.get("error"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                widgets::card(ui).p(16).gap(12).children(|ui| {
+                    ui.row()
+                        .w_fill()
+                        .gap(8)
+                        .items_center()
+                        .flex_wrap()
+                        .children(|ui| {
+                            let t = ui.theme();
+                            ui.icon(IconName::ShieldCheck)
+                                .size(15.0)
+                                .text_color(t.accent);
+                            ui.text("VPN 服务组件")
+                                .text_size(14.0)
+                                .font_medium()
+                                .text_color(t.foreground);
+                            if !error.is_empty() {
+                                widgets::badge(ui, "不可用", widgets::BadgeTone::Danger);
+                            } else if installed {
+                                widgets::badge(ui, "已安装", widgets::BadgeTone::Ok);
+                            } else {
+                                widgets::badge(ui, "未安装", widgets::BadgeTone::Warn);
+                            }
+                            if running {
+                                widgets::badge(ui, "运行中", widgets::BadgeTone::Brand);
+                            }
+                            ui.spacer();
+                            if widgets::button(ui, "刷新", ButtonKind::Ghost)
+                                .icon(IconName::Refresh)
+                                .small()
+                                .loading(vpn_service_loading)
+                                .clicked()
+                            {
+                                vpn_service_refresh = true;
+                            }
+                        });
+                    let hint = if installed {
+                        format!(
+                            "独立服务包负责建立 TUN 与内核进程，版本 {}；升级或切换内核后重装服务组件即可生效。",
+                            if version.is_empty() {
+                                "未知"
+                            } else {
+                                version.as_str()
+                            }
+                        )
+                    } else {
+                        "连接前需要安装独立服务组件；它承载 EasyTier 内核与 TUN，主应用只负责界面。"
+                            .to_string()
+                    };
+                    let t = ui.theme();
+                    ui.text(hint)
+                        .text_size(12.0)
+                        .text_color(t.muted_foreground);
+                    if !error.is_empty() {
+                        ui.text(&error)
+                            .text_size(11.5)
+                            .text_color(t.danger);
+                    }
+                    ui.row().w_fill().gap(8).flex_wrap().children(|ui| {
+                        if widgets::button(
+                            ui,
+                            if installed {
+                                "重装服务组件"
+                            } else {
+                                "安装服务组件"
+                            },
+                            ButtonKind::Primary,
+                        )
+                        .icon(IconName::Download)
+                        .small()
+                        .loading(vpn_service_loading)
+                        .clicked()
+                        {
+                            vpn_service_action = Some("install");
+                        }
+                        if installed {
+                            if widgets::button(ui, "卸载服务组件", ButtonKind::Danger)
+                                .icon(IconName::Trash)
+                                .small()
+                                .loading(vpn_service_loading)
+                                .clicked()
+                            {
+                                vpn_service_action = Some("uninstall");
+                            }
+                        }
+                    });
                 });
             }
 
@@ -796,7 +844,7 @@ impl HppetApp {
 
             // ================= 启动与常驻 =================
             widgets::card(ui).p(16).gap(0).children(|ui| {
-                ui.row().gap(8).items_center().children(|ui| {
+                ui.row().pb(10).gap(8).items_center().children(|ui| {
                     let t = ui.theme();
                     ui.icon(IconName::Rocket).size(15.0).text_color(t.accent);
                     ui.text("启动与常驻")
@@ -951,18 +999,43 @@ impl HppetApp {
                                     next_accent = Some(Some(hex));
                                 }
                             }
-                            let preset_colors: Vec<Color> = ACCENT_PRESETS
-                                .iter()
-                                .map(|(_, hex)| Color::hex(*hex))
-                                .collect();
-                            let mut custom = Color::hex(active_color);
-                            if ui
-                                .color_picker(&mut custom)
-                                .presets(&preset_colors)
-                                .tooltip("自定义颜色")
-                                .changed()
-                            {
-                                next_accent = Some(Some(color_to_hex(custom)));
+                            // 自定义颜色：彩虹环按钮，点击打开色盘，不需要显示色号。
+                            let swatch_color = active_color;
+                            let picker = ui.canvas(22, 22).paint(|p| {
+                                let t = *p.theme();
+                                p.rounded(
+                                    cpui::Rect::new(0.0, 0.0, 22.0, 22.0),
+                                    11.0,
+                                    t.surface,
+                                );
+                                for index in 0..24 {
+                                    let hue = index as f32 * 15.0;
+                                    let (sin, cos) = hue.to_radians().sin_cos();
+                                    let x = 11.0 + cos * 8.0;
+                                    let y = 11.0 - sin * 8.0;
+                                    let dot = Hsv {
+                                        hue,
+                                        saturation: 1.0,
+                                        value: 1.0,
+                                    }
+                                    .color();
+                                    p.rounded(
+                                        cpui::Rect::new(x - 1.8, y - 1.8, 3.6, 3.6),
+                                        1.8,
+                                        dot,
+                                    );
+                                }
+                                p.rounded(
+                                    cpui::Rect::new(6.0, 6.0, 10.0, 10.0),
+                                    5.0,
+                                    Color::hex(swatch_color),
+                                );
+                            });
+                            ui.tooltip(&picker, "自定义颜色");
+                            if picker.clicked() {
+                                state.accent_picker =
+                                    Some(Hsv::from_color(Color::hex(active_color)));
+                                ui.open_dialog("accent-custom");
                             }
                             if current_accent.is_some() {
                                 if widgets::button(ui, "默认", ButtonKind::Ghost)
@@ -993,6 +1066,123 @@ impl HppetApp {
                 .text_size(11.5)
                 .text_color(t.muted_foreground);
         });
+
+        // ---- 自定义主题颜色 ----
+        if let Some(mut hsv) = state.accent_picker {
+            let mut apply = false;
+            let mut cancel = false;
+            ui.dialog("accent-custom")
+                .title("自定义主题颜色")
+                .children(|ui| {
+                    // 饱和度与明度面板。
+                    let area = ui.canvas(240, 132).paint(|p| {
+                        let (w, h) = p.size();
+                        let pure = Hsv {
+                            hue: hsv.hue,
+                            saturation: 1.0,
+                            value: 1.0,
+                        }
+                        .color();
+                        let columns = w.ceil().max(1.0) as usize;
+                        for i in 0..columns {
+                            let t = i as f32 / (columns - 1).max(1) as f32;
+                            p.rect(
+                                cpui::Rect::new(i as f32, 0.0, 1.0, h),
+                                Color::hex(0xffffff).mix(pure, t),
+                            );
+                        }
+                        let rows = h.ceil().max(1.0) as usize;
+                        for j in 0..rows {
+                            let t = j as f32 / (rows - 1).max(1) as f32;
+                            p.rect(
+                                cpui::Rect::new(0.0, j as f32, w, 1.0),
+                                Color::hex(0).alpha(t),
+                            );
+                        }
+                        let x = (hsv.saturation * w).clamp(0.0, w);
+                        let y = ((1.0 - hsv.value) * h).clamp(0.0, h);
+                        p.circle((x, y), 7.0, 2.0, Color::hex(0xffffff));
+                        p.circle((x, y), 5.0, 0.0, hsv.color());
+                    });
+                    ui.grab(&area);
+                    if let Some((x, y)) = ui.pointer() {
+                        let rect = area.rect();
+                        if rect.w > 0.0
+                            && ui.input().down
+                            && x >= rect.x
+                            && x <= rect.x + rect.w
+                            && y >= rect.y
+                            && y <= rect.y + rect.h
+                        {
+                            hsv.saturation = ((x - rect.x) / rect.w).clamp(0.0, 1.0);
+                            hsv.value = 1.0 - ((y - rect.y) / rect.h).clamp(0.0, 1.0);
+                        }
+                    }
+
+                    // 色相条。
+                    let bar = ui.canvas(240, 14).paint(|p| {
+                        let (w, h) = p.size();
+                        for i in 0..w.ceil().max(1.0) as usize {
+                            let t = i as f32 / (w - 1.0).max(1.0);
+                            p.rect(
+                                cpui::Rect::new(i as f32, 0.0, 1.0, h),
+                                Hsv {
+                                    hue: t * 360.0,
+                                    saturation: 1.0,
+                                    value: 1.0,
+                                }
+                                .color(),
+                            );
+                        }
+                        let x = (hsv.hue / 360.0 * w).clamp(0.0, w);
+                        p.circle((x, h / 2.0), 6.0, 2.0, Color::hex(0xffffff));
+                    });
+                    ui.grab(&bar);
+                    if let Some((x, _)) = ui.pointer() {
+                        let rect = bar.rect();
+                        if rect.w > 0.0
+                            && ui.input().down
+                            && x >= rect.x
+                            && x <= rect.x + rect.w
+                        {
+                            hsv.hue = ((x - rect.x) / rect.w).clamp(0.0, 1.0) * 360.0;
+                        }
+                    }
+
+                    let chosen = hsv.color();
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .justify_between()
+                        .children(|ui| {
+                            ui.canvas(28, 28).paint(|p| {
+                                p.rounded(
+                                    cpui::Rect::new(0.0, 0.0, 28.0, 28.0),
+                                    14.0,
+                                    chosen,
+                                );
+                            });
+                            ui.row().gap(8).items_center().children(|ui| {
+                                if widgets::button(ui, "取消", ButtonKind::Ghost).clicked() {
+                                    ui.close_dialog("accent-custom");
+                                    cancel = true;
+                                }
+                                if widgets::button(ui, "应用", ButtonKind::Primary).clicked() {
+                                    apply = true;
+                                }
+                            });
+                        });
+                });
+            if apply {
+                next_accent = Some(Some(color_to_hex(hsv.color())));
+                state.accent_picker = None;
+                ui.close_dialog("accent-custom");
+            } else if cancel || ui.dialog_dismissed("accent-custom") {
+                state.accent_picker = None;
+            } else {
+                state.accent_picker = Some(hsv);
+            }
+        }
 
         // ---- 删除内核确认 ----
         let mut pending_kernel_delete: Option<String> = None;
