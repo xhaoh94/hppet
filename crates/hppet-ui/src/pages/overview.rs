@@ -62,7 +62,7 @@ impl HppetApp {
         ui.scroll().fill().p(20).gap(14).children(|ui| {
             // ---- 连接状态卡片 ----
             let narrow = ui.window_size().0 < 600.0;
-            widgets::card(ui).p(20).gap(0).children(|ui| {
+            widgets::card(ui).p(16).gap(0).children(|ui| {
                 let title = match vpn_recovery.as_deref() {
                     Some("waiting") => "等待 VPN 释放",
                     Some("restoring") => "正在恢复组网",
@@ -349,16 +349,6 @@ impl HppetApp {
                             })
                         })
                         .unwrap_or_else(|| "—".to_string());
-                    let hostname_text = profile
-                        .map(|item| {
-                            let trimmed = item.hostname.trim();
-                            if trimmed.is_empty() {
-                                "自动".to_string()
-                            } else {
-                                trimmed.to_string()
-                            }
-                        })
-                        .unwrap_or_else(|| "—".to_string());
                     let white = Color::hex(0xffffff);
 
                     ui.row().w_fill().gap(20).items_center().children(|ui| {
@@ -414,22 +404,6 @@ impl HppetApp {
                                     connect_clicked = true;
                                 }
                             }
-                            ui.container(Style::row().w(60).h(1).bg(t.border.alpha(0.7)));
-                            ui.row().gap(6).items_center().children(|ui| {
-                                let t = ui.theme();
-                                ui.icon(IconName::Clock)
-                                    .size(12.0)
-                                    .text_color(t.muted_foreground);
-                                let text = if running {
-                                    format_duration_hms(status.started_at, now_ms())
-                                } else {
-                                    "未运行".to_string()
-                                };
-                                ui.text(text)
-                                    .mono()
-                                    .text_size(12.0)
-                                    .text_color(dim_color(&t));
-                            });
                         });
 
                         // 右侧：标题、指标与配置选择
@@ -466,44 +440,7 @@ impl HppetApp {
                                     }
                                 }
                             });
-                            ui.row()
-                                .w_fill()
-                                .gap(14)
-                                .items_center()
-                                .flex_wrap()
-                                .children(|ui| {
-                                    let t = ui.theme();
-                                    ui.row().gap(6).items_center().children(|ui| {
-                                        let t = ui.theme();
-                                        ui.icon(IconName::Users)
-                                            .size(12.0)
-                                            .text_color(t.muted_foreground.alpha(0.8));
-                                        ui.text(format_args!("节点：{} 个", peers.len()))
-                                            .text_size(12.5)
-                                            .text_color(dim_color(&t));
-                                    });
-                                    ui.container(Style::row().w(1).h(12).bg(t.border));
-                                    ui.row().gap(6).items_center().children(|ui| {
-                                        let t = ui.theme();
-                                        ui.icon(IconName::Globe)
-                                            .size(12.0)
-                                            .text_color(t.muted_foreground.alpha(0.8));
-                                        ui.text(format_args!("IP：{ip_text}"))
-                                            .text_size(12.5)
-                                            .text_color(dim_color(&t));
-                                    });
-                                    ui.container(Style::row().w(1).h(12).bg(t.border));
-                                    ui.row().gap(6).items_center().children(|ui| {
-                                        let t = ui.theme();
-                                        ui.icon(IconName::Server)
-                                            .size(12.0)
-                                            .text_color(t.muted_foreground.alpha(0.8));
-                                        ui.text(format_args!("主机名：{hostname_text}"))
-                                            .text_size(12.5)
-                                            .text_color(dim_color(&t));
-                                    });
-                                });
-                            // 第三行：配置选择
+                            // 第二行：配置选择、IP 与运行时间
                             let mut selected =
                                 profile.map(|item| item.id.clone()).unwrap_or_default();
                             let mut options: Vec<(String, String)> = Vec::new();
@@ -520,42 +457,75 @@ impl HppetApp {
                                 };
                                 options.push((item.id.clone(), label));
                             }
-                            ui.row().gap(8).items_center().children(|ui| {
-                                let response = ui
-                                    .select(&mut selected, &options)
-                                    .small()
-                                    .disabled(vpn_recovery.is_some())
-                                    .response();
-                                if response.clicked() {
-                                    ui.request_repaint();
-                                }
-                                if response.changed() {
-                                    if let Some(target) =
-                                        profiles.iter().find(|item| item.id == selected)
-                                    {
-                                        let same = profile
-                                            .map(|item| item.id == target.id)
-                                            .unwrap_or(false);
-                                        if !same {
-                                            if running {
-                                                let label = if !target.name.is_empty() {
-                                                    target.name.clone()
-                                                } else if !target.network_name.is_empty() {
-                                                    target.network_name.clone()
+                            ui.row()
+                                .w_fill()
+                                .gap(14)
+                                .items_center()
+                                .flex_wrap()
+                                .children(|ui| {
+                                    let response = ui
+                                        .select(&mut selected, &options)
+                                        .small()
+                                        .disabled(vpn_recovery.is_some())
+                                        .response();
+                                    if response.clicked() {
+                                        ui.request_repaint();
+                                    }
+                                    if response.changed() {
+                                        if let Some(target) =
+                                            profiles.iter().find(|item| item.id == selected)
+                                        {
+                                            let same = profile
+                                                .map(|item| item.id == target.id)
+                                                .unwrap_or(false);
+                                            if !same {
+                                                if running {
+                                                    let label = if !target.name.is_empty() {
+                                                        target.name.clone()
+                                                    } else if !target.network_name.is_empty()
+                                                    {
+                                                        target.network_name.clone()
+                                                    } else {
+                                                        "未命名配置".to_string()
+                                                    };
+                                                    pending_switch = Some(SwitchConfirm {
+                                                        profile_id: target.id.clone(),
+                                                        label,
+                                                    });
                                                 } else {
-                                                    "未命名配置".to_string()
-                                                };
-                                                pending_switch = Some(SwitchConfirm {
-                                                    profile_id: target.id.clone(),
-                                                    label,
-                                                });
-                                            } else {
-                                                select_profile = Some(target.id.clone());
+                                                    select_profile = Some(target.id.clone());
+                                                }
                                             }
                                         }
                                     }
-                                }
-                            });
+                                    let t = ui.theme();
+                                    ui.container(Style::row().w(1).h(12).bg(t.border));
+                                    ui.row().gap(6).items_center().children(|ui| {
+                                        let t = ui.theme();
+                                        ui.icon(IconName::Globe)
+                                            .size(12.0)
+                                            .text_color(t.muted_foreground.alpha(0.8));
+                                        ui.text(format_args!("IP：{ip_text}"))
+                                            .text_size(12.5)
+                                            .text_color(dim_color(&t));
+                                    });
+                                    ui.container(Style::row().w(1).h(12).bg(t.border));
+                                    ui.row().gap(6).items_center().children(|ui| {
+                                        let t = ui.theme();
+                                        ui.icon(IconName::Clock)
+                                            .size(12.0)
+                                            .text_color(t.muted_foreground);
+                                        let text = if running {
+                                            format_duration_hms(status.started_at, now_ms())
+                                        } else {
+                                            "未运行".to_string()
+                                        };
+                                        ui.text(text)
+                                            .mono()
+                                            .text_size(12.0)
+                                            .text_color(dim_color(&t));
+                                    });
+                                });
                         });
                     });
                 }
