@@ -499,10 +499,8 @@ pub(crate) fn peer_table(
                 });
         } else {
             let show_address = show_address;
-            ui.scroll()
-                .w_fill()
-                .scrollbar_gutter()
-                .children(|ui| {
+            // 高度跟随卡片数量，滚动交给页面本身
+            ui.column().w_fill().children(|ui| {
             ui.grid(240.0).w_fill().p(12).gap(8).children(|ui| {
                 let mut drag_start: Option<(String, f32, f32, f32, f32)> = None;
                 let mut rects: Vec<(String, cpui::Rect)> = Vec::new();
