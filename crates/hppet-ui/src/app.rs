@@ -506,6 +506,10 @@ impl HppetApp {
         if let Ok(status) = self.core.engine_status() {
             self.apply_status(status);
         }
+        // 外部内核可能随时退出或被手动结束，复查一次，免得状态一直停在「检测到外部内核」
+        if !self.status.running && self.external.as_ref().is_some_and(|item| item.found) {
+            self.load_external();
+        }
     }
 
     pub(crate) fn refresh_status_now(&mut self) {
