@@ -2048,6 +2048,8 @@ dependencies = [
  "cpui",
  "cpui-desktop",
  "hppet-core",
+ "jni 0.21.1",
+ "ndk-context",
  "serde",
  "serde_json",
  "tokio",

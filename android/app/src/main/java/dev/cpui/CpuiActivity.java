@@ -1,6 +1,7 @@
 package dev.cpui;
 
 import android.app.NativeActivity;
+import android.content.Intent;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
@@ -10,6 +11,8 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
+
+import com.ylk.hppet.HppetBridge;
 
 /**
  * A {@link NativeActivity} that lets input methods compose text, such as pinyin, into CPUI text
@@ -45,6 +48,19 @@ public class CpuiActivity extends NativeActivity {
         if (Build.VERSION.SDK_INT >= 33) {
             backCallback = (OnBackInvokedCallback) CpuiActivity::backEvent;
         }
+        HppetBridge.init(this);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        HppetBridge.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
+    protected void onDestroy() {
+        HppetBridge.shutdown();
+        super.onDestroy();
     }
 
     /** Starts text input and shows the keyboard, or stops it; called from native code. */

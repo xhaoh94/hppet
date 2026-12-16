@@ -135,6 +135,7 @@ fun registerRustBuild(name: String, profileArgs: List<String>, outputDir: File) 
         args += listOf("-p", "hppet-android")
         commandLine(args)
         outputs.dir(outputDir)
+        outputs.upToDateWhen { false }
         notCompatibleWithConfigurationCache("doLast 中用 llvm-strip 裁剪 .so")
         doFirst {
             logger.lifecycle("cargo-ndk: ${args.joinToString(" ")}")

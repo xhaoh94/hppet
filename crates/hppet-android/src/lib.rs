@@ -1,3 +1,4 @@
+#![cfg(target_os = "android")]
 //! hppet cpui Android 入口：由 `CpuiActivity`（NativeActivity）加载 `libhppet_android.so`，
 //! 系统在原生线程上调用 `android_main`。
 

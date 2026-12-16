@@ -1,18 +1,49 @@
-//! Android 平台适配：VPN 桥（JNI 调用 Kotlin `HppetBridge`）。
+//! Android 平台适配：通过 JNI 调用 Kotlin `HppetBridge`，由它管理独立 VPN 服务组件。
 //!
-//! 阶段 5 会在这里通过 `jni` crate 附着线程并调用 Kotlin 静态方法；当前先提供可编译的
-//! 占位实现，所有调用返回明确错误，便于 UI 层在模拟器上启动。
+//! UI 线程只读取缓存的状态；真正的 Binder 调用发生在后台刷新线程或 tokio 的
+//! blocking 线程里，避免主线程被跨进程调用卡住。
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use hppet_core::models::PeerInfo;
-use hppet_core::vpn::{StartPayload, VpnPlatform, VpnStatus};
+use hppet_core::vpn::{parse_peers, StartPayload, VpnPlatform, VpnStatus};
+use jni::objects::{JClass, JObject, JString, JValue};
+use jni::{JNIEnv, JavaVM};
 use serde_json::Value;
 
-pub struct AndroidVpn;
+const BRIDGE_CLASS_NAME: &str = "com.ylk.hppet.HppetBridge";
+
+pub struct AndroidVpn {
+    status: Arc<Mutex<VpnStatus>>,
+    info: Arc<Mutex<String>>,
+}
 
 impl AndroidVpn {
     pub fn new() -> Self {
-        Self
+        let status = Arc::new(Mutex::new(VpnStatus::default()));
+        let info = Arc::new(Mutex::new(String::new()));
+        {
+            let status = status.clone();
+            let info = info.clone();
+            std::thread::spawn(move || loop {
+                if let Ok(raw) = call_no_args("status") {
+                    if let Ok(parsed) = serde_json::from_str::<VpnStatus>(&raw) {
+                        if let Ok(mut guard) = status.lock() {
+                            *guard = parsed;
+                        }
+                    }
+                }
+                if let Ok(raw) = call_no_args("info") {
+                    if let Ok(mut guard) = info.lock() {
+                        *guard = raw;
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            });
+        }
+        Self { status, info }
     }
 }
 
@@ -22,53 +53,216 @@ impl Default for AndroidVpn {
     }
 }
 
-fn bridge_missing() -> String {
-    "Android VPN 桥尚未接入".to_string()
+fn with_env<R>(f: impl FnOnce(&mut JNIEnv<'_>) -> Result<R, String>) -> Result<R, String> {
+    let vm = unsafe { JavaVM::from_raw(ndk_context::android_context().vm().cast()) }
+        .map_err(|error| format!("获取 JavaVM 失败：{error}"))?;
+    let mut env = vm
+        .attach_current_thread()
+        .map_err(|error| format!("附着 JNI 线程失败：{error}"))?;
+    f(&mut env)
+}
+
+/// attach 出来的原生线程没有应用 ClassLoader，`FindClass` 会去系统路径找类；
+/// 必须通过 Application Context 的 ClassLoader 加载 HppetBridge。
+fn bridge_class<'local>(env: &mut JNIEnv<'local>) -> Result<JClass<'local>, String> {
+    let context = unsafe { JObject::from_raw(ndk_context::android_context().context().cast()) };
+    let loader = env
+        .call_method(&context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+        .map_err(|error| format!("获取 ClassLoader 失败：{error}"))?
+        .l()
+        .map_err(|error| format!("读取 ClassLoader 失败：{error}"))?;
+    let name = env
+        .new_string(BRIDGE_CLASS_NAME)
+        .map_err(|error| format!("创建类名字符串失败：{error}"))?;
+    let class = env
+        .call_method(
+            &loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[JValue::Object(&name)],
+        )
+        .map_err(|error| format!("加载 HppetBridge 失败：{error}"))?
+        .l()
+        .map_err(|error| format!("读取 HppetBridge 类失败：{error}"))?;
+    Ok(JClass::from(class))
+}
+
+fn call_static(
+    env: &mut JNIEnv<'_>,
+    method: &str,
+    signature: &str,
+    args: &[JValue<'_, '_>],
+) -> Result<String, String> {
+    let class = bridge_class(env)?;
+    let result = match env.call_static_method(class, method, signature, args) {
+        Ok(value) => value,
+        Err(error) => {
+            env.exception_describe().ok();
+            env.exception_clear().ok();
+            return Err(format!("调用 HppetBridge.{method} 失败：{error}"));
+        }
+    };
+    let object = result
+        .l()
+        .map_err(|error| format!("读取 HppetBridge.{method} 返回值失败：{error}"))?;
+    if object.is_null() {
+        return Ok(String::new());
+    }
+    let text = unsafe { JString::from_raw(object.into_raw()) };
+    env.get_string(&text)
+        .map(Into::into)
+        .map_err(|error| format!("读取 HppetBridge.{method} 字符串失败：{error}"))
+}
+
+fn call_no_args(method: &str) -> Result<String, String> {
+    with_env(|env| call_static(env, method, "()Ljava/lang/String;", &[]))
+}
+
+fn call_string_arg(method: &str, arg: &str) -> Result<String, String> {
+    with_env(|env| {
+        let param = env
+            .new_string(arg)
+            .map_err(|error| format!("创建 JNI 字符串失败：{error}"))?;
+        call_static(
+            env,
+            method,
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            &[JValue::Object(&param)],
+        )
+    })
+}
+
+fn call_bool_arg(method: &str, value: bool) -> Result<String, String> {
+    with_env(|env| {
+        call_static(
+            env,
+            method,
+            "(Z)Ljava/lang/String;",
+            &[JValue::Bool(value as u8)],
+        )
+    })
+}
+
+fn call_script(method: &str, script: &str, copy: bool) -> Result<String, String> {
+    with_env(|env| {
+        let param = env
+            .new_string(script)
+            .map_err(|error| format!("创建 JNI 字符串失败：{error}"))?;
+        call_static(
+            env,
+            method,
+            "(Ljava/lang/String;Z)Ljava/lang/String;",
+            &[JValue::Object(&param), JValue::Bool(copy as u8)],
+        )
+    })
+}
+
+fn parse_ok(raw: &str, method: &str) -> Result<Value, String> {
+    serde_json::from_str(raw)
+        .map_err(|error| format!("解析 HppetBridge.{method} 结果失败：{error}"))
 }
 
 #[async_trait]
 impl VpnPlatform for AndroidVpn {
-    async fn start(&self, _payload: &StartPayload) -> Result<(), String> {
-        Err(bridge_missing())
+    async fn start(&self, payload: &StartPayload) -> Result<(), String> {
+        let json = serde_json::to_string(payload)
+            .map_err(|error| format!("序列化 VPN 启动参数失败：{error}"))?;
+        let raw = tokio::task::spawn_blocking(move || call_string_arg("start", &json))
+            .await
+            .map_err(|error| format!("VPN 启动任务失败：{error}"))??;
+        let value = parse_ok(&raw, "start")?;
+        if value.get("ok").and_then(Value::as_bool) == Some(true) {
+            Ok(())
+        } else {
+            Err(value
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("安卓 VPN 启动失败")
+                .to_string())
+        }
     }
 
     fn stop(&self) -> Result<(), String> {
-        Err(bridge_missing())
+        let raw = call_no_args("stop")?;
+        let value = parse_ok(&raw, "stop")?;
+        if value.get("ok").and_then(Value::as_bool) == Some(true) {
+            if let Ok(mut guard) = self.status.lock() {
+                *guard = VpnStatus::default();
+            }
+            Ok(())
+        } else {
+            Err(value
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("停止 VPN 失败")
+                .to_string())
+        }
     }
 
     fn status(&self) -> VpnStatus {
-        VpnStatus::default()
+        self.status
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
     }
 
     fn peers(&self) -> Result<Vec<PeerInfo>, String> {
-        Ok(Vec::new())
+        let raw = self
+            .info
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
+        if raw.is_empty() || raw == "{}" {
+            return Ok(Vec::new());
+        }
+        parse_peers(&raw)
     }
 
-    async fn export_script(&self, _script: &str, _copy: bool) -> Result<bool, String> {
-        Err(bridge_missing())
+    async fn export_script(&self, script: &str, copy: bool) -> Result<bool, String> {
+        let script = script.to_string();
+        let raw = tokio::task::spawn_blocking(move || call_script("exportScript", &script, copy))
+            .await
+            .map_err(|error| format!("导出脚本任务失败：{error}"))??;
+        Ok(raw == "true")
     }
 
-    fn set_follow_app_exit(&self, _follow: bool) -> Result<(), String> {
-        Err(bridge_missing())
+    fn set_follow_app_exit(&self, follow: bool) -> Result<(), String> {
+        let raw = call_bool_arg("setFollowAppExit", follow)?;
+        let value = parse_ok(&raw, "setFollowAppExit")?;
+        if value.get("ok").and_then(Value::as_bool) == Some(true) {
+            Ok(())
+        } else {
+            Err("保存服务设置失败".into())
+        }
     }
 
     fn service_status(&self) -> Result<Value, String> {
-        Err(bridge_missing())
+        let raw = call_no_args("serviceStatus")?;
+        parse_ok(&raw, "serviceStatus")
     }
 
     fn install_service(&self) -> Result<Value, String> {
-        Err(bridge_missing())
+        let raw = call_no_args("installService")?;
+        parse_ok(&raw, "installService")
     }
 
     fn uninstall_service(&self) -> Result<Value, String> {
-        Err(bridge_missing())
+        let raw = call_no_args("uninstallService")?;
+        parse_ok(&raw, "uninstallService")
     }
 
     fn restart_service(&self) -> Result<(), String> {
-        Err(bridge_missing())
+        let raw = call_no_args("restartService")?;
+        let value = parse_ok(&raw, "restartService")?;
+        if value.get("ok").and_then(Value::as_bool) == Some(true) {
+            Ok(())
+        } else {
+            Err("重启 VPN 服务组件失败".into())
+        }
     }
 
     fn restart(&self) -> Result<(), String> {
-        Err(bridge_missing())
+        let _ = call_no_args("restart")?;
+        Ok(())
     }
 }

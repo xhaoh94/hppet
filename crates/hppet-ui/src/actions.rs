@@ -24,6 +24,66 @@ impl HppetApp {
         !self.status.running && self.vpn_recovery().is_none() && self.external_found()
     }
 
+    /// 刷新 Android VPN 服务组件状态（其他平台直接标记为不可用）。
+    pub(crate) fn refresh_vpn_service(&mut self) {
+        #[cfg(target_os = "android")]
+        {
+            if self.vpn_service_loading {
+                return;
+            }
+            self.vpn_service_loading = true;
+            let core = self.core.clone();
+            let tx = self.tx.clone();
+            let sink = self.sink.clone();
+            self.runtime.spawn_blocking(move || {
+                let result = core.vpn().service_status();
+                let _ = tx.send(UiMessage::VpnServiceLoaded(result));
+                sink.wake();
+            });
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            self.vpn_service = Some(serde_json::json!({ "installed": false }));
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn run_vpn_service_action(&mut self, action: &'static str) {
+        if self.vpn_service_loading {
+            return;
+        }
+        self.vpn_service_loading = true;
+        let core = self.core.clone();
+        let tx = self.tx.clone();
+        let sink = self.sink.clone();
+        self.runtime.spawn_blocking(move || {
+            let vpn = core.vpn();
+            let result = match action {
+                "install" => vpn.install_service().map(|_| ()),
+                "uninstall" => vpn.uninstall_service().map(|_| ()),
+                "restart" => vpn.restart_service(),
+                _ => Err("未知的 VPN 服务操作".to_string()),
+            };
+            let _ = tx.send(UiMessage::VpnServiceAction(result));
+            sink.wake();
+        });
+    }
+
+    pub(crate) fn install_vpn_service(&mut self) {
+        #[cfg(target_os = "android")]
+        self.run_vpn_service_action("install");
+    }
+
+    pub(crate) fn uninstall_vpn_service(&mut self) {
+        #[cfg(target_os = "android")]
+        self.run_vpn_service_action("uninstall");
+    }
+
+    pub(crate) fn restart_vpn_service(&mut self) {
+        #[cfg(target_os = "android")]
+        self.run_vpn_service_action("restart");
+    }
+
     fn spawn_fetch_nodes(&mut self) {
         let core = self.core.clone();
         let tx = self.tx.clone();
@@ -143,6 +203,60 @@ impl HppetApp {
             }
             Err(error) => self.notify(error, ToastTone::Err),
         }
+    }
+
+    pub(crate) fn load_android_kernels(&mut self) {
+        if self.android_kernels_loading {
+            return;
+        }
+        self.android_kernels_loading = true;
+        let core = self.core.clone();
+        let tx = self.tx.clone();
+        let sink = self.sink.clone();
+        self.runtime.spawn(async move {
+            let result = core.android_kernel_list().await;
+            let _ = tx.send(UiMessage::AndroidKernelsLoaded(result));
+            sink.wake();
+        });
+    }
+
+    pub(crate) fn install_android_kernel(&mut self, version: String, url: String, sha256: String) {
+        if self.android_downloading.is_some() {
+            return;
+        }
+        self.android_downloading = Some(version.clone());
+        let core = self.core.clone();
+        let tx = self.tx.clone();
+        let sink = self.sink.clone();
+        self.runtime.spawn(async move {
+            let result = core
+                .android_kernel_install(&version, &url, &sha256)
+                .await;
+            let _ = tx.send(UiMessage::AndroidKernelInstalled { version, result });
+            sink.wake();
+        });
+    }
+
+    pub(crate) fn use_android_kernel(&mut self, version: String) {
+        let core = self.core.clone();
+        let tx = self.tx.clone();
+        let sink = self.sink.clone();
+        self.runtime.spawn_blocking(move || {
+            let result = core.android_kernel_use(&version);
+            let _ = tx.send(UiMessage::AndroidKernelUsed(result));
+            sink.wake();
+        });
+    }
+
+    pub(crate) fn delete_android_kernel(&mut self, version: String) {
+        let core = self.core.clone();
+        let tx = self.tx.clone();
+        let sink = self.sink.clone();
+        self.runtime.spawn_blocking(move || {
+            let result = core.android_kernel_delete(&version);
+            let _ = tx.send(UiMessage::AndroidKernelDeleted { version, result });
+            sink.wake();
+        });
     }
 
     pub(crate) fn load_kernels(&mut self) {
@@ -575,6 +689,62 @@ impl HppetApp {
             UiMessage::KernelDirChanged { reset, result } => {
                 self.handle_kernel_dir_changed(reset, result);
             }
+            UiMessage::VpnServiceLoaded(result) => {
+                self.vpn_service_loading = false;
+                match result {
+                    Ok(value) => self.vpn_service = Some(value),
+                    Err(error) => {
+                        self.vpn_service = Some(serde_json::json!({
+                            "installed": false,
+                            "error": error,
+                        }));
+                    }
+                }
+            }
+            UiMessage::VpnServiceAction(result) => {
+                self.vpn_service_loading = false;
+                if let Err(error) = result {
+                    self.notify(error, ToastTone::Err);
+                }
+                self.refresh_vpn_service();
+            }
+            UiMessage::AndroidKernelsLoaded(result) => {
+                self.android_kernels_loading = false;
+                match result {
+                    Ok(list) => self.android_kernels = list,
+                    Err(error) => self.notify(error, ToastTone::Err),
+                }
+            }
+            UiMessage::AndroidKernelInstalled { version, result } => {
+                self.android_downloading = None;
+                match result {
+                    Ok(settings) => {
+                        self.settings = settings;
+                        self.android_kernels_loading = false;
+                        self.load_android_kernels();
+                        self.notify(format!("内核 {version} 已安装"), ToastTone::Ok);
+                    }
+                    Err(error) => self.notify(error, ToastTone::Err),
+                }
+            }
+            UiMessage::AndroidKernelUsed(result) => match result {
+                Ok(settings) => {
+                    self.settings = settings;
+                    self.android_kernels_loading = false;
+                    self.load_android_kernels();
+                    self.notify("已切换 Android 内核", ToastTone::Ok);
+                }
+                Err(error) => self.notify(error, ToastTone::Err),
+            },
+            UiMessage::AndroidKernelDeleted { version, result } => match result {
+                Ok(settings) => {
+                    self.settings = settings;
+                    self.android_kernels_loading = false;
+                    self.load_android_kernels();
+                    self.notify(format!("已删除内核 {version}"), ToastTone::Ok);
+                }
+                Err(error) => self.notify(error, ToastTone::Err),
+            },
             UiMessage::UpdateChecked { manual, result } => {
                 self.handle_update_checked(manual, result);
             }

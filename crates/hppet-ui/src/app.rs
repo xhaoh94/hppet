@@ -19,6 +19,7 @@ use hppet_core::{
     probe::ExternalCore,
     update::AppUpdate,
 };
+use serde_json::Value;
 
 use crate::layout;
 use crate::pages::{
@@ -93,6 +94,18 @@ pub(crate) enum UiMessage {
     },
     UpdateDownloaded(Result<String, String>),
     UpdateInstalled(Result<String, String>),
+    VpnServiceLoaded(Result<Value, String>),
+    VpnServiceAction(Result<(), String>),
+    AndroidKernelsLoaded(Result<Vec<hppet_core::kernel::AndroidKernelRelease>, String>),
+    AndroidKernelInstalled {
+        version: String,
+        result: Result<Settings, String>,
+    },
+    AndroidKernelUsed(Result<Settings, String>),
+    AndroidKernelDeleted {
+        version: String,
+        result: Result<Settings, String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,6 +230,11 @@ pub struct HppetApp {
     pub(crate) update_progress: i64,
     pub(crate) update_error: Option<String>,
     pub(crate) notified_update_version: Option<String>,
+    pub(crate) vpn_service: Option<Value>,
+    pub(crate) vpn_service_loading: bool,
+    pub(crate) android_kernels: Vec<hppet_core::kernel::AndroidKernelRelease>,
+    pub(crate) android_kernels_loading: bool,
+    pub(crate) android_downloading: Option<String>,
     init_pending: bool,
     pub(crate) quit_requested: bool,
     pub(crate) overview_ui: OverviewUi,
@@ -312,6 +330,11 @@ impl HppetApp {
             update_progress: -1,
             update_error: None,
             notified_update_version: None,
+            vpn_service: None,
+            vpn_service_loading: false,
+            android_kernels: Vec::new(),
+            android_kernels_loading: false,
+            android_downloading: None,
             init_pending: true,
             quit_requested: false,
             overview_ui: OverviewUi::default(),

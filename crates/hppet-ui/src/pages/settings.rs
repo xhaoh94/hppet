@@ -133,9 +133,297 @@ impl HppetApp {
         let mut open_engines_dir_requested = false;
         let mut engine_dir_pick_blocked = false;
         let mut update_action: Option<UpdateAction> = None;
+        #[cfg(target_os = "android")]
+        if self.vpn_service.is_none() && !self.vpn_service_loading {
+            self.refresh_vpn_service();
+        }
+        let vpn_service = self.vpn_service.clone();
+        let vpn_service_loading = self.vpn_service_loading;
+        let mut vpn_service_refresh = false;
+        let mut vpn_service_action: Option<&'static str> = None;
+        #[cfg(target_os = "android")]
+        if self.android_kernels.is_empty() && !self.android_kernels_loading {
+            self.load_android_kernels();
+        }
+        let android_kernels = self.android_kernels.clone();
+        let android_kernels_loading = self.android_kernels_loading;
+        let android_downloading = self.android_downloading.clone();
+        let mut android_kernels_refresh = false;
+        let mut android_kernel_install: Option<(String, String, String)> = None;
+        let mut android_kernel_use: Option<String> = None;
+        let mut android_kernel_delete: Option<String> = None;
 
         ui.scroll().fill().p(24).gap(12).children(|ui| {
             widgets::page_header(ui, "设置", None, |_ui| {});
+
+            // ================= Android：VPN 服务组件 =================
+            if cfg!(target_os = "android") {
+                let installed = vpn_service
+                    .as_ref()
+                    .and_then(|value| value.get("installed"))
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false);
+                let running = vpn_service
+                    .as_ref()
+                    .and_then(|value| value.get("running"))
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false);
+                let version = vpn_service
+                    .as_ref()
+                    .and_then(|value| value.get("version"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let error = vpn_service
+                    .as_ref()
+                    .and_then(|value| value.get("error"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                widgets::card(ui).p(16).gap(12).children(|ui| {
+                    ui.row()
+                        .w_fill()
+                        .gap(8)
+                        .items_center()
+                        .flex_wrap()
+                        .children(|ui| {
+                            let t = ui.theme();
+                            ui.icon(IconName::ShieldCheck)
+                                .size(15.0)
+                                .text_color(t.accent);
+                            ui.text("VPN 服务组件")
+                                .text_size(14.0)
+                                .font_medium()
+                                .text_color(t.foreground);
+                            if !error.is_empty() {
+                                widgets::badge(ui, "不可用", widgets::BadgeTone::Danger);
+                            } else if installed {
+                                widgets::badge(ui, "已安装", widgets::BadgeTone::Ok);
+                            } else {
+                                widgets::badge(ui, "未安装", widgets::BadgeTone::Warn);
+                            }
+                            if running {
+                                widgets::badge(ui, "运行中", widgets::BadgeTone::Brand);
+                            }
+                            ui.spacer();
+                            if widgets::button(ui, "刷新", ButtonKind::Ghost)
+                                .icon(IconName::Refresh)
+                                .small()
+                                .loading(vpn_service_loading)
+                                .clicked()
+                            {
+                                vpn_service_refresh = true;
+                            }
+                        });
+                    let hint = if installed {
+                        format!(
+                            "独立服务包负责建立 TUN 与内核进程，版本 {}；升级或切换内核后可重启服务组件。",
+                            if version.is_empty() {
+                                "未知"
+                            } else {
+                                version.as_str()
+                            }
+                        )
+                    } else {
+                        "连接前需要安装独立服务组件；它承载 EasyTier 内核与 TUN，主应用只负责界面。"
+                            .to_string()
+                    };
+                    let t = ui.theme();
+                    ui.text(hint)
+                        .text_size(12.0)
+                        .text_color(t.muted_foreground);
+                    if !error.is_empty() {
+                        ui.text(&error)
+                            .text_size(11.5)
+                            .text_color(t.danger);
+                    }
+                    ui.row().w_fill().gap(8).flex_wrap().children(|ui| {
+                        if widgets::button(
+                            ui,
+                            if installed {
+                                "重装服务组件"
+                            } else {
+                                "安装服务组件"
+                            },
+                            ButtonKind::Primary,
+                        )
+                        .icon(IconName::Download)
+                        .small()
+                        .loading(vpn_service_loading)
+                        .clicked()
+                        {
+                            vpn_service_action = Some("install");
+                        }
+                        if installed {
+                            if widgets::button(ui, "重启服务", ButtonKind::Outline)
+                                .icon(IconName::Refresh)
+                                .small()
+                                .loading(vpn_service_loading)
+                                .clicked()
+                            {
+                                vpn_service_action = Some("restart");
+                            }
+                            if widgets::button(ui, "卸载服务组件", ButtonKind::Danger)
+                                .icon(IconName::Trash)
+                                .small()
+                                .loading(vpn_service_loading)
+                                .clicked()
+                            {
+                                vpn_service_action = Some("uninstall");
+                            }
+                        }
+                    });
+                });
+            }
+
+            // ================= Android：内核版本 =================
+            if cfg!(target_os = "android") {
+                widgets::card(ui).p(16).gap(10).children(|ui| {
+                    ui.row()
+                        .w_fill()
+                        .gap(8)
+                        .items_center()
+                        .flex_wrap()
+                        .children(|ui| {
+                            let t = ui.theme();
+                            ui.icon(IconName::Download)
+                                .size(15.0)
+                                .text_color(t.accent);
+                            ui.text("内核版本")
+                                .text_size(14.0)
+                                .font_medium()
+                                .text_color(t.foreground);
+                            if settings.android_kernel_version.is_empty() {
+                                widgets::badge(ui, "未选择", widgets::BadgeTone::Warn);
+                            } else {
+                                widgets::badge(
+                                    ui,
+                                    &settings.android_kernel_version,
+                                    widgets::BadgeTone::Brand,
+                                );
+                            }
+                            ui.spacer();
+                            if widgets::button(ui, "刷新", ButtonKind::Ghost)
+                                .icon(IconName::Refresh)
+                                .icon_only()
+                                .small()
+                                .tooltip("刷新内核列表")
+                                .loading(android_kernels_loading)
+                                .clicked()
+                            {
+                                android_kernels_refresh = true;
+                            }
+                        });
+                    let t = ui.theme();
+                    ui.text("内核 .so 由独立服务组件加载；下载后点「使用」切换。")
+                        .text_size(12.0)
+                        .text_color(t.muted_foreground);
+                    if android_kernels_loading && android_kernels.is_empty() {
+                        ui.row().w_fill().py(16).gap(8).items_center().children(|ui| {
+                            widgets::spinner(ui);
+                            let t = ui.theme();
+                            ui.text("正在获取版本列表…")
+                                .text_size(12.5)
+                                .text_color(t.muted_foreground);
+                        });
+                    } else if android_kernels.is_empty() {
+                        let t = ui.theme();
+                        ui.text("暂无内核版本，点右上角刷新。")
+                            .text_size(12.0)
+                            .text_color(t.muted_foreground);
+                    }
+                    for kernel in &android_kernels {
+                        let busy = android_downloading.as_deref()
+                            == Some(kernel.version.as_str());
+                        ui.container(
+                            Style::row()
+                                .w_fill()
+                                .py(6)
+                                .gap(10)
+                                .items_center()
+                                .justify_between(),
+                        )
+                        .children(|ui| {
+                            ui.column().min_w(0).gap(2).children(|ui| {
+                                ui.row().gap(8).items_center().children(|ui| {
+                                    let t = ui.theme();
+                                    ui.text(&kernel.version)
+                                        .mono()
+                                        .text_size(13.0)
+                                        .text_color(t.foreground);
+                                    if kernel.channel == "preview" {
+                                        widgets::badge(ui, "预览", BadgeTone::Warn);
+                                    }
+                                    if kernel.installed {
+                                        widgets::badge(ui, "已安装", BadgeTone::Ok);
+                                    }
+                                    if kernel.current {
+                                        widgets::badge(ui, "当前", BadgeTone::Brand);
+                                    }
+                                });
+                                let t = ui.theme();
+                                let mut detail = format_date(&kernel.published_at);
+                                if kernel.asset_size > 0 {
+                                    detail.push_str(" · ");
+                                    detail.push_str(&format_bytes(kernel.asset_size as i64));
+                                }
+                                ui.text(detail)
+                                    .text_size(11.5)
+                                    .text_color(t.muted_foreground);
+                            });
+                            ui.row().gap(8).items_center().children(|ui| {
+                                if kernel.installed && !kernel.current {
+                                    if widgets::button(ui, "使用", ButtonKind::Outline)
+                                        .small()
+                                        .clicked()
+                                    {
+                                        android_kernel_use = Some(kernel.version.clone());
+                                    }
+                                }
+                                if !kernel.download_url.is_empty() {
+                                    let label = if kernel.installed {
+                                        "重新下载"
+                                    } else {
+                                        "下载"
+                                    };
+                                    let kind = if kernel.current {
+                                        ButtonKind::Ghost
+                                    } else {
+                                        ButtonKind::Primary
+                                    };
+                                    if widgets::button(ui, label, kind)
+                                        .icon(IconName::Download)
+                                        .small()
+                                        .loading(busy)
+                                        .disabled(
+                                            android_downloading.is_some() && !busy,
+                                        )
+                                        .clicked()
+                                    {
+                                        android_kernel_install = Some((
+                                            kernel.version.clone(),
+                                            kernel.download_url.clone(),
+                                            kernel.sha256.clone(),
+                                        ));
+                                    }
+                                }
+                                if kernel.installed && !kernel.current {
+                                    if widgets::button(ui, "", ButtonKind::Ghost)
+                                        .icon(IconName::Trash)
+                                        .icon_only()
+                                        .small()
+                                        .tooltip("删除内核")
+                                        .clicked()
+                                    {
+                                        android_kernel_delete = Some(kernel.version.clone());
+                                    }
+                                }
+                            });
+                        });
+                        widgets::divider(ui);
+                    }
+                });
+            }
 
             // ================= 桌面：Easytier 内核 =================
             if !cfg!(target_os = "android") {
@@ -753,6 +1041,30 @@ impl HppetApp {
         }
 
         // ---- 应用动作 ----
+        if vpn_service_refresh {
+            self.refresh_vpn_service();
+        }
+        if let Some(action) = vpn_service_action {
+            match action {
+                "install" => self.install_vpn_service(),
+                "uninstall" => self.uninstall_vpn_service(),
+                "restart" => self.restart_vpn_service(),
+                _ => {}
+            }
+        }
+        if android_kernels_refresh {
+            self.android_kernels_loading = false;
+            self.load_android_kernels();
+        }
+        if let Some((version, url, sha256)) = android_kernel_install {
+            self.install_android_kernel(version, url, sha256);
+        }
+        if let Some(version) = android_kernel_use {
+            self.use_android_kernel(version);
+        }
+        if let Some(version) = android_kernel_delete {
+            self.delete_android_kernel(version);
+        }
         if engine_dir_pick_blocked {
             self.notify(
                 "组网运行中，请先断开连接再更换内核目录",
