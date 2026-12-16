@@ -368,7 +368,7 @@ impl HppetApp {
     fn build_options(&self, visible: bool) -> Options {
         let (light, dark) = theme::themes_for_accent(self.prefs.accent_u32());
         Options::new("hppet")
-            .size(1250, 828)
+            .size(1252, 875)
             .min_size(760, 480)
             .centered()
             .decorations(false)
@@ -691,8 +691,8 @@ impl App for HppetApp {
                 let area = monitor.work_area;
                 let (w, h) = ui.window_size();
                 let target_w = (area.w * 0.65).clamp(760.0, w);
-                // 保持截图里的窗口比例（1250 × 828）
-                let target_h = (target_w * 828.0 / 1250.0).clamp(480.0, h);
+                // 保持截图里的窗口比例（1252 × 875）
+                let target_h = (target_w * 875.0 / 1252.0).clamp(480.0, h);
                 if target_w < w || target_h < h {
                     ui.set_window_size(target_w, target_h);
                     let x = area.x + (area.w - target_w) / 2.0;
