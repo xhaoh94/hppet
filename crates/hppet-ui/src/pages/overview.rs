@@ -445,18 +445,13 @@ impl HppetApp {
                                     .text_size(12.5)
                                     .text_color(state_color);
                             });
-                            if !external_active {
+                            if running {
                                 ui.row().gap(6).items_center().children(|ui| {
                                     let t = ui.theme();
                                     ui.icon(IconName::Clock)
                                         .size(12.0)
                                         .text_color(t.muted_foreground);
-                                    let duration = if running {
-                                        format_duration_hms(status.started_at, now_ms())
-                                    } else {
-                                        "--:--:--".to_string()
-                                    };
-                                    ui.text(duration)
+                                    ui.text(format_duration_hms(status.started_at, now_ms()))
                                         .mono()
                                         .text_size(12.0)
                                         .text_color(dim_color(&t));
