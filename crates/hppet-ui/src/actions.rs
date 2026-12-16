@@ -420,6 +420,21 @@ impl HppetApp {
         }
     }
 
+    pub(crate) fn reorder_profiles(&mut self, ids: &[String]) {
+        let mut ordered = Vec::with_capacity(self.profiles.len());
+        for id in ids {
+            if let Some(index) = self.profiles.iter().position(|profile| &profile.id == id) {
+                ordered.push(self.profiles.remove(index));
+            }
+        }
+        ordered.append(&mut self.profiles);
+        self.profiles = ordered;
+        match self.core.profile_reorder(ids) {
+            Ok(profiles) => self.profiles = profiles,
+            Err(error) => self.notify(error, ToastTone::Err),
+        }
+    }
+
     pub(crate) fn append_peer(&mut self, address: String) {
         let Some(selected_id) = self.selected_id.clone() else {
             self.notify("请先在「配置」里选择一个配置", ToastTone::Err);
