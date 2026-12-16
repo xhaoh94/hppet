@@ -156,7 +156,7 @@ fn field_value<'a>(peer: &'a PeerInfo, key: &str) -> &'a str {
 }
 
 /// 节点区域固定高度，避免刷新时高度变化带动下方卡片跳动。
-const PEER_AREA_H: f32 = 190.0;
+const PEER_AREA_H: f32 = 150.0;
 
 pub(crate) struct PeerTableView<'a> {
     pub peers: &'a [PeerInfo],
