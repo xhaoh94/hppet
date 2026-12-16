@@ -10,6 +10,7 @@ import {
   Layers,
   Monitor,
   Network,
+  Pencil,
   Plus,
   Radio,
   RefreshCw,
@@ -46,6 +47,30 @@ import { ProxyScriptExport } from "../components/ProxyScriptExport";
 type BoolKey = {
   [K in keyof Profile]: Profile[K] extends boolean ? K : never;
 }[keyof Profile];
+
+/** 判断两份配置是否改动了会影响组网的字段（显示名称、创建时间等不算） */
+function affectsNetworking(prev: Profile, next: Profile) {
+  const normalize = (value: unknown) => {
+    if (typeof value === "string") return value.trim();
+    if (Array.isArray(value)) {
+      return value.map((item) => String(item).trim()).filter(Boolean);
+    }
+    return value;
+  };
+  const ignored = new Set(["id", "name", "createdAt"]);
+  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]);
+  for (const key of keys) {
+    if (ignored.has(key)) continue;
+    const before = normalize(
+      (prev as unknown as Record<string, unknown>)[key],
+    );
+    const after = normalize(
+      (next as unknown as Record<string, unknown>)[key],
+    );
+    if (JSON.stringify(before) !== JSON.stringify(after)) return true;
+  }
+  return false;
+}
 
 function Section({
   title,
@@ -134,8 +159,6 @@ export function Profiles() {
   const saveProfile = useApp((s) => s.saveProfile);
   const startProfile = useApp((s) => s.startProfile);
   const deleteProfile = useApp((s) => s.deleteProfile);
-  const updateSettings = useApp((s) => s.updateSettings);
-  const settings = useApp((s) => s.settings);
   const runningId = useApp((s) => s.status.running ? s.status.profileId : null);
   const reorderProfiles = useApp((s) => s.reorderProfiles);
   const notify = useApp((s) => s.notify);
@@ -216,13 +239,16 @@ export function Profiles() {
       formRef.current?.scrollTo({ top: 0 });
     });
     return () => cancelAnimationFrame(frame);
-  }, [selectedId, creating, modalOpen]);
+  }, [draft?.id, creating, modalOpen]);
 
   useEffect(() => {
     if (creating || !modalOpen) return;
-    const found = profiles.find((p) => p.id === selectedId);
-    setDraft(found ? { ...found } : null);
-  }, [selectedId, profiles, creating, modalOpen]);
+    setDraft((prev) => {
+      if (!prev?.id) return prev;
+      const found = profiles.find((p) => p.id === prev.id);
+      return found ? { ...found } : prev;
+    });
+  }, [profiles, creating, modalOpen]);
 
   const patch = (value: Partial<Profile>) =>
     setDraft((prev) => (prev ? { ...prev, ...value } : prev));
@@ -334,7 +360,6 @@ export function Profiles() {
   };
 
   const openEditor = (profile: Profile) => {
-    select(profile.id);
     setCreating(false);
     setDraft({ ...profile });
     setShowSecret(false);
@@ -392,23 +417,18 @@ export function Profiles() {
             />
           </Card>
         ) : (
-          <div
-            className={cn(
-              isAndroid
-                ? "flex flex-col gap-2"
-                : "grid grid-cols-1 gap-3 md:grid-cols-3",
-            )}
-          >
+          <div className="divide-y divide-line/60 rounded-xl border border-line bg-card">
             {profiles.map((profile) => {
               const active = profile.id === selectedId;
               const running = profile.id === runningId;
-              const activate = () => openEditor(profile);
+              const hostname = profile.hostname.trim() || "自动";
+              const ipText = profile.useDhcp ? "DHCP" : profile.ipv4.trim() || "未设置";
+              const activate = () => select(profile.id);
               return (
                 <div
                   key={profile.id}
                   role="button"
                   tabIndex={0}
-                  {...profileHandleProps(profile.id)}
                   data-sortable-id={profile.id}
                   data-drop-position={
                     overProfileId === profile.id
@@ -432,78 +452,113 @@ export function Profiles() {
                     }
                   }}
                   className={cn(
-                    "relative cursor-pointer select-none rounded-xl border text-left outline-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-brand/35",
-                    isAndroid ? "px-3.5 py-3" : "px-4 py-3.5",
-                    active
-                      ? "border-brand/40 bg-brand/[0.07] shadow-sm"
-                      : "border-line bg-card hover:-translate-y-0.5 hover:border-line/90 hover:bg-card-hover hover:shadow-lg hover:shadow-black/10",
+                    "group relative flex cursor-pointer select-none items-center gap-2.5 text-left outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/35",
+                    isAndroid ? "px-2.5 py-2" : "px-3 py-2.5",
+                    "first:rounded-t-xl last:rounded-b-xl",
+                    active ? "bg-brand/[0.07]" : "hover:bg-card-hover",
+                    overProfileId === profile.id && "z-10",
                     draggingProfileId === profile.id &&
-                      "ring-2 ring-inset ring-brand/40 opacity-50",
+                      "z-20 ring-2 ring-brand/50 opacity-60",
                   )}
                 >
-                  <div className={cn("flex items-start gap-2.5")}>
-                    {!isAndroid && (
-                      <div
-                        className={cn(
-                          "mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg transition-colors",
-                          active ? "bg-brand/10 text-brand" : "bg-hover-weak text-muted",
-                        )}
-                      >
-                        <Wifi size={14} />
-                      </div>
+                  <button
+                    {...profileHandleProps(profile.id)}
+                    data-drag-handle
+                    type="button"
+                    title="拖动调整配置顺序"
+                    aria-label="拖动调整配置顺序"
+                    onClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className={cn(
+                      "grid h-8 w-5 shrink-0 touch-none place-items-center rounded-lg text-muted/50 transition-colors hover:bg-hover hover:text-body",
+                      draggingProfileId === profile.id
+                        ? "cursor-grabbing"
+                        : "cursor-grab",
                     )}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        {isAndroid && (
-                          <Wifi
-                            size={13}
-                            className={active ? "shrink-0 text-brand" : "shrink-0 text-muted"}
-                          />
-                        )}
-                        <span className="truncate text-[13.5px] font-medium text-body">
-                          {profile.name || "未命名配置"}
-                        </span>
-                        {running && (
-                          <span
-                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-ok pulse-dot"
-                            title="运行中"
-                          />
-                        )}
-                      </div>
-                      <div
-                        className={cn(
-                          "mt-1 flex min-w-0 items-center gap-1.5 text-[12px] text-muted",
-                          isAndroid && "pl-[21px]",
-                        )}
-                      >
-                        <Network size={11} className="shrink-0 opacity-70" />
+                  >
+                    <GripVertical size={14} />
+                  </button>
+                  <div
+                    className={cn(
+                      "grid h-7 w-7 shrink-0 place-items-center rounded-lg transition-colors",
+                      active ? "bg-brand/10 text-brand" : "bg-hover-weak text-muted",
+                    )}
+                  >
+                    <Wifi size={13} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="max-w-[60%] shrink-0 truncate text-[13px] font-medium text-body">
+                        {profile.name || "未命名配置"}
+                      </span>
+                      {running && (
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-ok pulse-dot"
+                          title="运行中"
+                        />
+                      )}
+                      <span className="flex min-w-0 flex-1 items-center gap-1 text-[11.5px] text-muted">
+                        <Network size={10} className="shrink-0 opacity-70" />
                         <span className="truncate">
                           {profile.networkName || "未命名网络"}
                         </span>
-                        {isAndroid && settings.lastProfileId === profile.id && (
-                          <span className="ml-auto shrink-0">
-                            <Badge>默认</Badge>
-                          </span>
-                        )}
-                      </div>
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex min-w-0 items-center gap-2 text-[11px] text-muted">
+                      <span
+                        className="flex min-w-0 items-center gap-1"
+                        title={`Hostname：${hostname}`}
+                      >
+                        <Server size={10} className="shrink-0 opacity-70" />
+                        <span className="truncate text-dim">{hostname}</span>
+                      </span>
+                      <span className="shrink-0 opacity-40">·</span>
+                      <span
+                        className="flex min-w-0 items-center gap-1"
+                        title={`IP：${ipText}`}
+                      >
+                        <Globe2 size={10} className="shrink-0 opacity-70" />
+                        <span className="truncate font-mono text-dim">{ipText}</span>
+                      </span>
                     </div>
                   </div>
-
-                  {!isAndroid && (
-                    <div className="mt-3 flex items-center justify-between gap-3 border-t border-line/60 pt-2.5">
-                      <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted">
-                        <Server size={11} className="shrink-0 opacity-70" />
-                        <span className="shrink-0">Hostname</span>
-                        <span
-                          className="truncate text-dim"
-                          title={profile.hostname.trim() || "未设置，使用 EasyTier 默认主机名"}
-                        >
-                          {profile.hostname.trim() || "自动"}
-                        </span>
-                      </div>
-                      {settings.lastProfileId === profile.id && <Badge>默认</Badge>}
-                    </div>
-                  )}
+                  <div
+                    className={cn(
+                      "flex shrink-0 items-center gap-0.5 transition-opacity",
+                      !isAndroid &&
+                        "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
+                    )}
+                    onClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      aria-label="删除配置"
+                      title="删除"
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `确定删除「${profile.name || "未命名配置"}」？`,
+                          )
+                        ) {
+                          void deleteProfile(profile.id);
+                        }
+                      }}
+                      className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-danger/10 hover:text-danger"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                    <ProxyScriptExport profile={profile} />
+                    <button
+                      type="button"
+                      aria-label="编辑配置"
+                      title="编辑"
+                      onClick={() => openEditor(profile)}
+                      className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-body"
+                    >
+                      <Pencil size={15} />
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -529,24 +584,12 @@ export function Profiles() {
             )}
           >
             <div className="animate-rise flex min-h-0 flex-1 flex-col">
-              <div className="mb-3 flex shrink-0 items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Server size={15} className="text-brand" />
-                  <span className="text-[14px] font-medium text-body">
-                    {isNew ? "新建配置" : draft.name || "未命名配置"}
-                  </span>
-                  {!isNew && <Badge>ID {draft.id.slice(-6)}</Badge>}
-                </div>
-                <div className="flex items-center gap-2">
-                  <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-muted">
-                    设为默认
-                    <Switch
-                      checked={settings.lastProfileId === draft.id && !!draft.id}
-                      disabled={!draft.id}
-                      onChange={(next) => next && updateSettings({ lastProfileId: draft.id })}
-                    />
-                  </label>
-                </div>
+              <div className="mb-3 flex shrink-0 items-center gap-2">
+                <Server size={15} className="text-brand" />
+                <span className="text-[14px] font-medium text-body">
+                  {isNew ? "新建配置" : draft.name || "未命名配置"}
+                </span>
+                {!isNew && <Badge>ID {draft.id.slice(-6)}</Badge>}
               </div>
 
               <div
@@ -1079,56 +1122,45 @@ export function Profiles() {
                 </div>
               </div>
 
-              <div className="mt-3 flex shrink-0 flex-wrap items-center gap-2 border-t border-line/70 pt-3">
+              <div className="mt-3 flex shrink-0 items-center justify-end gap-2 border-t border-line/70 pt-3">
+                <Button variant="ghost" size="sm" onClick={closeEditor}>
+                  取消
+                </Button>
                 <Button
-                  variant="danger"
-                  size="sm"
-                  icon={<Trash2 size={13} />}
-                  disabled={isNew}
-                  onClick={() => {
-                    if (!draft.id) return;
-                    if (window.confirm(`确定删除「${draft.name}」？`)) {
-                      deleteProfile(draft.id);
-                      closeEditor();
+                  variant="primary"
+                  icon={<Save size={14} />}
+                  onClick={async () => {
+                    if (!draft.networkName.trim()) {
+                      useApp.getState().notify("err", "网络名称不能为空");
+                      return;
+                    }
+                    const profile: Profile = {
+                      ...draft,
+                      peers: draft.peers.map((peer) => peer.trim()).filter(Boolean),
+                    };
+                    const previous = useApp
+                      .getState()
+                      .profiles.find((item) => item.id === draft.id);
+                    const networkChanged =
+                      !!previous && affectsNetworking(previous, profile);
+                    const saved = await saveProfile(profile);
+                    if (!saved) return;
+                    const state = useApp.getState();
+                    const savedId = profile.id || state.selectedId;
+                    closeEditor();
+                    if (!networkChanged || !savedId) return;
+                    await state.refreshStatus();
+                    const latest = useApp.getState();
+                    if (
+                      latest.status.running &&
+                      latest.status.profileId === savedId
+                    ) {
+                      setRestartPrompt({ id: savedId, name: profile.name });
                     }
                   }}
                 >
-                  删除
+                  {isNew ? "创建配置" : "保存修改"}
                 </Button>
-                {!isNew && <ProxyScriptExport profile={draft} />}
-                <div className="ml-auto flex items-center gap-2">
-                  <Button variant="ghost" size="sm" onClick={closeEditor}>
-                    取消
-                  </Button>
-                  <Button
-                    variant="primary"
-                    icon={<Save size={14} />}
-                    onClick={async () => {
-                      if (!draft.networkName.trim()) {
-                        useApp.getState().notify("err", "网络名称不能为空");
-                        return;
-                      }
-                      const profile: Profile = {
-                        ...draft,
-                        peers: draft.peers.map((peer) => peer.trim()).filter(Boolean),
-                      };
-                      const saved = await saveProfile(profile);
-                      if (!saved) return;
-                      const state = useApp.getState();
-                      const savedId = profile.id || state.selectedId;
-                      const shouldRestart =
-                        !!savedId &&
-                        state.status.running &&
-                        state.status.profileId === savedId;
-                      closeEditor();
-                      if (shouldRestart && savedId) {
-                        setRestartPrompt({ id: savedId, name: profile.name });
-                      }
-                    }}
-                  >
-                    {isNew ? "创建配置" : "保存修改"}
-                  </Button>
-                </div>
               </div>
             </div>
           </div>

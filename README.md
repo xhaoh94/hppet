@@ -17,7 +17,7 @@ EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows、Linux �
 - Android 在线下载 / 切换 EasyTier 内核（2.6.0+）
 - 开机自启、静默启动、启动后自动连接（Windows / Linux）
 - Android 8.0+（API 26），VpnService 组网，内核按需在线下载（稳定版 / 预览版）；自动把网络中其它节点广播的子网代理网段加入 VpnService 路由
-- Android v2.7+ 内核支持原生事件驱动的路由更新（代理网段 / DHCP 地址 / 节点变化），旧内核自动回退到轮询
+- Android v2.7+ 内核支持原生事件驱动的路由更新（代理网段 / DHCP 地址 / 节点变化），不做轮询兜底；旧内核仅应用启动时获取的一次路由快照（DHCP 需使用固定虚拟 IP）
 - 深色 / 浅色 / 跟随系统主题
 
 ## 与代理软件共用组网（Android）

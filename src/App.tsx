@@ -107,7 +107,8 @@ export default function App() {
     void checkAppUpdate(false);
   }, [ready, checkAppUpdate]);
 
-  useForegroundInterval(refreshStatus, 2000);
+  // Android 依赖 VPN 服务广播的状态事件刷新；桌面端轮询内核进程状态
+  useForegroundInterval(refreshStatus, isAndroid ? 0 : 2000);
   // 仅在安装状态变更或从系统界面返回时读取，不用定时器猜安装器何时结束。
   useForegroundInterval(refreshVpnService, 0, isAndroid && ready);
   useEffect(() => {

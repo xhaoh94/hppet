@@ -752,12 +752,7 @@ export function Settings() {
               <div className="flex items-center justify-between py-2">
                 <div className="flex items-center gap-3">
                   <EyeOff size={15} className="shrink-0 text-dim" />
-                  <div>
-                    <div className="text-[13px] text-body">静默启动</div>
-                    <div className="text-[11px] text-muted">
-                      开机自启时不显示主窗口，只驻留托盘
-                    </div>
-                  </div>
+                  <div className="text-[13px] text-body">静默启动</div>
                 </div>
                 <Switch
                   checked={settings.silentStart}

@@ -12,7 +12,15 @@ export function ProxyScriptExport({ profile }: { profile: Profile }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>导出脚本</Button>
+      <button
+        type="button"
+        aria-label="导出脚本"
+        title="导出脚本"
+        onClick={() => setOpen(true)}
+        className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-body"
+      >
+        <FileCode2 size={15} />
+      </button>
       {open && createPortal(
         <ExportDialog profile={profile} close={() => setOpen(false)} />,
         document.body,
@@ -71,7 +79,7 @@ function ExportDialog({ profile, close }: { profile: Profile; close: () => void 
       <Card className="flex max-h-[88dvh] w-full max-w-lg flex-col gap-3 p-4">
         <div className="flex items-center gap-2">
           <FileCode2 size={17} className="text-brand" />
-          <h2 className="flex-1 text-[15px] font-medium text-body">导出代理扩展脚本</h2>
+          <h2 className="flex-1 text-[15px] font-medium text-body">导出代理脚本</h2>
           <Button size="sm" variant="ghost" aria-label="关闭" onClick={close} disabled={pending}><X size={16} /></Button>
         </div>
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto text-[12.5px] leading-relaxed text-muted">
@@ -86,11 +94,10 @@ function ExportDialog({ profile, close }: { profile: Profile; close: () => void 
             Magic DNS（*.et.net）<Switch checked={magicDns} onChange={setMagicDns} />
           </div>
           <ol className="list-decimal space-y-1.5 pl-5">
-            <li>代理软件需支持 main(config) 扩展脚本和 EasyTier 出站。将脚本应用到当前配置，使用规则模式。</li>
-            <li>确保 VPN 未绕过目标网段。若启用了「绕过私有路由地址」，请为目标网段添加例外，或关闭绕过并重启 VPN。关闭后其他局域网流量也将由规则处理。</li>
-            <li>从手机访问另一节点的虚拟 IP 和服务端口来触发组网，不要只用 Ping 测试。</li>
-          </ol>
-          <div className="text-warn">脚本含网络密钥和入口地址，仅限本地使用。不会导出本机发布的子网或默认出口。</div>
+            <li>代理软件需支持 EasyTier 出站。</li>
+            <li>需要关闭「绕过私有路由地址」或为虚拟网段添加例外。</li>
+            <li>需要访问组网才会建立起组网</li>
+          </ol>          
           {script && <button type="button" className="text-left text-brand" onClick={() => setPreview(!preview)}>
             {preview ? "隐藏脚本" : "预览脚本（显示密钥）"}
           </button>}
