@@ -225,12 +225,12 @@ pub(crate) fn peer_table(
     let visible: Vec<&PeerInfo> = view
         .peers
         .iter()
-        .filter(|peer| !hidden_set.contains(peer_hide_key(peer).as_str()))
+        .filter(|peer| !hidden_set.contains(peer_addr_key(peer).as_str()))
         .collect();
     let hidden_list: Vec<&PeerInfo> = view
         .peers
         .iter()
-        .filter(|peer| hidden_set.contains(peer_hide_key(peer).as_str()))
+        .filter(|peer| hidden_set.contains(peer_addr_key(peer).as_str()))
         .collect();
 
     let order_index: HashMap<&str, usize> = view
@@ -513,6 +513,7 @@ pub(crate) fn peer_table(
             ui.grid(240.0).w_fill().p(12).gap(8).children(|ui| {
                 for peer in &sorted {
                     let key = peer_addr_key(peer);
+                    let hovered_prev = ui.local(("peer-hover", key.as_str()), || false);
                     let local = is_local_peer(peer);
                     let dragged = ui
                         .drag_payload::<PeerDrag>()
@@ -575,12 +576,13 @@ pub(crate) fn peer_table(
                                 if local {
                                     widgets::badge(ui, "本机", BadgeTone::Brand);
                                 }
-                                if widgets::button(ui, "隐藏此节点", ButtonKind::Ghost)
-                                    .icon(IconName::EyeOff)
-                                    .icon_only()
-                                    .small()
-                                    .tooltip("隐藏此节点")
-                                    .clicked()
+                                if hovered_prev
+                                    && widgets::button(ui, "隐藏此节点", ButtonKind::Ghost)
+                                        .icon(IconName::EyeOff)
+                                        .icon_only()
+                                        .small()
+                                        .tooltip("隐藏此节点")
+                                        .clicked()
                                 {
                                     actions.push(PeerTableAction::Hide(key.clone()));
                                 }
@@ -660,6 +662,10 @@ pub(crate) fn peer_table(
                                     });
                             }
                         });
+                    // 记录悬浮状态，隐藏按钮只在指针停在卡片上时出现
+                    ui.local_mut(("peer-hover", key.as_str()), || false, |value| {
+                        *value = response.hovered();
+                    });
                     // 拖拽排序：整张卡片（除按钮外）都可拖动，卡片间可放置
                     let drag_payload_key = key.clone();
                     let _dragging_this =
