@@ -137,8 +137,9 @@ impl HppetApp {
     }
 
     pub(crate) fn poll_peers_if_due(&mut self) {
-        // 窗口隐藏到托盘后不再轮询，回到前台时下一次调用会立即补上
+        // 窗口隐藏到托盘后不再轮询，回到前台时立刻补一次
         if self.window_hidden {
+            self.last_peers_poll = None;
             return;
         }
         // 组网页在前台时轮询：本程序的内核或外部内核都读节点列表
