@@ -3,7 +3,8 @@
 //! UI 线程只读取缓存的状态；真正的 Binder 调用发生在后台刷新线程或 tokio 的
 //! blocking 线程里，避免主线程被跨进程调用卡住。
 
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -14,6 +15,36 @@ use jni::{JNIEnv, JavaVM};
 use serde_json::Value;
 
 const BRIDGE_CLASS_NAME: &str = "com.ylk.hppet.HppetBridge";
+
+/// 应用是否在前台：Activity 的 onResume/onPause 会更新它，后台时状态线程挂起。
+static FOREGROUND: Mutex<bool> = Mutex::new(true);
+static FOREGROUND_CV: Condvar = Condvar::new();
+/// 只有组网/节点页需要节点列表，其他页面不查。
+static NEED_INFO: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn is_foreground() -> bool {
+    FOREGROUND.lock().map(|guard| *guard).unwrap_or(true)
+}
+
+pub(crate) fn set_need_info(need: bool) {
+    NEED_INFO.store(need, Ordering::Relaxed);
+}
+
+/// `HppetBridge.nativeSetForeground`：Activity 前后台切换时由 Kotlin 调用。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ylk_hppet_HppetBridge_nativeSetForeground(
+    _env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    value: jni::sys::jboolean,
+) {
+    let foreground = value != 0;
+    if let Ok(mut guard) = FOREGROUND.lock() {
+        *guard = foreground;
+    }
+    if foreground {
+        FOREGROUND_CV.notify_all();
+    }
+}
 
 pub struct AndroidVpn {
     status: Arc<Mutex<VpnStatus>>,
@@ -28,6 +59,18 @@ impl AndroidVpn {
             let status = status.clone();
             let info = info.clone();
             std::thread::spawn(move || loop {
+                // 后台时挂起：不查状态、不唤醒 CPU，回到前台会立即补一次
+                let mut guard = match FOREGROUND.lock() {
+                    Ok(guard) => guard,
+                    Err(_) => return,
+                };
+                while !*guard {
+                    guard = match FOREGROUND_CV.wait(guard) {
+                        Ok(guard) => guard,
+                        Err(_) => return,
+                    };
+                }
+                drop(guard);
                 if let Ok(raw) = call_no_args("status") {
                     if let Ok(parsed) = serde_json::from_str::<VpnStatus>(&raw) {
                         if let Ok(mut guard) = status.lock() {
@@ -35,9 +78,11 @@ impl AndroidVpn {
                         }
                     }
                 }
-                if let Ok(raw) = call_no_args("info") {
-                    if let Ok(mut guard) = info.lock() {
-                        *guard = raw;
+                if NEED_INFO.load(Ordering::Relaxed) {
+                    if let Ok(raw) = call_no_args("info") {
+                        if let Ok(mut guard) = info.lock() {
+                            *guard = raw;
+                        }
                     }
                 }
                 std::thread::sleep(Duration::from_secs(2));

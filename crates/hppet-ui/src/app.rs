@@ -501,6 +501,10 @@ impl HppetApp {
     }
 
     fn poll_status_if_due(&mut self) {
+        #[cfg(target_os = "android")]
+        if !crate::platform::android::is_foreground() {
+            return;
+        }
         if self.window_hidden
             || !self.ready
             || self.last_status_poll.elapsed() < Duration::from_secs(2)
@@ -692,6 +696,8 @@ impl App for HppetApp {
             ui.hide_window();
             self.window_hidden = true;
         }
+        #[cfg(target_os = "android")]
+        crate::platform::android::set_need_info(matches!(self.tab, Tab::Overview | Tab::Nodes));
         if !self.window_sized {
             self.window_sized = true;
             if let Some(monitor) = ui.window_monitor() {
@@ -714,7 +720,13 @@ impl App for HppetApp {
             Tab::Overview => self.settings.peer_refresh_ms.clamp(500, 10_000),
             _ => 5_000,
         };
-        ui.request_repaint_after(Duration::from_millis(repaint_ms));
+        #[cfg(target_os = "android")]
+        let background = !crate::platform::android::is_foreground();
+        #[cfg(not(target_os = "android"))]
+        let background = self.window_hidden;
+        if !background {
+            ui.request_repaint_after(Duration::from_millis(repaint_ms));
+        }
         self.poll_status_if_due();
         // 节点列表轮询放在每帧的 ui() 中：定时重绘只触发 ui()，不会触发 update()。
         self.poll_peers_if_due();

@@ -10,6 +10,13 @@ import android.content.Intent
 object HppetBridge {
     @Volatile private var controller: VpnController? = null
 
+    /**
+     * 前后台切换通知 Rust：后台时状态线程挂起，不查状态也不查节点。
+     * 由 `dev.cpui.CpuiActivity` 的 onResume / onPause 调用。
+     */
+    @JvmStatic
+    external fun nativeSetForeground(foreground: Boolean)
+
     @JvmStatic
     fun init(activity: Activity) {
         if (controller == null) {

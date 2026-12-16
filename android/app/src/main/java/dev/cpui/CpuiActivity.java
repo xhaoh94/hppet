@@ -52,6 +52,18 @@ public class CpuiActivity extends NativeActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        HppetBridge.nativeSetForeground(true);
+    }
+
+    @Override
+    protected void onPause() {
+        HppetBridge.nativeSetForeground(false);
+        super.onPause();
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         HppetBridge.onActivityResult(requestCode, resultCode, data);

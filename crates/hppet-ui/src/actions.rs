@@ -137,6 +137,11 @@ impl HppetApp {
     }
 
     pub(crate) fn poll_peers_if_due(&mut self) {
+        #[cfg(target_os = "android")]
+        if !crate::platform::android::is_foreground() {
+            self.last_peers_poll = None;
+            return;
+        }
         // 窗口隐藏到托盘后不再轮询，回到前台时立刻补一次
         if self.window_hidden {
             self.last_peers_poll = None;
@@ -179,6 +184,7 @@ impl HppetApp {
             return;
         }
         // 本程序自己启动的内核（可能还在启动或退出中）不算外部内核
+        #[cfg(not(target_os = "android"))]
         if let Ok(engine) = self.core.engine.lock() {
             if engine.child.is_some() {
                 self.external = None;
