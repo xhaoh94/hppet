@@ -460,7 +460,7 @@ pub(crate) fn peer_table(
             // 高度跟随卡片数量，滚动交给页面本身
             ui.column().w_fill().children(|ui| {
             ui.grid(240.0).w_fill().p(12).gap(8).children(|ui| {
-                let mut drag_start: Option<(String, f32, f32, f32, f32)> = None;
+                let mut pending_start: Option<(String, f32, f32, f32, f32, f32, f32)> = None;
                 let mut rects: Vec<(String, cpui::Rect)> = Vec::new();
                 // 拖动中按预览顺序渲染：被拖卡片让位，其余卡片顶上
                 let render_order: Vec<String> = if drag_state.key.is_empty() {
@@ -520,30 +520,41 @@ pub(crate) fn peer_table(
                     ui.local_mut(("peer-hover", key.as_str()), || false, |value| {
                         *value = response.hovered();
                     });
-                    // 拖拽排序：按住卡片拖动，松手后按落点排序
-                    ui.grab(&response);
+                    // 拖拽排序：按住卡片移动后才算拖动，点击仍交给卡片里的按钮
                     let rect = response.rect();
-                    let pressed_here = response.pressed()
-                        || (ui.input().pressed
-                            && !hide_hovered
-                            && ui
-                                .pointer()
-                                .is_some_and(|(px, py)| rect.contains(px, py)));
-                    if pressed_here && drag_state.key.is_empty() {
-                        if let Some((pointer_x, pointer_y)) = ui.pointer() {
-                            drag_start = Some((
-                                key.clone(),
-                                pointer_x - rect.x,
-                                pointer_y - rect.y,
-                                rect.w,
-                                rect.h,
-                            ));
-                        }
+                    if ui.input().pressed
+                        && !hide_hovered
+                        && drag_state.key.is_empty()
+                        && ui.pointer().is_some_and(|(px, py)| rect.contains(px, py))
+                        && let Some((pointer_x, pointer_y)) = ui.pointer()
+                    {
+                        pending_start = Some((
+                            key.clone(),
+                            pointer_x - rect.x,
+                            pointer_y - rect.y,
+                            rect.w,
+                            rect.h,
+                            pointer_x,
+                            pointer_y,
+                        ));
                     }
                     rects.push((key.clone(), rect));
                 }
-                if let Some((key, offset_x, offset_y, w, h)) = drag_start.take() {
-                    if drag_state.key.is_empty() {
+                let mut pending = ui.local(
+                    ("peer-drag-pending", ""),
+                    || None::<(String, f32, f32, f32, f32, f32, f32)>,
+                );
+                if let Some(start) = pending_start {
+                    pending = Some(start);
+                }
+                if let Some((key, offset_x, offset_y, w, h, start_x, start_y)) = pending.clone()
+                {
+                    if !ui.input().down {
+                        pending = None;
+                    } else if ui
+                        .pointer()
+                        .is_some_and(|(px, py)| (px - start_x).hypot(py - start_y) > 4.0)
+                    {
                         drag_state = PeerCardDrag {
                             key,
                             offset_x,
@@ -553,37 +564,34 @@ pub(crate) fn peer_table(
                             order: sorted_keys.clone(),
                             rects: rects.clone(),
                         };
+                        pending = None;
                     }
                 }
-                // 拖动中：按指针落点实时预览顺序，目标位置的卡片让位
+                ui.local_mut(
+                    ("peer-drag-pending", ""),
+                    || None::<(String, f32, f32, f32, f32, f32, f32)>,
+                    |slot| *slot = pending,
+                );
+                // 拖动中：拖到哪个卡片上，就和它换位置
                 if !drag_state.key.is_empty() {
-                    if let Some((pointer_x, pointer_y)) = ui.pointer() {
-                        let mut order: Vec<String> = sorted_keys.clone();
-                        order.retain(|item| *item != drag_state.key);
-                        let mut insert_at = order.len();
-                        for (key, rect) in &drag_state.rects {
-                            if *key == drag_state.key {
-                                continue;
-                            }
-                            // 行优先：先看指针所在的那一行，再按列判断左右
-                            let same_row = pointer_y >= rect.y && pointer_y < rect.y + rect.h;
-                            if same_row {
-                                if pointer_x < rect.x + rect.w / 2.0 {
-                                    if let Some(pos) = order.iter().position(|item| item == key) {
-                                        insert_at = pos;
-                                    }
-                                    break;
-                                }
-                            } else if pointer_y < rect.y {
-                                if let Some(pos) = order.iter().position(|item| item == key) {
-                                    insert_at = pos;
-                                }
-                                break;
-                            }
+                    let mut order = sorted_keys.clone();
+                    if let Some((pointer_x, pointer_y)) = ui.pointer()
+                        && let Some(target) = drag_state
+                            .rects
+                            .iter()
+                            .find(|(key, rect)| {
+                                *key != drag_state.key && rect.contains(pointer_x, pointer_y)
+                            })
+                            .map(|(key, _)| key.clone())
+                    {
+                        if let (Some(from), Some(to)) = (
+                            order.iter().position(|item| *item == drag_state.key),
+                            order.iter().position(|item| *item == target),
+                        ) {
+                            order.swap(from, to);
                         }
-                        order.insert(insert_at.min(order.len()), drag_state.key.clone());
-                        drag_state.order = order;
                     }
+                    drag_state.order = order;
                 }
                 // 松手：按预览顺序保存
                 if !ui.input().down && !drag_state.key.is_empty() {
