@@ -156,9 +156,7 @@ impl HppetApp {
             return;
         }
         let now = Instant::now();
-        let fast_poll = self
-            .fast_poll_until
-            .is_some_and(|until| now < until && self.status.running);
+        let fast_poll = self.busy || self.fast_poll_until.is_some_and(|until| now < until);
         let refresh_ms = if fast_poll {
             self.settings.peer_refresh_ms.min(1_000)
         } else {

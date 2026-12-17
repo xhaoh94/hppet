@@ -550,6 +550,7 @@ impl HppetApp {
                     self.peers_at = None;
                     self.peers_error = None;
                     self.apply_status(status);
+                    self.sink.wake();
                     self.notify(
                         if cancelling_recovery {
                             "已取消恢复"
@@ -579,6 +580,7 @@ impl HppetApp {
             return;
         }
         self.busy = true;
+        self.sink.wake();
         let core = self.core.clone();
         let tx = self.tx.clone();
         let sink = self.sink.clone();
@@ -747,9 +749,10 @@ impl App for HppetApp {
         }
         // 组网页按设置里的刷新间隔轮询，其余页面低频兜底；
         // 降低整帧重绘的频率，缓解软件渲染环境里的可见刷新。
-        let fast_poll = self
-            .fast_poll_until
-            .is_some_and(|until| Instant::now() < until && self.status.running);
+        let fast_poll = self.busy
+            || self
+                .fast_poll_until
+                .is_some_and(|until| Instant::now() < until);
         let repaint_ms = match self.tab {
             Tab::Overview => {
                 let base = self.settings.peer_refresh_ms.clamp(500, 10_000);

@@ -264,7 +264,10 @@ pub(crate) fn peer_table(
                 ui.row().gap(6).items_center().min_w(0).children(|ui| {
                     let t = ui.theme();
                     ui.icon(IconName::Users).size(14.0).text_color(dim);
-                    ui.text("已组网节点").text_size(13.0).text_color(dim);
+                    ui.text("已组网节点")
+                        .text_size(13.0)
+                        .text_color(dim)
+                        .truncate();
                     ui.container(
                         Style::row()
                             .px(6)
@@ -299,7 +302,7 @@ pub(crate) fn peer_table(
                                 ui.icon(IconName::EyeOff)
                                     .size(11.0)
                                     .text_color(t.muted_foreground);
-                                ui.text(format_args!("隐藏 {}", hidden_list.len()))
+                                ui.text(hidden_list.len())
                                     .text_size(11.5)
                                     .text_color(t.muted_foreground);
                             });

@@ -69,7 +69,7 @@ impl HppetApp {
                         Some(item) if !item.name.is_empty() => item.name.clone(),
                         _ => "已连接到虚拟网络".to_string(),
                     },
-                    None if starting => "正在连接虚拟网络".to_string(),
+                    None if starting => "连接中".to_string(),
                     None => "未连接".to_string(),
                 };
                 if narrow {
@@ -141,8 +141,6 @@ impl HppetApp {
                                     .text_color(t.foreground);
                                 if running {
                                     widgets::badge(ui, "已连接", BadgeTone::Ok);
-                                } else if starting {
-                                    widgets::badge(ui, "连接中", BadgeTone::Brand);
                                 } else if external_active {
                                     widgets::badge(ui, "非本程序启动", BadgeTone::Warn);
                                 } else if vpn_recovery.is_some() {
@@ -298,8 +296,6 @@ impl HppetApp {
                                     .text_color(t.foreground);
                                 if running {
                                     widgets::badge(ui, "已连接", BadgeTone::Ok);
-                                } else if starting {
-                                    widgets::badge(ui, "连接中", BadgeTone::Brand);
                                 } else if external_active {
                                     let text = external.map_or_else(
                                         || "非本程序启动".to_string(),
