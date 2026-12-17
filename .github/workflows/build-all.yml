@@ -337,12 +337,16 @@ jobs:
           HPPET_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           HPPET_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           HPPET_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease -Phppet.abis=arm64-v8a,x86_64 --no-daemon
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease -Phppet.abis=arm64-v8a,x86_64 --no-daemon
 
       - name: Build test APK
         if: ${{ !inputs.signed }}
         working-directory: android
-        run: ./gradlew :app:assembleRelease -Phppet.abis=arm64-v8a,x86_64 --no-daemon
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease -Phppet.abis=arm64-v8a,x86_64 --no-daemon
 
       - name: Stage APK
         run: |
