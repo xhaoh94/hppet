@@ -386,37 +386,6 @@ pub(crate) fn peer_table(
                 });
 
                 ui.row().gap(4).items_center().children(|ui| {
-                    let log_lines = view.logs.len();
-                    let count = if log_lines > 99 {
-                        "99+".to_string()
-                    } else {
-                        log_lines.to_string()
-                    };
-                    let (_, log_btn) = {
-                        let t = ui.theme();
-                        let bg = t.muted.alpha(0.9);
-                        let hover = t.border.alpha(0.6);
-                        ui.container(
-                            Style::row()
-                                .w(22)
-                                .h(22)
-                                .rounded(11)
-                                .items_center()
-                                .justify_center()
-                                .bg(bg),
-                        )
-                        .hover(move |style| style.bg(hover))
-                        .children_with_response(|ui| {
-                            let t = ui.theme();
-                            ui.text(count)
-                                .mono()
-                                .text_size(10.0)
-                                .text_color(t.muted_foreground);
-                        })
-                    };
-                    if log_btn.clicked() {
-                        ui.open_dialog("run-logs");
-                    }
                     let mut current_ms = view.refresh_ms;
                     if ui
                         .select(&mut current_ms, &REFRESH_OPTIONS)
@@ -676,9 +645,47 @@ pub(crate) fn peer_table(
             }
         }
 
-        // 更新时间：没有数据时也占一行，免得刷新时卡片高度随之跳动
+        // 底部：日志入口 + 更新时间；没有数据时也占一行，免得刷新时卡片高度随之跳动
         widgets::divider(ui);
-        ui.row().w_fill().px(16).py(6).justify_end().children(|ui| {
+        ui.row()
+            .w_fill()
+            .px(16)
+            .py(6)
+            .gap(8)
+            .items_center()
+            .children(|ui| {
+            let log_lines = view.logs.len();
+            let count = if log_lines > 99 {
+                "99+".to_string()
+            } else {
+                log_lines.to_string()
+            };
+            let (_, log_btn) = {
+                let t = ui.theme();
+                let bg = t.muted.alpha(0.9);
+                let hover = t.border.alpha(0.6);
+                ui.container(
+                    Style::row()
+                        .w(22)
+                        .h(22)
+                        .rounded(11)
+                        .items_center()
+                        .justify_center()
+                        .bg(bg),
+                )
+                .hover(move |style| style.bg(hover))
+                .children_with_response(|ui| {
+                    let t = ui.theme();
+                    ui.text(count)
+                        .mono()
+                        .text_size(10.0)
+                        .text_color(t.muted_foreground);
+                })
+            };
+            if log_btn.clicked() {
+                ui.open_dialog("run-logs");
+            }
+            ui.spacer();
             let t = ui.theme();
             let text = match view.updated_at {
                 Some(updated_at) => format!("更新于 {}", format_time_hms(updated_at)),
