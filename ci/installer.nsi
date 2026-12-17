@@ -28,7 +28,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "hppet 安装程序"
 VIAddVersionKey "LegalCopyright" "ylk"
 
-!define MUI_ICON "..\src-tauri\icons\icon.ico"
+!define MUI_ICON "..\assets\icon.ico"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -61,10 +61,15 @@ Function .onInit
     StrCpy $ShouldRun 1
   ${EndIf}
 
-  ; 已有安装目录（旧 Tauri 版也会写 InstallLocation）优先复用。
+  ; 已有安装目录优先复用，但旧版可能写入缺少盘符冒号的相对路径，
+  ; 必须确认目录里真的有程序，否则回落到默认安装目录。
   ReadRegStr $0 HKCU "${UNINST_KEY}" "InstallLocation"
   ${If} $0 != ""
-    StrCpy $INSTDIR $0
+    ${If} ${FileExists} "$0\${APP_EXE}"
+      StrCpy $INSTDIR $0
+    ${ElseIf} ${FileExists} "$0\${LEGACY_EXE}"
+      StrCpy $INSTDIR $0
+    ${EndIf}
   ${EndIf}
 
   ${If} $IsUpdate == 1

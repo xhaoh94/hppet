@@ -1,8 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/hppet-core", "crates/hppet-ui", "crates/hppet-desktop", "crates/hppet-android", "src-tauri"]
-# cpui 0.3 可行性 spike 独立构建，不进入主 workspace
-exclude = ["spikes/cpui-probe"]
+members = ["crates/hppet-core", "crates/hppet-ui", "crates/hppet-desktop", "crates/hppet-android"]
 
 [profile.release]
 codegen-units = 1

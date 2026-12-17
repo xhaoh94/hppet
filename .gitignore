@@ -1,16 +1,6 @@
 # Logs
 logs
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
-
-node_modules
-dist
-dist-ssr
-*.local
 
 # Editor directories and files
 .vscode/*
@@ -25,7 +15,6 @@ dist-ssr
 
 # Rust build artifacts (workspace root)
 /target
-/spikes/cpui-probe/target
 
 # Build and release artifacts
 releases/
@@ -45,4 +34,4 @@ local.properties
 .env.*
 
 # Kotlin daemon session files
-src-tauri/gen/android/.kotlin/
+android/.kotlin/

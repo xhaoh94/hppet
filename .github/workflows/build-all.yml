@@ -179,8 +179,8 @@ jobs:
           rm -rf "$APP_DIR"
           mkdir -p "$APP_DIR/usr/bin" "$APP_DIR/usr/share/icons/hicolor/256x256/apps"
           cp target/release/hppet-desktop "$APP_DIR/usr/bin/hppet-desktop"
-          cp src-tauri/icons/icon.png "$APP_DIR/hppet.png"
-          cp src-tauri/icons/icon.png "$APP_DIR/usr/share/icons/hicolor/256x256/apps/hppet.png"
+          cp assets/icon.png "$APP_DIR/hppet.png"
+          cp assets/icon.png "$APP_DIR/usr/share/icons/hicolor/256x256/apps/hppet.png"
           cat > "$APP_DIR/hppet.desktop" <<'EOF'
           [Desktop Entry]
           Type=Application
