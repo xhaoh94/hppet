@@ -9,6 +9,19 @@ fn app_options(app: &HppetApp) -> Options {
     app.shared_options()
 }
 
+/// `HppetBridge.nativeSetForeground`：Activity 前后台切换时由 Kotlin 调用。
+///
+/// 必须定义在 cdylib 根：放在依赖库里的 `no_mangle` 符号在 release（LTO）链接时
+/// 会因为没有 Rust 侧引用而被丢弃，运行时就会抛 UnsatisfiedLinkError。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ylk_hppet_HppetBridge_nativeSetForeground(
+    _env: *mut core::ffi::c_void,
+    _class: *mut core::ffi::c_void,
+    value: u8,
+) {
+    hppet_ui::platform::android::set_foreground(value != 0);
+}
+
 #[unsafe(no_mangle)]
 fn android_main(android: AndroidApp) {
     let data_dir = match android.internal_data_path() {

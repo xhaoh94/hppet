@@ -30,14 +30,9 @@ pub(crate) fn set_need_info(need: bool) {
     NEED_INFO.store(need, Ordering::Relaxed);
 }
 
-/// `HppetBridge.nativeSetForeground`：Activity 前后台切换时由 Kotlin 调用。
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_ylk_hppet_HppetBridge_nativeSetForeground(
-    _env: JNIEnv<'_>,
-    _class: JClass<'_>,
-    value: jni::sys::jboolean,
-) {
-    let foreground = value != 0;
+/// Activity 前后台切换（`HppetBridge.nativeSetForeground` 的 JNI 入口在
+/// `hppet-android` 的 cdylib 根，避免被链接器当作未使用代码丢弃）。
+pub fn set_foreground(foreground: bool) {
     if let Ok(mut guard) = FOREGROUND.lock() {
         *guard = foreground;
     }

@@ -13,6 +13,12 @@ import java.io.File
  * 返回 JSON 字符串，失败时抛出 IllegalStateException（Rust 侧转换为 Err）。
  */
 object HppetBridge {
+    init {
+        // NativeActivity 只是用 dlopen 拿到 android_main，JVM 不会注册这个库；
+        // 这里显式加载一次，nativeSetForeground 等 JNI 方法才找得到实现。
+        System.loadLibrary("hppet_android")
+    }
+
     @Volatile private var controller: VpnController? = null
     @Volatile private var activity: Activity? = null
 
