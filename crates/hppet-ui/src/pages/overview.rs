@@ -128,7 +128,12 @@ impl HppetApp {
 
                         // 右：标题、徽章、配置信息与运行时长
                         ui.column().w_fill().min_w(0).gap(12).children(|ui| {
-                            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                            ui.row()
+                                .w_fill()
+                                .gap(8)
+                                .items_center()
+                                .justify_start()
+                                .children(|ui| {
                                 let t = ui.theme();
                                 ui.text(title)
                                     .text_size(20.0)
@@ -143,14 +148,8 @@ impl HppetApp {
                                 } else if vpn_recovery.is_some() {
                                     widgets::badge(ui, "恢复中", BadgeTone::Warn);
                                 }
-                                ui.spacer();
-                                if !running && vpn_recovery.is_none() && !external_active {
-                                    if ui.button("检测已有内核").link().small().clicked() {
-                                        detect_clicked = true;
-                                    }
-                                }
                             });
-                            // 第二行：运行时长在前，配置选择、网络名与 IP 在后
+                            // 第二行：运行时长与配置选择保持同一行
                             let mut selected =
                                 profile.map(|item| item.id.clone()).unwrap_or_default();
                             let mut options: Vec<(String, String)> = Vec::new();
@@ -167,12 +166,7 @@ impl HppetApp {
                                 };
                                 options.push((item.id.clone(), label));
                             }
-                            ui.row()
-                                .w_fill()
-                                .gap(10)
-                                .items_center()
-                                .flex_wrap()
-                                .children(|ui| {
+                            ui.row().w_fill().gap(8).items_center().children(|ui| {
                                     let t = ui.theme();
                                     let text = if running {
                                         format_duration_hms(status.started_at, now_ms())
@@ -194,7 +188,7 @@ impl HppetApp {
                                     let response = ui
                                         .select(&mut selected, &options)
                                         .small()
-                                        .w(130)
+                                        .w(96)
                                         .disabled(vpn_recovery.is_some())
                                         .response();
                                     if response.clicked() {
