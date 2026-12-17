@@ -290,35 +290,44 @@ fn profile_row_content(
             });
     });
 
-    // 行操作按钮
-    ui.row().gap(2).items_center().children(|ui| {
-        if widgets::button(ui, "删除配置", ButtonKind::Ghost)
-            .icon(IconName::Trash)
-            .icon_only()
-            .small()
-            .tooltip("删除")
-            .clicked()
-        {
-            actions.push(ProfilesAction::Delete(profile.clone()));
-        }
-        if widgets::button(ui, "导出脚本", ButtonKind::Ghost)
-            .icon(IconName::FileCode)
-            .icon_only()
-            .small()
-            .tooltip("导出脚本")
-            .clicked()
-        {
-            actions.push(ProfilesAction::ProxyExport(profile.clone()));
-        }
-        if widgets::button(ui, "编辑配置", ButtonKind::Ghost)
-            .icon(IconName::Edit)
-            .icon_only()
-            .small()
-            .tooltip("编辑")
-            .clicked()
-        {
-            actions.push(ProfilesAction::Edit(profile.clone()));
-        }
+    // 行操作按钮：浅色圆角方块
+    ui.row().gap(8).items_center().children(|ui| {
+        let t = ui.theme();
+        let (bg, border, hover) = (
+            t.surface,
+            t.border.alpha(0.6),
+            t.muted.alpha(0.8),
+        );
+        let mut action = |ui: &mut Ui<'_>, icon: IconName, action: ProfilesAction| {
+            let (_, response) = ui
+                .container(
+                    Style::row()
+                        .w(34)
+                        .h(34)
+                        .rounded(10)
+                        .border(1, border)
+                        .bg(bg)
+                        .items_center()
+                        .justify_center(),
+                )
+                .hover(move |style| style.bg(hover))
+                .children_with_response(|ui| {
+                    let t = ui.theme();
+                    ui.icon(icon)
+                        .size(16.0)
+                        .text_color(t.muted_foreground);
+                });
+            if response.clicked() {
+                actions.push(action);
+            }
+        };
+        action(ui, IconName::Trash, ProfilesAction::Delete(profile.clone()));
+        action(
+            ui,
+            IconName::Download,
+            ProfilesAction::ProxyExport(profile.clone()),
+        );
+        action(ui, IconName::Edit, ProfilesAction::Edit(profile.clone()));
     });
 }
 
