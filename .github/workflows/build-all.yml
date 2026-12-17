@@ -341,9 +341,11 @@ jobs:
           set -euo pipefail
           chmod +x ./gradlew
           mkdir -p ../release-assets
+          rm -rf app/build/rust/release
           ./gradlew :app:assembleRelease -Phppet.abis=arm64-v8a --no-daemon
           cp app/build/outputs/apk/release/app-release.apk \
             ../release-assets/hppet-android-arm64-release.apk
+          rm -rf app/build/rust/release
           ./gradlew :app:assembleRelease -Phppet.abis=x86_64 --no-daemon
           cp app/build/outputs/apk/release/app-release.apk \
             ../release-assets/hppet-android-x86_64-release.apk
@@ -355,9 +357,11 @@ jobs:
           set -euo pipefail
           chmod +x ./gradlew
           mkdir -p ../release-assets
+          rm -rf app/build/rust/release
           ./gradlew :app:assembleRelease -Phppet.abis=arm64-v8a --no-daemon
           cp app/build/outputs/apk/release/app-release.apk \
             ../release-assets/hppet-android-arm64-release.apk
+          rm -rf app/build/rust/release
           ./gradlew :app:assembleRelease -Phppet.abis=x86_64 --no-daemon
           cp app/build/outputs/apk/release/app-release.apk \
             ../release-assets/hppet-android-x86_64-release.apk
