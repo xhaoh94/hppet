@@ -324,7 +324,7 @@ fn profile_row_content(
         action(ui, IconName::Trash, ProfilesAction::Delete(profile.clone()));
         action(
             ui,
-            IconName::DownloadLine,
+            IconName::ExternalLink,
             ProfilesAction::ProxyExport(profile.clone()),
         );
         action(ui, IconName::Edit, ProfilesAction::Edit(profile.clone()));
