@@ -386,25 +386,6 @@ pub(crate) fn peer_table(
                 });
 
                 ui.row().gap(4).items_center().children(|ui| {
-                    let mut current_ms = view.refresh_ms;
-                    if ui
-                        .select(&mut current_ms, &REFRESH_OPTIONS)
-                        .small()
-                        .w(74)
-                        .changed()
-                    {
-                        actions.push(PeerTableAction::ChangeRefresh(current_ms));
-                    }
-                    if widgets::button(ui, "立即刷新", ButtonKind::Ghost)
-                        .icon(IconName::Refresh)
-                        .icon_only()
-                        .small()
-                        .loading(view.fetching)
-                        .tooltip("立即刷新")
-                        .clicked()
-                    {
-                        actions.push(PeerTableAction::Refresh);
-                    }
                     let log_lines = view.logs.len();
                     let count = if log_lines > 99 {
                         "99+".to_string()
@@ -435,6 +416,25 @@ pub(crate) fn peer_table(
                     };
                     if log_btn.clicked() {
                         ui.open_dialog("run-logs");
+                    }
+                    let mut current_ms = view.refresh_ms;
+                    if ui
+                        .select(&mut current_ms, &REFRESH_OPTIONS)
+                        .small()
+                        .w(74)
+                        .changed()
+                    {
+                        actions.push(PeerTableAction::ChangeRefresh(current_ms));
+                    }
+                    if widgets::button(ui, "立即刷新", ButtonKind::Ghost)
+                        .icon(IconName::Refresh)
+                        .icon_only()
+                        .small()
+                        .loading(view.fetching)
+                        .tooltip("立即刷新")
+                        .clicked()
+                    {
+                        actions.push(PeerTableAction::Refresh);
                     }
                 });
             });
