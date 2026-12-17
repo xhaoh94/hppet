@@ -329,7 +329,7 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000
           fi
 
-      - name: Build signed APK
+      - name: Build signed APKs
         if: ${{ inputs.signed }}
         working-directory: android
         env:
@@ -338,23 +338,34 @@ jobs:
           HPPET_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           HPPET_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew :app:assembleRelease -Phppet.abis=arm64-v8a,x86_64 --no-daemon
+          mkdir -p ../release-assets
+          ./gradlew :app:assembleRelease -Phppet.abis=arm64-v8a --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk \
+            ../release-assets/hppet-android-arm64-release.apk
+          ./gradlew :app:assembleRelease -Phppet.abis=x86_64 --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk \
+            ../release-assets/hppet-android-x86_64-release.apk
 
-      - name: Build test APK
+      - name: Build test APKs
         if: ${{ !inputs.signed }}
         working-directory: android
         run: |
+          set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew :app:assembleRelease -Phppet.abis=arm64-v8a,x86_64 --no-daemon
+          mkdir -p ../release-assets
+          ./gradlew :app:assembleRelease -Phppet.abis=arm64-v8a --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk \
+            ../release-assets/hppet-android-arm64-release.apk
+          ./gradlew :app:assembleRelease -Phppet.abis=x86_64 --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk \
+            ../release-assets/hppet-android-x86_64-release.apk
 
-      - name: Stage APK
+      - name: List APKs
         run: |
           set -euo pipefail
-          mkdir -p release-assets
-          cp android/app/build/outputs/apk/release/app-release.apk \
-            release-assets/hppet-android-universal-release.apk
-          sha256sum release-assets/hppet-android-universal-release.apk
+          sha256sum release-assets/*.apk
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4

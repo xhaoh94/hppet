@@ -65,12 +65,8 @@ fn version_parts(version: &str) -> Option<(u32, u32, u32)> {
 }
 
 fn android_asset_candidates() -> Vec<&'static str> {
-    let mut names = vec![
-        "hppet-android-universal-release.apk",
-        "hppet-android-universal.apk",
-        "Hppet-Android.apk",
-        "hppet-android-release.apk",
-    ];
+    // 优先下载当前 ABI 的专用包（体积约为通用包的一半），没有时再回退到通用包。
+    let mut names = Vec::new();
     match std::env::consts::ARCH {
         "aarch64" => names.push("hppet-android-arm64-release.apk"),
         "x86_64" => names.push("hppet-android-x86_64-release.apk"),
@@ -78,6 +74,12 @@ fn android_asset_candidates() -> Vec<&'static str> {
         "x86" => names.push("hppet-android-i686-release.apk"),
         _ => {}
     }
+    names.extend([
+        "hppet-android-universal-release.apk",
+        "hppet-android-universal.apk",
+        "Hppet-Android.apk",
+        "hppet-android-release.apk",
+    ]);
     names
 }
 
