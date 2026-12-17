@@ -59,12 +59,18 @@ impl HppetApp {
             let narrow = ui.window_size().0 < 600.0;
             widgets::card(ui).p(16).gap(0).children(|ui| {
                 let title = match vpn_recovery.as_deref() {
-                    Some("waiting") => "等待 VPN 释放",
-                    Some("restoring") => "正在恢复组网",
-                    _ if running => "已连接到虚拟网络",
-                    _ if starting => "正在连接虚拟网络",
-                    _ if external_active => "检测到外部内核",
-                    _ => "未连接",
+                    Some("waiting") => "等待 VPN 释放".to_string(),
+                    Some(_) => "正在恢复组网".to_string(),
+                    None if external_active => "检测到外部内核".to_string(),
+                    None if running => match profile {
+                        Some(item) if !item.network_name.is_empty() => {
+                            format!("网络 {}", item.network_name)
+                        }
+                        Some(item) if !item.name.is_empty() => item.name.clone(),
+                        _ => "已连接到虚拟网络".to_string(),
+                    },
+                    None if starting => "正在连接虚拟网络".to_string(),
+                    None => "未连接".to_string(),
                 };
                 if narrow {
                     // 手机：与桌面同一套布局，左开关右信息，窄屏下信息自动换行
@@ -122,7 +128,7 @@ impl HppetApp {
 
                         // 右：标题、徽章、配置信息与运行时长
                         ui.column().w_fill().min_w(0).gap(12).children(|ui| {
-                            ui.row().w_fill().gap(8).items_center().flex_wrap().children(|ui| {
+                            ui.row().w_fill().gap(8).items_center().children(|ui| {
                                 let t = ui.theme();
                                 ui.text(title)
                                     .text_size(20.0)
@@ -226,48 +232,11 @@ impl HppetApp {
                                             }
                                         }
                                     }
-                                    if let Some(item) = profile {
-                                        if !item.network_name.is_empty() {
-                                            ui.container(
-                                                Style::row().w(1).h(12).bg(t.border),
-                                            );
-                                            ui.text(format_args!(
-                                                "网络 {}",
-                                                item.network_name
-                                            ))
-                                            .text_size(13.0)
-                                            .text_color(t.muted_foreground);
-                                        }
-                                        let ip = if item.use_dhcp {
-                                            "DHCP 自动分配".to_string()
-                                        } else if item.ipv4.is_empty() {
-                                            "未设置 IP".to_string()
-                                        } else {
-                                            item.ipv4.clone()
-                                        };
-                                        ui.text(ip)
-                                            .text_size(13.0)
-                                            .text_color(t.muted_foreground);
-                                    }
                                 });
                         });
                     });
                 } else {
                     // 桌面：左侧大开关与运行状态，右侧标题、指标与配置选择
-                    let title = match vpn_recovery.as_deref() {
-                        Some("waiting") => "等待 VPN 释放".to_string(),
-                        Some(_) => "正在恢复组网".to_string(),
-                        None if external_active => "检测到外部内核".to_string(),
-                        None if running => match profile {
-                            Some(item) if !item.network_name.is_empty() => {
-                                format!("网络 {}", item.network_name)
-                            }
-                            Some(item) if !item.name.is_empty() => item.name.clone(),
-                            _ => "已连接到虚拟网络".to_string(),
-                        },
-                        None if starting => "正在连接虚拟网络".to_string(),
-                        None => "当前未连接".to_string(),
-                    };
                     let white = Color::hex(0xffffff);
 
                     ui.row().w_fill().gap(20).items_center().children(|ui| {
