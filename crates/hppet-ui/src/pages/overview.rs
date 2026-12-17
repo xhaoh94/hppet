@@ -1,6 +1,8 @@
 //! 组网总览页：连接状态卡片、关键指标、已组网节点与运行日志。
 
 
+use std::time::Instant;
+
 use cpui::{Color, IconName, Style, Ui};
 use hppet_core::models::PeerInfo;
 use serde_json::json;
@@ -39,7 +41,12 @@ impl HppetApp {
         let vpn_recovery = self.vpn_recovery().map(str::to_string);
 
         let running = status.running;
-        let starting = status.starting && !running;
+        // 刚点连接（busy）和内核启动后的几秒窗口都算连接中：
+        // 内核还没就绪时轮询会短暂报 running=false，不能闪回「未连接」。
+        let warming = self
+            .fast_poll_until
+            .is_some_and(|until| Instant::now() < until);
+        let starting = !running && (busy || status.starting || warming);
         let external_active =
             !running && vpn_recovery.is_none() && external.map(|item| item.found).unwrap_or(false);
         let target_id = status.profile_id.as_deref().or(selected_id);

@@ -546,6 +546,7 @@ impl HppetApp {
             match self.core.engine_stop() {
                 Ok(status) => {
                     self.running_false_streak = 0;
+                    self.fast_poll_until = None;
                     self.peers.clear();
                     self.peers_at = None;
                     self.peers_error = None;
@@ -619,6 +620,7 @@ impl HppetApp {
                             self.notify("内核已启动", ToastTone::Ok);
                         }
                         Err(error) => {
+                            self.fast_poll_until = None;
                             self.notify(error, ToastTone::Err);
                             self.refresh_status_now();
                         }
