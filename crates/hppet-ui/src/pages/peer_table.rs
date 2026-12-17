@@ -878,7 +878,11 @@ fn peer_card_content(
                     .rounded(5)
                     .items_center()
                     .justify_center()
-                    .opacity(if hovered_prev { 1.0 } else { 0.0 }),
+                    .opacity(if hovered_prev || cfg!(target_os = "android") {
+                        1.0
+                    } else {
+                        0.0
+                    }),
             )
             .hover(move |style| style.bg(hide_hover));
         let (_, hide_btn) = hide_button.children_with_response(|ui| {
@@ -887,7 +891,7 @@ fn peer_card_content(
                 .size(11.0)
                 .text_color(t.muted_foreground.alpha(0.65));
         });
-        if hovered_prev && hide_btn.clicked() {
+        if (hovered_prev || cfg!(target_os = "android")) && hide_btn.clicked() {
             actions.push(PeerTableAction::Hide(key.to_string()));
         }
         hide_hovered = hide_btn.hovered();
