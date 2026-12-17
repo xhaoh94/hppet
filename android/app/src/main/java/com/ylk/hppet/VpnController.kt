@@ -429,6 +429,12 @@ class VpnController(private val activity: Activity) {
     fun restart(): String = runInWorker {
         if (checkRunning) bridge.current()?.stop()
         ui.postDelayed({
+            // 先拉起新实例，再退出旧进程，避免用户看到应用被关闭。
+            val intent = activity.packageManager.getLaunchIntentForPackage(activity.packageName)
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                runCatching { activity.startActivity(intent) }
+            }
             runCatching { activity.finishAffinity() }
             Process.killProcess(Process.myPid())
         }, 350)

@@ -776,6 +776,14 @@ impl HppetApp {
                     self.settings = settings;
                     self.android_kernels_loading = false;
                     self.load_android_kernels();
+                    #[cfg(target_os = "android")]
+                    {
+                        // 内核跑在独立的服务组件进程里，已加载的 .so 不能替换；
+                        // 重启服务组件即可换用新内核，界面进程无需重启。
+                        self.restart_vpn_service();
+                        self.notify("已切换内核，服务组件已重启", ToastTone::Ok);
+                    }
+                    #[cfg(not(target_os = "android"))]
                     self.notify("已切换 Android 内核", ToastTone::Ok);
                 }
                 Err(error) => self.notify(error, ToastTone::Err),

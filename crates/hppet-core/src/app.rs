@@ -751,8 +751,16 @@ impl AppCore {
         if let Ok(mut engine) = self.engine.lock() {
             engine.stop("更新重启");
         }
-        update::restart_desktop()?;
-        Ok(())
+        #[cfg(target_os = "android")]
+        {
+            // 界面进程重启即可重新加载内核；服务组件独立存活，不受影响。
+            self.vpn.restart()
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            update::restart_desktop()?;
+            Ok(())
+        }
     }
 }
 
