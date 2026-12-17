@@ -181,13 +181,14 @@ jobs:
           cp target/release/hppet-desktop "$APP_DIR/usr/bin/hppet-desktop"
           cp assets/icon.png "$APP_DIR/hppet.png"
           cp assets/icon.png "$APP_DIR/usr/share/icons/hicolor/256x256/apps/hppet.png"
-          cat > "$APP_DIR/hppet.desktop" <<'EOF'
+          cat > "$APP_DIR/com.ylk.hppet.desktop" <<'EOF'
           [Desktop Entry]
           Type=Application
           Name=hppet
           Comment=hppet 组网客户端
           Exec=hppet-desktop
           Icon=hppet
+          StartupWMClass=com.ylk.hppet
           Categories=Network;
           Terminal=false
           EOF
