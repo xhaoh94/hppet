@@ -195,7 +195,15 @@ object HppetBridge {
     }.getOrDefault("")
 
     @JvmStatic
-    fun start(payloadJson: String): String = requireController().start(payloadJson)
+    fun start(payloadJson: String): String = try {
+        requireController().start(payloadJson)
+    } catch (t: Throwable) {
+        // 避免 JNI 只看到 JavaException，把真实原因带回 Rust 提示。
+        JSONObject()
+            .put("ok", false)
+            .put("error", t.message ?: t.toString())
+            .toString()
+    }
 
     @JvmStatic
     fun stop(): String = requireController().stop()
