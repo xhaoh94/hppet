@@ -1,6 +1,6 @@
 # hppet
 
-EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows、Linux 与 Android。
+EasyTier 组网客户端，使用 Rust + [cpui](https://crates.io/crates/cpui) 编写，支持 Windows、Linux 与 Android。
 
 仓库：https://github.com/xhaoh94/hppet
 
@@ -10,11 +10,11 @@ EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows、Linux �
 
 - 多套 EasyTier 网络配置，支持导入 / 导出
 - 社区公共节点监控与一键加入
-- 节点列表支持自定义显示列、NAT 类型中文显示，统一统计已组网节点数
+- 节点列表支持 NAT 类型中文显示，统一统计已组网节点数
 - 节点卡片、配置卡片与配置弹窗内的初始节点支持拖拽调整顺序
 - 连接状态、虚拟 IP、节点列表、运行日志；启动自动连接后会立即刷新一次状态
 - 内核版本管理（Windows / Linux / Android，稳定版 / 预览版），桌面端可自定义内核下载目录，切换目录时自动迁移已下载内核
-- Android 在线下载 / 切换 EasyTier 内核（2.6.0+）
+- Android 在线下载 / 切换 EasyTier 内核（2.6.0+），切换后自动重启服务组件，不需要退出整个应用
 - 开机自启、静默启动、启动后自动连接（Windows / Linux）
 - Android 8.0+（API 26），VpnService 组网，内核按需在线下载（稳定版 / 预览版）；自动把网络中其它节点广播的子网代理网段加入 VpnService 路由
 - Android v2.7+ 内核支持原生事件驱动的路由更新（代理网段 / DHCP 地址 / 节点变化），不做轮询兜底；旧内核仅应用启动时获取的一次路由快照（DHCP 需使用固定虚拟 IP）
@@ -35,60 +35,61 @@ EasyTier 组网客户端，基于 Tauri 2 + React 19，支持 Windows、Linux �
 
 「节点」页展示的社区公共节点信息**并非本项目自建监控**，而是读取社区 Uptime Kuma 监控站
 [info.qtet.cn/uptime](https://info.qtet.cn/uptime) 的 status-page API，相关实现在
-[`src-tauri/src/monitor.rs`](src-tauri/src/monitor.rs)：
+[`crates/hppet-core/src/monitor.rs`](crates/hppet-core/src/monitor.rs)：
 
 | 用途 | 接口 |
 | --- | --- |
 | 节点分组与监控项列表 | `GET https://info.qtet.cn/uptime/api/status-page/easytier` |
 | 在线心跳、延迟与 24h 可用率 | `GET https://info.qtet.cn/uptime/api/status-page/heartbeat/easytier` |
 
-前端通过 Tauri command `fetch_monitor_nodes`（`src/lib/api.ts` 中的 `api.nodes()`）获取加工后的数据；
-后端会过滤官网 / 文档 / web 控制台分组、`[web]` 前缀项以及地址被打码的节点，
+界面通过 `hppet-core` 的 `monitor` 模块获取加工后的数据；会过滤官网 / 文档 / web 控制台分组、`[web]` 前缀项以及地址被打码的节点，
 只保留带 `tcp://` / `udp://` 地址的可连接节点。接口可用性由该监控站决定，站点不可用时节点列表会为空。
+
+## 项目结构
+
+```text
+crates/
+  hppet-core/     业务逻辑：配置、内核、监控、更新、组网
+  hppet-ui/       cpui 界面：页面、组件、主题、平台适配
+  hppet-desktop/  桌面端入口
+  hppet-android/  Android 入口（JNI cdylib）
+android/          Android Gradle 工程
+  app/            主包 com.ylk.hppet（界面、配置、节点展示）
+  vpn-service/    服务包 com.ylk.hppet.vpn（VpnService、内核、TUN）
+  shared/         主包与服务包共用的 AIDL / 工具代码
+ci/               NSIS 安装包脚本等构建辅助
+updates/          桌面更新清单（备用端点）
+```
+
+旧版 Tauri + React 代码仍保留在 `src-tauri/` 与前端目录中供参考，0.2.0 起不再参与构建与发布。
 
 ## 开发
 
-```bash
-npm install
-npm run dev            # 仅前端
-npm run tauri dev      # Windows / Linux 桌面端
-npm run build          # 前端生产构建
-```
-
-### Linux 桌面
-
-Ubuntu / Debian 需要先安装 Tauri 依赖：
+### 桌面
 
 ```bash
-sudo apt update
-sudo apt install -y build-essential curl wget file libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config libcap2-bin
+cargo run -p hppet-desktop          # 调试运行
+cargo build --release -p hppet-desktop
 ```
 
-开发运行：
+Windows 上创建虚拟网卡需要管理员权限，窗口顶部会提示「以管理员身份重启」。
+
+Linux 编译依赖：
 
 ```bash
-npm install
-npm run tauri dev
+# Debian / Ubuntu
+sudo apt install -y build-essential pkg-config libfontconfig1-dev \
+  libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libxcursor-dev libegl1-mesa-dev
+
+# Arch Linux
+sudo pacman -S --needed base-devel pkgconf fontconfig libxkbcommon wayland libx11 libxrandr libxi libxcursor mesa
 ```
 
-Arch Linux 等价依赖：
+Linux 下下载内核会自动选择 `easytier-linux-<arch>-*.zip`，并给 `easytier-core`、`easytier-cli` 设置可执行权限。创建 TUN 需要 `CAP_NET_ADMIN`：首次连接时 hppet 会通过一次 `pkexec` 给内核设置权限，之后启动应用和连接都不再询问密码；切换内核版本时需要重新授权一次。没有权限时也可以使用配置里的「无 TUN 模式」。
 
-```bash
-sudo pacman -S --needed base-devel nodejs npm rust pkgconf webkit2gtk-4.1 libayatana-appindicator patchelf libcap
-```
+桌面端同时支持 X11 和 Wayland。开机自启使用 `~/.config/autostart/hppet.desktop`，默认静默启动，可在「设置 → 启动与常驻」关闭。
 
-构建安装包：
-
-```bash
-npx tauri build --bundles deb,appimage   # Debian / Ubuntu
-npx tauri build --bundles appimage       # Arch / 其他发行版
-```
-
-Linux 下下载内核会自动选择 `easytier-linux-<arch>-*.zip`，并给 `easytier-core`、`easytier-cli` 设置可执行权限。创建 TUN 需要 `CAP_NET_ADMIN`：首次连接时 hppet 会通过一次 `pkexec` 把内核安装到 `/usr/local/lib/hppet/engines/`，设置 `cap_net_admin+ep`，之后启动应用和连接都不再询问密码；切换内核版本时需要重新授权一次。没有权限时也可以使用配置里的「无 TUN 模式」。
-
-Linux 同时支持 X11 和 Wayland，GTK/WebKit 会自动选择当前桌面后端；开机自启使用 `~/.config/autostart/hppet.desktop`，默认静默启动，可在「设置 → 启动与常驻」关闭。托盘依赖桌面环境提供 AppIndicator，缺少托盘支持时应用窗口和组网功能仍可正常使用。
-
-## Android 构建
+### Android
 
 前置要求：
 
@@ -96,26 +97,31 @@ Linux 同时支持 X11 和 Wayland，GTK/WebKit 会自动选择当前桌面后�
 - Android SDK + NDK（本项目使用 NDK 27）
 - Rust Android targets：`aarch64-linux-android`、`x86_64-linux-android`
 - `cargo-ndk`
-- `protoc`（构建 EasyTier JNI 时需要）
-- `libclang`（构建 EasyTier JNI 时需要）
 
 构建调试 APK：
 
 ```bash
-npx tauri android build --debug --apk --target x86_64   # 模拟器
-npx tauri android build --debug --apk --target aarch64  # 真机
+cd android
+./gradlew :app:assembleDebug -Phppet.abis=x86_64    # 模拟器
+./gradlew :app:assembleDebug -Phppet.abis=arm64-v8a # 真机
+./gradlew :app:assembleDebug                        # 默认 arm64-v8a + x86_64
 ```
 
-主包构建任务会自动构建 `vpn-service` 模块并把服务包放进 `assets/vpn-service.apk`：
+签名构建通过环境变量读取 release keystore：
 
 ```bash
-cd src-tauri/gen/android
-./gradlew :vpn-service:assembleDebug
+export HPPET_ANDROID_KEYSTORE=/path/to/release.keystore
+export HPPET_ANDROID_STORE_PASSWORD=...
+export HPPET_ANDROID_KEY_ALIAS=...
+export HPPET_ANDROID_KEY_PASSWORD=...
+cd android && ./gradlew :app:assembleRelease
 ```
 
-Android 从 0.1.11 起使用双包架构：
+主包构建会自动构建 `vpn-service` 模块并把服务包放进 `assets/vpn-service.apk`。
 
-- 主包 `com.ylk.hppet`：只负责 UI、配置、节点展示和安装引导；
+Android 使用双包架构：
+
+- 主包 `com.ylk.hppet`：负责 UI、配置、节点展示和安装引导；
 - 服务包 `com.ylk.hppet.vpn`：持有 `VpnService`、EasyTier 内核、TUN、通知和路由监测，**没有桌面图标**；
 - 服务包构建产物会自动内置到主包 `assets/vpn-service.apk`，但**不会在应用启动时自动安装**；用户需要在「设置 → VPN 服务组件」里手动点安装；
 - 主包被划掉或被 Flyme 强杀时，服务包仍可继续组网；点主包「断开连接」会停止服务包；勾选「服务随应用退出」后，主包退出会通知服务包停止；
@@ -156,55 +162,51 @@ cargo ndk -t arm64-v8a -o target/android build --release
 三平台的 GitHub Actions 构建、签名、产物整理和 GitHub Release 创建流程，见
 [docs/RELEASE.md](docs/RELEASE.md)。
 
-`Build All Platforms` workflow 只手动触发并上传构建产物，**不会自动创建 Release**；
-只有维护者明确确认后，才按文档手动发布。
+```bash
+# 1. 同步四个 crate 的版本号并推送
+# 2. 手动触发（草稿发布）
+gh workflow run build-all.yml --ref main \
+  -f signed=true -f release=true -f draft=true -f version=0.2.0
+
+# 3. 核对 Release 资产后正式发布
+gh release edit app-v0.2.0 --draft=false --latest
+```
+
+`Build All Platforms` workflow 只手动触发，会把产物直接上传到 `app-v<版本>` Release，
+并由 `summary` job 生成 `latest.json` 和 `SHA256SUMS.txt`。
+
+发布资产命名：
+
+| 平台 | 资产 |
+| --- | --- |
+| Windows x64 | `hppet-windows-x64-setup.exe` + `.sig` |
+| Linux x64 | `hppet-linux-x86_64.AppImage` + `.sig` |
+| Android | `hppet-android-universal-release.apk` |
+
+Windows 安装包由 `ci/installer.nsi` 生成，安装到 `%LOCALAPPDATA%\hppet`，并兼容旧版自更新的 `/P /UPDATE /R` 参数。
 
 ## 应用更新
 
-> 正式发布流程、签名 Secrets 和产物命名见 [docs/RELEASE.md](docs/RELEASE.md)；
-> 以下仅说明客户端更新机制。
-
 应用启动时会静默检查一次更新，也可以在「设置 → 应用版本」手动检查。
+
+### 桌面
+
+桌面更新清单按顺序尝试：
+
+1. `https://github.com/xhaoh94/hppet/releases/latest/download/latest.json`
+2. `https://raw.githubusercontent.com/xhaoh94/hppet/main/updates/latest.json`
+3. `https://cdn.jsdelivr.net/gh/xhaoh94/hppet@main/updates/latest.json`
+
+清单包含当前平台的下载地址与 minisign 签名，下载后先校验签名再安装：
+Windows 运行安装包（`/P /UPDATE /R`，安装完成后自动重启），Linux 直接替换当前 AppImage。
 
 ### Android
 
 - 更新包来自 GitHub Release 中最新的 `app-v*` 正式版本
 - 优先使用 `hppet-android-universal-release.apk`；没有时按设备 ABI 回退到 `hppet-android-arm64-release.apk` / `hppet-android-x86_64-release.apk`
-- 下载由 Android `DownloadManager` 完成，切后台、锁屏或暂时离开应用都会继续下载，完成后留在通知栏
+- 下载在应用内完成并写入应用私有目录，完成后校验 Release 资产公布的 SHA-256
 - 安装时打开系统安装器，首次需要允许 hppet 安装未知应用
-- 发布新版本时必须递增应用版本，Tauri 生成的 `versionCode` 才会递增；否则 Android 会拒绝覆盖安装
-
-### 桌面
-
-桌面端使用 Tauri updater 自动更新，更新清单是仓库 main 分支的 `updates/latest.json`，配置中同时使用了 raw.githubusercontent.com 和 jsDelivr 镜像。
-
-发布桌面更新：
-
-1. 使用签名私钥构建（私钥默认在本机 `~/.tauri/hppet-updater.key`，不要提交到仓库）：
-
-   ```bash
-   export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/hppet-updater.key)"
-   export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
-   npx tauri build --bundles nsis
-   ```
-
-2. 把安装包和同名 `.sig` 上传到 GitHub Release。Windows 对应 NSIS `setup.exe`，macOS 对应 `.app.tar.gz`，Linux 对应 AppImage。
-3. 更新 `updates/latest.json`，在 `platforms` 中填入对应平台的安装包 URL 和 `.sig` 文件内容。支持的平台键包括 `windows-x86_64`、`darwin-x86_64`、`darwin-aarch64`、`linux-x86_64`。
-4. 提交并推送 `updates/latest.json` 到 main 分支，客户端即可检查到新版本。
-
-`bundle.createUpdaterArtifacts` 已开启，因此桌面发布构建必须提供签名私钥；普通开发构建不受影响。
-
-## 构建产物
-
-GitHub Releases 和本地 `releases/` 目录包含已构建的测试包：
-
-- `hppet-android-arm64-release.apk`：真机（arm64-v8a），使用 debug keystore 签名，可直接安装测试
-- `hppet-android-x86_64-release.apk`：模拟器（x86_64）
-- 发布热更新时建议额外构建 universal APK：`npx tauri android build --apk`，并把产物命名为 `hppet-android-universal-release.apk`；客户端会优先使用它。主 APK 只多内置一个不含内核的服务包，产物体积变化不大。
-
-Android JNI 内核产物在独立仓库 [hppet_kernel](https://github.com/xhaoh94/hppet_kernel) 的 `kernel-v*` Release 中，包含各 ABI 的 `libeasytier_android_jni.so`、`manifest.json` 和 `SHA256SUMS.txt`；FFI 产物在同一个仓库的 `ffi-v*` Release。
-
-正式发布使用 GitHub Actions 配置的 release keystore 签名，不再使用 debug keystore。
+- 发布新版本时必须递增应用版本，`versionCode` 才会递增；否则 Android 会拒绝覆盖安装
 
 ## 安卓端已知限制
 
@@ -214,7 +216,7 @@ Android JNI 内核产物在独立仓库 [hppet_kernel](https://github.com/xhaoh9
 - 安卓端切换内核后会自动重启服务组件并断开当前组网；重新连接即可
 - 安卓端支持 EasyTier 2.6.0 及以上版本；2.6.x 的 FFI 已在 JNI 构建时静态合并，无需额外下载 sidecar
 - 安卓端运行日志面板暂只显示 hppet 事件；EasyTier 详细日志可用 `adb logcat -s EasyTier-JNI` 查看
-- Linux 首次连接需要一次 pkexec 授权以安装 `CAP_NET_ADMIN` 内核，之后免密；托盘依赖桌面环境的 AppIndicator 支持
+- Linux 首次连接需要一次 pkexec 授权以给内核设置 `CAP_NET_ADMIN`，之后免密
 
 ## 许可证
 
