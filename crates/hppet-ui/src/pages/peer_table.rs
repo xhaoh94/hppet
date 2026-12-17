@@ -308,10 +308,9 @@ pub(crate) fn peer_table(
                             .w(240.0)
                             .align(Align::Start)
                             .children(|ui| {
-                                ui.column().w_fill().gap(0).children(|ui| {
+                                ui.column().w_fill().gap(0).px(8).children(|ui| {
                                     ui.row()
                                         .w_fill()
-                                        .px(8)
                                         .py(6)
                                         .gap(8)
                                         .items_center()
@@ -327,20 +326,15 @@ pub(crate) fn peer_table(
                                                 .text_size(11.0)
                                                 .text_color(t.muted_foreground);
                                         });
-                                    ui.row().w_fill().px(8).children(|ui| {
-                                        widgets::divider(ui);
-                                    });
+                                    widgets::divider(ui);
                                     ui.scroll()
                                         .w_fill()
                                         .max_h(240.0)
                                         .gap(0)
-                                        .scrollbar_gutter()
                                         .children(|ui| {
                                             for (index, peer) in hidden_list.iter().enumerate() {
                                                 if index > 0 {
-                                                    ui.row().w_fill().px(8).children(|ui| {
-                                                        widgets::divider(ui);
-                                                    });
+                                                    widgets::divider(ui);
                                                 }
                                                 let key = peer_addr_key(peer);
                                                 let label = if !peer.hostname.is_empty() {
@@ -354,7 +348,6 @@ pub(crate) fn peer_table(
                                                     Style::row()
                                                         .w_fill()
                                                         .gap(8)
-                                                        .px(8)
                                                         .py(4)
                                                         .items_center(),
                                                 )
