@@ -239,55 +239,72 @@ fn profile_row_content(
         } else {
             profile.network_name.clone()
         };
-        let hostname = {
-            let trimmed = profile.hostname.trim();
-            if trimmed.is_empty() {
-                "自动".to_string()
-            } else {
-                trimmed.to_string()
-            }
-        };
-        let ip_text = if profile.use_dhcp {
-            "DHCP".to_string()
+        if cfg!(target_os = "android") {
+            // 手机第二行只留网络名，其余信息在详情页看
+            ui.row()
+                .gap(6)
+                .items_center()
+                .children(|ui| {
+                    let t = ui.theme();
+                    ui.icon(IconName::Globe)
+                        .size(11.0)
+                        .text_color(t.muted_foreground.alpha(0.7));
+                    ui.text(format_args!("网络 {network}"))
+                        .text_size(11.5)
+                        .text_color(t.muted_foreground)
+                        .truncate();
+                });
         } else {
-            let trimmed = profile.ipv4.trim();
-            if trimmed.is_empty() {
-                "未设置".to_string()
+            let hostname = {
+                let trimmed = profile.hostname.trim();
+                if trimmed.is_empty() {
+                    "自动".to_string()
+                } else {
+                    trimmed.to_string()
+                }
+            };
+            let ip_text = if profile.use_dhcp {
+                "DHCP".to_string()
             } else {
-                trimmed.to_string()
-            }
-        };
-        ui.row()
-            .gap(6)
-            .items_center()
-            .children(|ui| {
-                let t = ui.theme();
-                ui.icon(IconName::Globe)
-                    .size(11.0)
-                    .text_color(t.muted_foreground.alpha(0.7));
-                ui.text(format_args!("网络 {network}"))
-                    .text_size(11.5)
-                    .text_color(t.muted_foreground)
-                    .truncate();
-                ui.text("|")
-                    .text_size(11.0)
-                    .text_color(t.muted_foreground.alpha(0.35));
-                ui.icon(IconName::Server)
-                    .size(11.0)
-                    .text_color(t.muted_foreground.alpha(0.7));
-                ui.text(&hostname)
-                    .text_size(11.5)
-                    .text_color(dim_color(&t))
-                    .truncate();
-                ui.text("|")
-                    .text_size(11.0)
-                    .text_color(t.muted_foreground.alpha(0.35));
-                ui.text(&ip_text)
-                    .mono()
-                    .text_size(11.0)
-                    .text_color(dim_color(&t))
-                    .truncate();
-            });
+                let trimmed = profile.ipv4.trim();
+                if trimmed.is_empty() {
+                    "未设置".to_string()
+                } else {
+                    trimmed.to_string()
+                }
+            };
+            ui.row()
+                .gap(6)
+                .items_center()
+                .children(|ui| {
+                    let t = ui.theme();
+                    ui.icon(IconName::Globe)
+                        .size(11.0)
+                        .text_color(t.muted_foreground.alpha(0.7));
+                    ui.text(format_args!("网络 {network}"))
+                        .text_size(11.5)
+                        .text_color(t.muted_foreground)
+                        .truncate();
+                    ui.text("|")
+                        .text_size(11.0)
+                        .text_color(t.muted_foreground.alpha(0.35));
+                    ui.icon(IconName::Server)
+                        .size(11.0)
+                        .text_color(t.muted_foreground.alpha(0.7));
+                    ui.text(&hostname)
+                        .text_size(11.5)
+                        .text_color(dim_color(&t))
+                        .truncate();
+                    ui.text("|")
+                        .text_size(11.0)
+                        .text_color(t.muted_foreground.alpha(0.35));
+                    ui.text(&ip_text)
+                        .mono()
+                        .text_size(11.0)
+                        .text_color(dim_color(&t))
+                        .truncate();
+                });
+        }
     });
 
     // 行操作按钮：浅色圆角方块

@@ -626,6 +626,17 @@ impl AppCore {
     }
 
     pub fn set_external_core(&self, result: ExternalCore) -> ExternalCore {
+        // 本程序自己的内核（路径与设置一致）不是外部内核；断开瞬间探测很容易命中它。
+        let own_path = self
+            .store
+            .lock()
+            .map(|store| store.settings.core_path.clone())
+            .unwrap_or_default();
+        let result = if result.found && !own_path.trim().is_empty() && result.core_path == own_path {
+            ExternalCore::default()
+        } else {
+            result
+        };
         if let Ok(mut slot) = self.external.lock() {
             *slot = Some(result.clone());
         }

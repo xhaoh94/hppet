@@ -161,7 +161,8 @@ class VpnController(private val activity: Activity) {
         }
         bridge.validate(bridge.installed())
         val follow = args.optBoolean("followAppExit", false)
-        val foreground = bridge.supportsForegroundConnect()
+        // 服务组件已在运行说明系统授权仍有效，直接启动，省掉一次 Activity 往返。
+        val foreground = bridge.supportsForegroundConnect() && bridge.current() == null
         val binder = if (foreground) {
             connectResult = null
             connectLatch = CountDownLatch(1)
@@ -212,7 +213,7 @@ class VpnController(private val activity: Activity) {
             put("mtu", args.optInt("mtu", 1300))
             put("title", args.optString("title", "hppet"))
             put("text", args.optString("text", "组网运行中"))
-            put("waitForIpMs", args.optLong("waitForIpMs", 10_000))
+            put("waitForIpMs", args.optLong("waitForIpMs", 3_000))
             put("autoRecover", true)
         }
 

@@ -298,7 +298,7 @@ pub fn build_start_payload(
         mtu: prepared.mtu,
         title: format!("hppet · {}", profile.name),
         text: "组网运行中".into(),
-        wait_for_ip_ms: 30_000,
+        wait_for_ip_ms: 3_000,
         kernel_path: Some(kernel_path.to_string()),
         kernel_version: (!kernel_version.trim().is_empty()).then(|| kernel_version.to_string()),
         follow_app_exit,

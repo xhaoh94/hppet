@@ -88,6 +88,11 @@ class VpnBridgeService : Service() {
             val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
             val dir = File(filesDir, "kernels/$safeVersion/$abi").apply { mkdirs() }
             val output = File(dir, "libeasytier_android_jni.so")
+            // 同版本已在，直接复用；跳过复制能让二次连接快一截。
+            if (output.exists() && output.length() > 0) {
+                runCatching { ParcelFileDescriptor.AutoCloseInputStream(fd).close() }
+                return output.absolutePath
+            }
             // 上次安装时 setReadOnly 会去掉写权限，重装同版本前先删除旧的。
             if (output.exists()) output.delete()
             ParcelFileDescriptor.AutoCloseInputStream(fd).use { input ->

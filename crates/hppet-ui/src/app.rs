@@ -547,6 +547,8 @@ impl HppetApp {
                 Ok(status) => {
                     self.running_false_streak = 0;
                     self.fast_poll_until = None;
+                    // 主动断开后旧的外部内核探测结果不再适用，别让卡片短暂显示「外部内核」
+                    self.external = None;
                     self.peers.clear();
                     self.peers_at = None;
                     self.peers_error = None;
