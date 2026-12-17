@@ -327,7 +327,9 @@ pub(crate) fn peer_table(
                                                 .text_size(11.0)
                                                 .text_color(t.muted_foreground);
                                         });
-                                    widgets::divider(ui);
+                                    ui.row().w_fill().px(8).children(|ui| {
+                                        widgets::divider(ui);
+                                    });
                                     ui.scroll()
                                         .w_fill()
                                         .max_h(240.0)
@@ -336,7 +338,9 @@ pub(crate) fn peer_table(
                                         .children(|ui| {
                                             for (index, peer) in hidden_list.iter().enumerate() {
                                                 if index > 0 {
-                                                    widgets::divider(ui);
+                                                    ui.row().w_fill().px(8).children(|ui| {
+                                                        widgets::divider(ui);
+                                                    });
                                                 }
                                                 let key = peer_addr_key(peer);
                                                 let label = if !peer.hostname.is_empty() {
