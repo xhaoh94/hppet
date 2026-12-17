@@ -202,8 +202,8 @@ class VpnController(private val activity: Activity) {
         val payload = JSONObject().apply {
             put("instanceName", args.optString("instanceName"))
             put("config", args.optString("config"))
-            put("ipv4", args.optString("ipv4"))
-            put("ipv6", args.optString("ipv6"))
+            put("ipv4", args.optNullableString("ipv4"))
+            put("ipv6", args.optNullableString("ipv6"))
             put("routes", args.optJSONArray("routes") ?: JSONArray())
             put("dns", args.optJSONArray("dns") ?: JSONArray())
             put("mtu", args.optInt("mtu", 1300))
@@ -477,6 +477,10 @@ class VpnController(private val activity: Activity) {
         output.bufferedWriter(Charsets.UTF_8).use { it.write(script) }
         return "true"
     }
+
+    /** org.json 的 optString 会把 JSON null 变成字面量 "null"，这里还原成空串。 */
+    private fun JSONObject.optNullableString(key: String): String =
+        optString(key).takeUnless { it == "null" } ?: ""
 
     private fun <T> runInWorker(block: () -> T) = worker.submit(block)
 }

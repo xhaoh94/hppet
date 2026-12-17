@@ -753,7 +753,9 @@ class EasyTierVpnService : VpnService() {
     }
 
     private fun addAddress(builder: Builder, cidr: String) {
-        val (ip, prefix) = parseCidr(cidr)
+        val value = cidr.trim()
+        if (value.isEmpty() || value.equals("null", ignoreCase = true)) return
+        val (ip, prefix) = parseCidr(value)
         builder.addAddress(ip, prefix)
     }
 
@@ -778,7 +780,9 @@ class EasyTierVpnService : VpnService() {
     }
 
     private fun addRoute(builder: Builder, cidr: String) {
-        val (ip, prefix) = parseCidr(cidr)
+        val value = cidr.trim()
+        if (value.isEmpty() || value.equals("null", ignoreCase = true)) return
+        val (ip, prefix) = parseCidr(value)
         builder.addRoute(ip, prefix)
     }
 
@@ -964,7 +968,12 @@ private data class ServiceStartArgs(
 }
 
 private fun JSONObject.optStringOrNull(key: String): String? =
-    if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
+    if (isNull(key)) {
+        null
+    } else {
+        // org.json 的 optString 会把 JSON null 转成字面量 "null"，必须过滤。
+        optString(key).trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+    }
 
 private fun JSONArray?.toList(): List<String> {
     if (this == null) return emptyList()
