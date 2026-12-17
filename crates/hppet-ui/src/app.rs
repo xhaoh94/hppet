@@ -821,6 +821,11 @@ impl App for HppetApp {
         self.sink.set_waker(app.waker());
         let mut reopening = false;
 
+        #[cfg(target_os = "android")]
+        if crate::platform::android::take_service_check() {
+            self.refresh_vpn_service();
+        }
+
         #[cfg(not(target_os = "android"))]
         if let Some(instance) = &self.instance {
             instance.wake_with(app.waker());

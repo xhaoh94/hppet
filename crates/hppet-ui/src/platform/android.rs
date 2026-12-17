@@ -21,6 +21,8 @@ static FOREGROUND: Mutex<bool> = Mutex::new(true);
 static FOREGROUND_CV: Condvar = Condvar::new();
 /// 只有组网/节点页需要节点列表，其他页面不查。
 static NEED_INFO: AtomicBool = AtomicBool::new(false);
+/// 回到前台时刷新一次 VPN 服务组件状态：安装/卸载都要经过系统界面。
+static SERVICE_CHECK: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn is_foreground() -> bool {
     FOREGROUND.lock().map(|guard| *guard).unwrap_or(true)
@@ -37,8 +39,14 @@ pub fn set_foreground(foreground: bool) {
         *guard = foreground;
     }
     if foreground {
+        SERVICE_CHECK.store(true, Ordering::Relaxed);
         FOREGROUND_CV.notify_all();
     }
+}
+
+/// 取走一次待刷新的服务组件检查请求。
+pub(crate) fn take_service_check() -> bool {
+    SERVICE_CHECK.swap(false, Ordering::Relaxed)
 }
 
 pub struct AndroidVpn {
