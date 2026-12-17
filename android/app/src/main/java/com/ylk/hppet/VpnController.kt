@@ -8,7 +8,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.os.Build
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Bundle
@@ -338,6 +340,12 @@ class VpnController(private val activity: Activity) {
         result.put("installed", info != null)
         result.put("supportsRecovery", info != null && bridge.supportsRecovery())
         result.put("version", info?.versionName.orEmpty())
+        val bundled = bundledServicePackage()
+        result.put("bundledVersion", bundled?.versionName.orEmpty())
+        result.put(
+            "updateAvailable",
+            info != null && bundled != null && packageVersionCode(bundled) > packageVersionCode(info),
+        )
         var running = false
         var error = ""
         if (info != null) {
@@ -371,7 +379,7 @@ class VpnController(private val activity: Activity) {
             error("服务组件签名与当前应用不一致，已打开卸载界面；卸载后再重新安装")
         }
 
-        val output = File(activity.cacheDir, SERVICE_ASSET)
+        val output = serviceAssetFile()
         activity.assets.open(SERVICE_ASSET).use { input ->
             output.outputStream().use { input.copyTo(it) }
         }
@@ -476,6 +484,31 @@ class VpnController(private val activity: Activity) {
             ?: error("无法打开目标文件")
         output.bufferedWriter(Charsets.UTF_8).use { it.write(script) }
         return "true"
+    }
+
+    /** 内置服务组件的包信息（assets 里的安装包）。 */
+    private fun bundledServicePackage(): PackageInfo? = runCatching {
+        val file = serviceAssetFile()
+        if (!file.exists() || file.length() == 0L) {
+            activity.assets.open(SERVICE_ASSET).use { input ->
+                file.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        activity.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+    }.getOrNull()
+
+    /** 解压后的服务组件缓存文件名带主包版本，升级后自动换新，不会读到旧缓存。 */
+    private fun serviceAssetFile(): File =
+        File(activity.cacheDir, "vpn-service-${BuildConfig.VERSION_CODE}.apk")
+
+    private fun packageVersionCode(info: PackageInfo?): Long {
+        if (info == null) return 0L
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
     }
 
     /** org.json 的 optString 会把 JSON null 变成字面量 "null"，这里还原成空串。 */

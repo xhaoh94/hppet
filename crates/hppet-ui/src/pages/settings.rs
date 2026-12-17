@@ -431,6 +431,23 @@ impl HppetApp {
                     .and_then(|value| value.as_str())
                     .unwrap_or("")
                     .to_string();
+                let update_available = vpn_service
+                    .as_ref()
+                    .and_then(|value| value.get("updateAvailable"))
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false);
+                let installed_version = vpn_service
+                    .as_ref()
+                    .and_then(|value| value.get("version"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let bundled_version = vpn_service
+                    .as_ref()
+                    .and_then(|value| value.get("bundledVersion"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 widgets::card(ui).p(16).gap(12).children(|ui| {
                     ui.row()
                         .w_fill()
@@ -453,6 +470,9 @@ impl HppetApp {
                             } else {
                                 widgets::badge(ui, "未安装", widgets::BadgeTone::Warn);
                             }
+                            if update_available {
+                                widgets::badge(ui, "可更新", widgets::BadgeTone::Warn);
+                            }
                             if running {
                                 widgets::badge(ui, "运行中", widgets::BadgeTone::Brand);
                             }
@@ -472,16 +492,27 @@ impl HppetApp {
                             .text_size(11.5)
                             .text_color(t.danger);
                     }
+                    if update_available {
+                        let detail = if installed_version.is_empty() {
+                            format!("内置服务组件 {bundled_version} 比已安装的版本新")
+                        } else {
+                            format!(
+                                "内置服务组件 {bundled_version} 比已安装的 {installed_version} 新"
+                            )
+                        };
+                        ui.text(format!("{detail}，请点「更新服务组件」重新安装"))
+                            .text_size(11.5)
+                            .text_color(t.danger);
+                    }
                     ui.row().w_fill().gap(8).flex_wrap().children(|ui| {
-                        if widgets::button(
-                            ui,
-                            if installed {
-                                "重装服务组件"
-                            } else {
-                                "安装服务组件"
-                            },
-                            ButtonKind::Primary,
-                        )
+                        let install_label = if update_available {
+                            "更新服务组件"
+                        } else if installed {
+                            "重装服务组件"
+                        } else {
+                            "安装服务组件"
+                        };
+                        if widgets::button(ui, install_label, ButtonKind::Primary)
                         .icon(IconName::Download)
                         .small()
                         .loading(vpn_service_loading)
