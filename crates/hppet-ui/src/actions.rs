@@ -535,10 +535,15 @@ impl HppetApp {
             };
             match crate::platform::android::install_apk(&path) {
                 Ok(raw) => {
-                    if raw.contains("\"ok\":true") {
+                    // 解析 JSON 而不是匹配字符串，避免格式变化（空格、字段顺序）误判。
+                    let value: serde_json::Value =
+                        serde_json::from_str(&raw).unwrap_or_default();
+                    if value.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
                         self.update_stage = UpdateStage::Downloaded;
                         self.notify("已打开系统安装器", ToastTone::Info);
-                    } else if raw.contains("\"status\":\"permission\"") {
+                    } else if value.get("status").and_then(serde_json::Value::as_str)
+                        == Some("permission")
+                    {
                         self.update_stage = UpdateStage::Permission;
                     } else {
                         self.update_stage = UpdateStage::Error;
