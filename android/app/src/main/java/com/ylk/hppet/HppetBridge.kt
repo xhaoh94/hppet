@@ -38,6 +38,9 @@ object HppetBridge {
     @JvmStatic
     external fun nativeSetForeground(foreground: Boolean)
 
+    /** 服务组件安装/卸载后通知 Rust 刷新界面。 */
+    external fun nativeServiceChanged()
+
     @JvmStatic
     fun init(activity: Activity) {
         this.activity = activity

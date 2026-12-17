@@ -29,6 +29,8 @@ impl HppetApp {
         #[cfg(target_os = "android")]
         {
             if self.vpn_service_loading {
+                // 查询进行中又收到刷新请求（例如刚卸载完服务组件）：等这次结果回来再查。
+                self.vpn_service_refresh_pending = true;
                 return;
             }
             self.vpn_service_loading = true;
@@ -742,6 +744,9 @@ impl HppetApp {
                             "error": error,
                         }));
                     }
+                }
+                if std::mem::take(&mut self.vpn_service_refresh_pending) {
+                    self.refresh_vpn_service();
                 }
             }
             UiMessage::VpnServiceAction(result) => {

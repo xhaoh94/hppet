@@ -72,6 +72,7 @@ class VpnController(private val activity: Activity) {
             if (intent.action == Intent.ACTION_PACKAGE_REMOVED) {
                 bridge.release("VPN 服务组件正在更新或已卸载")
             }
+            HppetBridge.nativeServiceChanged()
         }
     }
 

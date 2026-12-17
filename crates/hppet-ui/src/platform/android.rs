@@ -45,6 +45,11 @@ pub fn set_foreground(foreground: bool) {
 }
 
 /// 取走一次待刷新的服务组件检查请求。
+/// 服务组件安装/卸载后由 Kotlin 广播监听调用：下次 `update` 重查一次状态。
+pub fn service_changed() {
+    SERVICE_CHECK.store(true, Ordering::Relaxed);
+}
+
 pub(crate) fn take_service_check() -> bool {
     SERVICE_CHECK.swap(false, Ordering::Relaxed)
 }

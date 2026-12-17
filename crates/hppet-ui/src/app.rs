@@ -232,6 +232,8 @@ pub struct HppetApp {
     pub(crate) notified_update_version: Option<String>,
     pub(crate) vpn_service: Option<Value>,
     pub(crate) vpn_service_loading: bool,
+    /// 刷新进行中又收到刷新请求：结果回来后补查一次，避免卸载/安装后状态滞后。
+    pub(crate) vpn_service_refresh_pending: bool,
     pub(crate) android_kernels: Vec<hppet_core::kernel::AndroidKernelRelease>,
     pub(crate) android_kernels_loading: bool,
     pub(crate) android_downloading: Option<String>,
@@ -333,6 +335,7 @@ impl HppetApp {
             notified_update_version: None,
             vpn_service: None,
             vpn_service_loading: false,
+            vpn_service_refresh_pending: false,
             android_kernels: Vec::new(),
             android_kernels_loading: false,
             android_downloading: None,
