@@ -778,10 +778,12 @@ impl App for HppetApp {
         self.poll_peers_if_due();
 
         if let Some(toast) = self.toast.take() {
+            // 默认 4 秒太久了，提示统一停在 2 秒
+            let linger = Duration::from_secs(2);
             let _ = match toast.tone {
-                ToastTone::Ok => ui.toast(&toast.text).success(),
-                ToastTone::Err => ui.toast(&toast.text).danger(),
-                ToastTone::Info => ui.toast(&toast.text).primary(),
+                ToastTone::Ok => ui.toast(&toast.text).success().duration(linger),
+                ToastTone::Err => ui.toast(&toast.text).danger().duration(linger),
+                ToastTone::Info => ui.toast(&toast.text).primary().duration(linger),
             };
         }
 
