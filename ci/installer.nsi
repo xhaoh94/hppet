@@ -1,0 +1,115 @@
+﻿; hppet 桌面安装包（cpui 版）。
+; CI 用法：makensis /DVERSION=0.2.0 ci/installer.nsi
+; 自更新会用 "setup.exe /P /UPDATE /R" 覆盖安装，参数与旧 Tauri NSIS 保持一致。
+
+Unicode true
+!include "MUI2.nsh"
+!include "FileFunc.nsh"
+!include "LogicLib.nsh"
+
+!ifndef VERSION
+  !define VERSION "0.0.0"
+!endif
+
+!define APP_EXE "hppet-desktop.exe"
+!define LEGACY_EXE "hppet.exe"
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\hppet"
+
+Name "hppet"
+OutFile "hppet-${VERSION}-setup.exe"
+InstallDir "$LOCALAPPDATA\hppet"
+RequestExecutionLevel user
+SetCompressor /SOLID lzma
+
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey "ProductName" "hppet"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "FileDescription" "hppet 安装程序"
+VIAddVersionKey "LegalCopyright" "ylk"
+
+!define MUI_ICON "..\src-tauri\icons\icon.ico"
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+Var IsUpdate
+Var ShouldRun
+
+Function .onInit
+  ${GetParameters} $R0
+
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $IsUpdate 1
+  ${EndIf}
+
+  ClearErrors
+  ${GetOptions} $R0 "/P" $R1
+  ${IfNot} ${Errors}
+    StrCpy $IsUpdate 1
+  ${EndIf}
+
+  ClearErrors
+  ${GetOptions} $R0 "/R" $R1
+  ${IfNot} ${Errors}
+    StrCpy $ShouldRun 1
+  ${EndIf}
+
+  ; 已有安装目录（旧 Tauri 版也会写 InstallLocation）优先复用。
+  ReadRegStr $0 HKCU "${UNINST_KEY}" "InstallLocation"
+  ${If} $0 != ""
+    StrCpy $INSTDIR $0
+  ${EndIf}
+
+  ${If} $IsUpdate == 1
+    SetSilent silent
+    nsExec::ExecToLog 'taskkill /IM "${APP_EXE}" /F'
+    nsExec::ExecToLog 'taskkill /IM "${LEGACY_EXE}" /F'
+  ${EndIf}
+FunctionEnd
+
+Section "hppet" SecInstall
+  SetOutPath "$INSTDIR"
+  File "..\target\release\${APP_EXE}"
+
+  ; 旧版快捷方式指向 hppet.exe，保留同名副本让旧快捷方式也能启动新版。
+  CopyFiles /SILENT "$INSTDIR\${APP_EXE}" "$INSTDIR\${LEGACY_EXE}"
+
+  CreateDirectory "$SMPROGRAMS"
+  CreateShortcut "$SMPROGRAMS\hppet.lnk" "$INSTDIR\${APP_EXE}"
+  CreateShortcut "$DESKTOP\hppet.lnk" "$INSTDIR\${APP_EXE}"
+
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "hppet"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE}"
+  WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "ylk"
+  WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
+SectionEnd
+
+Section "Uninstall"
+  nsExec::ExecToLog 'taskkill /IM "${APP_EXE}" /F'
+  nsExec::ExecToLog 'taskkill /IM "${LEGACY_EXE}" /F'
+  Delete "$INSTDIR\${APP_EXE}"
+  Delete "$INSTDIR\${LEGACY_EXE}"
+  Delete "$INSTDIR\uninstall.exe"
+  Delete "$SMPROGRAMS\hppet.lnk"
+  Delete "$DESKTOP\hppet.lnk"
+  RMDir "$INSTDIR"
+  DeleteRegKey HKCU "${UNINST_KEY}"
+SectionEnd
+
+Function .onInstSuccess
+  ${If} $ShouldRun == 1
+    Exec '"$INSTDIR\${APP_EXE}"'
+  ${EndIf}
+FunctionEnd
