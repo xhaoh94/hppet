@@ -1408,7 +1408,9 @@ fn render_update_card(
             UpdateAction::Download,
         ),
         UpdateStage::Downloading => (
-            if progress >= 0 {
+            if cfg!(target_os = "android") {
+                "系统下载中".to_string()
+            } else if progress >= 0 {
                 format!("下载中 {progress}%")
             } else {
                 "后台下载中".to_string()
@@ -1442,7 +1444,13 @@ fn render_update_card(
         UpdateStage::Available => info
             .map(|info| format!("新版本 {} 已发布", info.version))
             .unwrap_or_default(),
-        UpdateStage::Downloading => "正在后台下载，可暂时离开此页面".into(),
+        UpdateStage::Downloading => {
+            if cfg!(target_os = "android") {
+                "已交给系统下载器，进度见通知栏；完成后会自动打开系统安装器".into()
+            } else {
+                "正在后台下载，可暂时离开此页面".into()
+            }
+        }
         UpdateStage::Installed => "安装完成，重启应用后生效".into(),
         UpdateStage::Downloaded => {
             if cfg!(target_os = "android") {

@@ -3,6 +3,7 @@ use serde_json::Value;
 
 use crate::event::EventSink;
 
+#[cfg(not(target_os = "android"))]
 use crate::event::{CoreEvent, UpdateProgress};
 
 #[derive(Serialize, Clone, Debug)]
@@ -544,94 +545,6 @@ pub async fn download_desktop(
     _sink: &dyn EventSink,
 ) -> Result<String, String> {
     Err("Android 请使用应用内更新".into())
-}
-
-/// 下载 Android 更新包到应用目录，返回本地 APK 路径。
-#[cfg(target_os = "android")]
-pub async fn download_android(
-    http: &reqwest::Client,
-    data_dir: &std::path::Path,
-    url: &str,
-    sha256: &str,
-    version: &str,
-    sink: &dyn EventSink,
-) -> Result<String, String> {
-    use futures_util::StreamExt;
-    use std::io::Write;
-
-    if !url.starts_with("https://") {
-        return Err("更新地址不是 HTTPS".into());
-    }
-
-    let dir = data_dir.join("updates");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建更新目录失败：{e}"))?;
-    let file_name = format!("hppet-{version}.apk");
-    let dest = dir.join(&file_name);
-    let tmp = dir.join(format!("{file_name}.part"));
-    let _ = std::fs::remove_file(&tmp);
-
-    let response = http
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("下载更新失败：{e}"))?;
-    if !response.status().is_success() {
-        return Err(format!("下载更新失败：HTTP {}", response.status()));
-    }
-
-    let total = response.content_length().unwrap_or(0);
-    let mut file = std::fs::File::create(&tmp).map_err(|e| format!("创建更新文件失败：{e}"))?;
-    let mut downloaded: u64 = 0;
-    let mut stream = response.bytes_stream();
-    sink.emit(CoreEvent::UpdateProgress(UpdateProgress {
-        downloaded,
-        total,
-    }));
-
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("下载更新失败：{e}"))?;
-        file.write_all(&chunk)
-            .map_err(|e| format!("写入更新文件失败：{e}"))?;
-        downloaded += chunk.len() as u64;
-        sink.emit(CoreEvent::UpdateProgress(UpdateProgress {
-            downloaded,
-            total,
-        }));
-    }
-    file.flush().ok();
-    drop(file);
-
-    if !sha256.trim().is_empty() {
-        let actual = sha256_file(&tmp)?;
-        if !actual.eq_ignore_ascii_case(sha256.trim()) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err("更新包校验失败，请重新下载".into());
-        }
-    }
-
-    let _ = std::fs::remove_file(&dest);
-    std::fs::rename(&tmp, &dest).map_err(|e| format!("保存更新包失败：{e}"))?;
-    Ok(dest.to_string_lossy().to_string())
-}
-
-#[cfg(target_os = "android")]
-fn sha256_file(path: &std::path::Path) -> Result<String, String> {
-    use sha2::{Digest, Sha256};
-    use std::io::Read;
-
-    let mut file = std::fs::File::open(path).map_err(|e| format!("读取更新包失败：{e}"))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|e| format!("读取更新包失败：{e}"))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(format!("{:x}", hasher.finalize()))
 }
 
 #[cfg(target_os = "android")]

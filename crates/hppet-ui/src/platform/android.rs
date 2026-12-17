@@ -166,9 +166,29 @@ fn call_no_args(method: &str) -> Result<String, String> {
     with_env(|env| call_static(env, method, "()Ljava/lang/String;", &[]))
 }
 
-/// 打开系统安装器安装下载好的 APK；返回 Kotlin 的 JSON 结果。
-pub(crate) fn install_apk(path: &str) -> Result<String, String> {
-    call_string_arg("installApk", path)
+/// 交给系统下载管理器下载更新包；返回 Kotlin 的 JSON 结果。
+pub(crate) fn download_update(url: &str, sha256: &str, version: &str) -> Result<String, String> {
+    with_env(|env| {
+        let url = env
+            .new_string(url)
+            .map_err(|error| format!("创建 JNI 字符串失败：{error}"))?;
+        let sha256 = env
+            .new_string(sha256)
+            .map_err(|error| format!("创建 JNI 字符串失败：{error}"))?;
+        let version = env
+            .new_string(version)
+            .map_err(|error| format!("创建 JNI 字符串失败：{error}"))?;
+        call_static(
+            env,
+            "downloadUpdate",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            &[
+                JValue::Object(&url),
+                JValue::Object(&sha256),
+                JValue::Object(&version),
+            ],
+        )
+    })
 }
 
 fn call_string_arg(method: &str, arg: &str) -> Result<String, String> {

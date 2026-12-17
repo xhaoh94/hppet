@@ -507,48 +507,25 @@ impl HppetApp {
         self.update_stage = UpdateStage::Downloading;
         self.update_progress = 0;
         self.update_error = None;
-        let core = self.core.clone();
-        let tx = self.tx.clone();
-        let sink = self.sink.clone();
-        self.runtime.spawn(async move {
-            #[cfg(target_os = "android")]
-            let result = core
-                .android_update_download(&info.url, &info.sha256, &info.version)
-                .await;
-            #[cfg(not(target_os = "android"))]
-            let result = core
-                .desktop_update_download(&info.url, &info.version, &info.signature)
-                .await;
-            let _ = tx.send(UiMessage::UpdateDownloaded(result));
-            sink.wake();
-        });
-    }
-
-    pub(crate) fn install_app_update(&mut self) {
-        self.update_error = None;
         #[cfg(target_os = "android")]
         {
-            let Some(path) = self.update_apk_path.clone() else {
-                self.update_stage = UpdateStage::Error;
-                self.update_error = Some("更新包不存在，请重新下载".into());
-                return;
-            };
-            match crate::platform::android::install_apk(&path) {
+            // 交给系统下载管理器：后台/锁屏继续下载，完成后由 Kotlin 校验并打开安装器。
+            match crate::platform::android::download_update(&info.url, &info.sha256, &info.version)
+            {
                 Ok(raw) => {
-                    // 解析 JSON 而不是匹配字符串，避免格式变化（空格、字段顺序）误判。
                     let value: serde_json::Value =
                         serde_json::from_str(&raw).unwrap_or_default();
                     if value.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
-                        self.update_stage = UpdateStage::Downloaded;
-                        self.notify("已打开系统安装器", ToastTone::Info);
-                    } else if value.get("status").and_then(serde_json::Value::as_str)
-                        == Some("permission")
-                    {
-                        self.update_stage = UpdateStage::Permission;
+                        self.notify("已交给系统下载，进度见通知栏", ToastTone::Info);
                     } else {
                         self.update_stage = UpdateStage::Error;
-                        self.update_error =
-                            Some("打开系统安装器失败，请检查安装权限".into());
+                        self.update_error = Some(
+                            value
+                                .get("error")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("启动系统下载失败")
+                                .to_string(),
+                        );
                     }
                 }
                 Err(error) => {
@@ -557,6 +534,23 @@ impl HppetApp {
                 }
             }
         }
+        #[cfg(not(target_os = "android"))]
+        {
+            let core = self.core.clone();
+            let tx = self.tx.clone();
+            let sink = self.sink.clone();
+            self.runtime.spawn(async move {
+                let result = core
+                    .desktop_update_download(&info.url, &info.version, &info.signature)
+                    .await;
+                let _ = tx.send(UiMessage::UpdateDownloaded(result));
+                sink.wake();
+            });
+        }
+    }
+
+    pub(crate) fn install_app_update(&mut self) {
+        self.update_error = None;
         #[cfg(not(target_os = "android"))]
         {
             let Some(info) = self.update_info.clone() else {

@@ -227,9 +227,6 @@ pub struct HppetApp {
     pub(crate) downloading_kernel: Option<String>,
     pub(crate) update_stage: UpdateStage,
     pub(crate) update_info: Option<AppUpdate>,
-    /// Android 下载好的 APK 路径，安装时交给系统安装器。
-    #[cfg(target_os = "android")]
-    pub(crate) update_apk_path: Option<String>,
     pub(crate) update_progress: i64,
     pub(crate) update_error: Option<String>,
     pub(crate) notified_update_version: Option<String>,
@@ -331,8 +328,6 @@ impl HppetApp {
             downloading_kernel: None,
             update_stage: UpdateStage::Idle,
             update_info: None,
-            #[cfg(target_os = "android")]
-            update_apk_path: None,
             update_progress: -1,
             update_error: None,
             notified_update_version: None,
