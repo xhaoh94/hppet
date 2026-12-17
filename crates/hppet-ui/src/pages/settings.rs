@@ -1399,7 +1399,7 @@ fn render_update_card(
             ("安装更新".to_string(), true, false, false, UpdateAction::Install)
         }
         UpdateStage::Permission => {
-            ("去授权".to_string(), true, false, false, UpdateAction::None)
+            ("去授权".to_string(), true, false, false, UpdateAction::Install)
         }
         UpdateStage::Installed => {
             ("重启应用".to_string(), true, false, false, UpdateAction::Restart)

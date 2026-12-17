@@ -714,6 +714,28 @@ impl AppCore {
         .await
     }
 
+    #[cfg(target_os = "android")]
+    pub async fn android_update_download(
+        &self,
+        url: &str,
+        sha256: &str,
+        version: &str,
+    ) -> Result<String, String> {
+        let data_dir = {
+            let s = self.store.lock().map_err(|_| "读取配置失败")?;
+            s.dir.clone()
+        };
+        update::download_android(
+            &self.http,
+            &data_dir,
+            url,
+            sha256,
+            version,
+            self.sink.as_ref(),
+        )
+        .await
+    }
+
     pub fn desktop_update_install(&self, version: &str) -> Result<String, String> {
         if let Ok(mut engine) = self.engine.lock() {
             engine.stop("安装更新");

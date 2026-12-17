@@ -511,6 +511,11 @@ impl HppetApp {
         let tx = self.tx.clone();
         let sink = self.sink.clone();
         self.runtime.spawn(async move {
+            #[cfg(target_os = "android")]
+            let result = core
+                .android_update_download(&info.url, &info.sha256, &info.version)
+                .await;
+            #[cfg(not(target_os = "android"))]
             let result = core
                 .desktop_update_download(&info.url, &info.version, &info.signature)
                 .await;
@@ -523,8 +528,29 @@ impl HppetApp {
         self.update_error = None;
         #[cfg(target_os = "android")]
         {
-            self.update_stage = UpdateStage::Error;
-            self.update_error = Some("Android 更新将在阶段 5 接入".into());
+            let Some(path) = self.update_apk_path.clone() else {
+                self.update_stage = UpdateStage::Error;
+                self.update_error = Some("更新包不存在，请重新下载".into());
+                return;
+            };
+            match crate::platform::android::install_apk(&path) {
+                Ok(raw) => {
+                    if raw.contains("\"ok\":true") {
+                        self.update_stage = UpdateStage::Downloaded;
+                        self.notify("已打开系统安装器", ToastTone::Info);
+                    } else if raw.contains("\"status\":\"permission\"") {
+                        self.update_stage = UpdateStage::Permission;
+                    } else {
+                        self.update_stage = UpdateStage::Error;
+                        self.update_error =
+                            Some("打开系统安装器失败，请检查安装权限".into());
+                    }
+                }
+                Err(error) => {
+                    self.update_stage = UpdateStage::Error;
+                    self.update_error = Some(error);
+                }
+            }
         }
         #[cfg(not(target_os = "android"))]
         {

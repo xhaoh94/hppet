@@ -163,6 +163,11 @@ fn call_no_args(method: &str) -> Result<String, String> {
     with_env(|env| call_static(env, method, "()Ljava/lang/String;", &[]))
 }
 
+/// 打开系统安装器安装下载好的 APK；返回 Kotlin 的 JSON 结果。
+pub(crate) fn install_apk(path: &str) -> Result<String, String> {
+    call_string_arg("installApk", path)
+}
+
 fn call_string_arg(method: &str, arg: &str) -> Result<String, String> {
     with_env(|env| {
         let param = env
