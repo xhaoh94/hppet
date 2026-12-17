@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.ResultReceiver
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.IntentCompat
@@ -119,6 +120,12 @@ class EasyTierVpnService : VpnService() {
     /** 最近一次已应用的前台通知内容与权限状态，避免重复 startForeground。 */
     @Volatile
     private var foregroundNotificationKey: String? = null
+
+    /** 最近一次检查通知权限的时间，避免每次状态查询都检查一遍。 */
+    @Volatile
+    private var notificationCheckedAt: Long = 0
+    @Volatile
+    private var notificationCheckedRunning: Boolean? = null
 
     fun isRunning(): Boolean = running
     fun hasSession(): Boolean = running || recovery.isNotEmpty()
@@ -518,13 +525,19 @@ class EasyTierVpnService : VpnService() {
     @Synchronized
     internal fun statusJson(): String {
         // 首次连接时通知权限弹窗可能比 startForeground 晚授予；
-        // 只在权限状态或通知内容变化时补发一次，避免每次查询都重建通知。
-        if (running && hasNotificationPermission()) {
-            runCatching {
-                showForegroundNotification(
-                    currentParams?.title ?: "hppet",
-                    currentParams?.text ?: "组网运行中",
-                )
+        // 只在运行状态变化或每 60 秒补发一次，避免每次状态查询都检查权限。
+        val runningChanged = notificationCheckedRunning != running
+        val now = SystemClock.elapsedRealtime()
+        if (running && (runningChanged || now - notificationCheckedAt >= 60_000)) {
+            notificationCheckedRunning = running
+            notificationCheckedAt = now
+            if (hasNotificationPermission()) {
+                runCatching {
+                    showForegroundNotification(
+                        currentParams?.title ?: "hppet",
+                        currentParams?.text ?: "组网运行中",
+                    )
+                }
             }
         }
         return JSONObject().apply {
