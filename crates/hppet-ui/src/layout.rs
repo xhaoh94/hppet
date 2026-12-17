@@ -22,7 +22,7 @@ fn status_dot(ui: &mut Ui<'_>, size: f32, color: Color) {
     });
 }
 
-pub fn title_bar(ui: &mut Ui<'_>, tab: Tab, running: bool, can_minimize_to_tray: bool) {
+pub fn title_bar(ui: &mut Ui<'_>, tab: Tab, running: bool, _can_minimize_to_tray: bool) {
     let t = ui.theme();
     let panel = panel_color(&t);
     let line = t.border.alpha(0.7);
@@ -62,46 +62,41 @@ pub fn title_bar(ui: &mut Ui<'_>, tab: Tab, running: bool, can_minimize_to_tray:
         });
         ui.spacer();
         if cfg!(not(target_os = "android")) {
+            // 窗口按钮用固定宽度的图标按钮，不带 tooltip。
+            let button_w = ui.theme().control_height;
             if ui
-                .button("最小化")
+                .button("")
                 .icon(IconName::Minus)
-                .icon_only()
                 .ghost()
+                .w(button_w)
                 .tab_stop(false)
-                .tooltip("最小化")
                 .clicked()
             {
                 ui.minimize_window();
             }
             let maximized = ui.window_maximized();
-            let (icon, tip) = if maximized {
-                (IconName::WindowRestore, "还原")
+            let icon = if maximized {
+                IconName::WindowRestore
             } else {
-                (IconName::WindowMaximize, "最大化")
+                IconName::WindowMaximize
             };
             if ui
-                .button("最大化")
+                .button("")
                 .icon(icon)
-                .icon_only()
                 .ghost()
+                .w(button_w)
                 .tab_stop(false)
                 .maximize_button()
-                .tooltip(tip)
                 .clicked()
             {
                 ui.set_window_maximized(!maximized);
             }
             if ui
-                .button("关闭")
+                .button("")
                 .icon(IconName::Close)
-                .icon_only()
                 .ghost()
+                .w(button_w)
                 .tab_stop(false)
-                .tooltip(if can_minimize_to_tray {
-                    "关闭到托盘"
-                } else {
-                    "关闭"
-                })
                 .clicked()
             {
                 ui.request_close();
