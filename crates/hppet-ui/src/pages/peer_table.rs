@@ -41,12 +41,12 @@ fn is_blank(value: &str) -> bool {
     value.is_empty() || value == "-"
 }
 
-/// 隐藏节点用主机名作为稳定标识；主机名为空时退回节点 ID。
+/// 隐藏与排序用主机名作为稳定标识；主机名为空时退回节点 ID。
 fn peer_addr_key(peer: &PeerInfo) -> String {
-    if !peer.id.is_empty() {
-        peer.id.clone()
-    } else {
+    if !peer.hostname.is_empty() {
         peer.hostname.clone()
+    } else {
+        peer.id.clone()
     }
 }
 
@@ -204,7 +204,10 @@ pub(crate) fn peer_table(
     let hidden_list: Vec<&PeerInfo> = view
         .peers
         .iter()
-        .filter(|peer| hidden_set.contains(peer_addr_key(peer).as_str()))
+        .filter(|peer| {
+            hidden_set.contains(peer_addr_key(peer).as_str())
+                || hidden_set.contains(peer.id.as_str())
+        })
         .collect();
 
     let order_index: HashMap<&str, usize> = view
@@ -224,8 +227,14 @@ pub(crate) fn peer_table(
         // 其余按上次拖拽记住的顺序
         let a_key = peer_addr_key(a);
         let b_key = peer_addr_key(b);
-        let ai = order_index.get(a_key.as_str()).copied();
-        let bi = order_index.get(b_key.as_str()).copied();
+        let ai = order_index
+            .get(a_key.as_str())
+            .or_else(|| order_index.get(a.id.as_str()))
+            .copied();
+        let bi = order_index
+            .get(b_key.as_str())
+            .or_else(|| order_index.get(b.id.as_str()))
+            .copied();
         match (ai, bi) {
             (Some(ai), Some(bi)) if ai != bi => return ai.cmp(&bi),
             (Some(_), None) => return std::cmp::Ordering::Less,
