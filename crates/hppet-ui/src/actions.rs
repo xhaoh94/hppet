@@ -156,7 +156,14 @@ impl HppetApp {
             return;
         }
         let now = Instant::now();
-        let refresh_ms = self.settings.peer_refresh_ms;
+        let fast_poll = self
+            .fast_poll_until
+            .is_some_and(|until| now < until && self.status.running);
+        let refresh_ms = if fast_poll {
+            self.settings.peer_refresh_ms.min(1_000)
+        } else {
+            self.settings.peer_refresh_ms
+        };
         let due = match self.last_peers_poll {
             None => true,
             Some(last) => {

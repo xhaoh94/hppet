@@ -245,6 +245,8 @@ pub struct HppetApp {
     pub(crate) settings_ui: SettingsUi,
     toast: Option<ToastMessage>,
     last_status_poll: Instant,
+    /// 刚连上的一段窗口内加快轮询，节点一出现就不用等满刷新间隔。
+    pub(crate) fast_poll_until: Option<Instant>,
     pub(crate) running_false_streak: u32,
     hide_pending: bool,
     pub(crate) window_hidden: bool,
@@ -347,6 +349,7 @@ impl HppetApp {
             settings_ui: SettingsUi::default(),
             toast: None,
             last_status_poll: Instant::now(),
+            fast_poll_until: None,
             running_false_streak: 0,
             hide_pending: false,
             window_hidden: false,
@@ -608,6 +611,9 @@ impl HppetApp {
                                 self.settings.core_path = status.core_path.clone();
                             }
                             self.apply_status(status);
+                            self.fast_poll_until =
+                                Some(Instant::now() + Duration::from_secs(8));
+                            self.refresh_peers_now();
                             self.notify("内核已启动", ToastTone::Ok);
                         }
                         Err(error) => {
@@ -741,9 +747,17 @@ impl App for HppetApp {
         }
         // 组网页按设置里的刷新间隔轮询，其余页面低频兜底；
         // 降低整帧重绘的频率，缓解软件渲染环境里的可见刷新。
+        let fast_poll = self
+            .fast_poll_until
+            .is_some_and(|until| Instant::now() < until && self.status.running);
         let repaint_ms = match self.tab {
-            Tab::Overview => self.settings.peer_refresh_ms.clamp(500, 10_000),
-            _ => 5_000,
+            Tab::Overview => {
+                let base = self.settings.peer_refresh_ms.clamp(500, 10_000);
+                if fast_poll { base.min(1_000) } else { base }
+            }
+            _ => {
+                if fast_poll { 1_000 } else { 5_000 }
+            }
         };
         #[cfg(target_os = "android")]
         let background = !crate::platform::android::is_foreground();
