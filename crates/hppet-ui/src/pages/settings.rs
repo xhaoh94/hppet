@@ -1103,14 +1103,6 @@ impl HppetApp {
                                     Some(Hsv::from_color(Color::hex(active_color)));
                                 ui.open_dialog("accent-custom");
                             }
-                            if current_accent.is_some() {
-                                if widgets::button(ui, "默认", ButtonKind::Ghost)
-                                    .small()
-                                    .clicked()
-                                {
-                                    next_accent = Some(None);
-                                }
-                            }
                         });
                     });
             });
