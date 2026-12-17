@@ -504,15 +504,6 @@ impl HppetApp {
         self.tray.sync_menu(self.status.running);
     }
 
-    /// 状态与节点共用同一个刷新间隔：用户设置的刷新频率；「手动」时用 5 秒保底。
-    pub(crate) fn refresh_interval_ms(&self) -> u64 {
-        if self.settings.peer_refresh_ms == 0 {
-            5_000
-        } else {
-            self.settings.peer_refresh_ms.clamp(500, 10_000)
-        }
-    }
-
     fn poll_status_if_due(&mut self) {
         #[cfg(target_os = "android")]
         if !crate::platform::android::is_foreground() {
@@ -520,8 +511,7 @@ impl HppetApp {
         }
         if self.window_hidden
             || !self.ready
-            || self.last_status_poll.elapsed()
-                < Duration::from_millis(self.refresh_interval_ms())
+            || self.last_status_poll.elapsed() < Duration::from_secs(2)
         {
             return;
         }
@@ -726,13 +716,10 @@ impl App for HppetApp {
             self.window_hidden = true;
         }
         #[cfg(target_os = "android")]
-        {
-            crate::platform::android::set_need_info(matches!(
-                self.tab,
-                Tab::Overview | Tab::Nodes
-            ));
-            crate::platform::android::set_poll_interval(self.refresh_interval_ms());
-        }
+        crate::platform::android::set_need_info(matches!(
+            self.tab,
+            Tab::Overview | Tab::Nodes
+        ));
         if !self.window_sized {
             self.window_sized = true;
             if let Some(monitor) = ui.window_monitor() {

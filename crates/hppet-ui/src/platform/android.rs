@@ -3,7 +3,7 @@
 //! UI 线程只读取缓存的状态；真正的 Binder 调用发生在后台刷新线程或 tokio 的
 //! blocking 线程里，避免主线程被跨进程调用卡住。
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -21,8 +21,6 @@ static FOREGROUND: Mutex<bool> = Mutex::new(true);
 static FOREGROUND_CV: Condvar = Condvar::new();
 /// 只有组网/节点页需要节点列表，其他页面不查。
 static NEED_INFO: AtomicBool = AtomicBool::new(false);
-/// 状态查询间隔：跟随用户设置的刷新频率。
-static POLL_MS: AtomicU64 = AtomicU64::new(5_000);
 
 pub(crate) fn is_foreground() -> bool {
     FOREGROUND.lock().map(|guard| *guard).unwrap_or(true)
@@ -30,10 +28,6 @@ pub(crate) fn is_foreground() -> bool {
 
 pub(crate) fn set_need_info(need: bool) {
     NEED_INFO.store(need, Ordering::Relaxed);
-}
-
-pub(crate) fn set_poll_interval(ms: u64) {
-    POLL_MS.store(ms, Ordering::Relaxed);
 }
 
 /// `HppetBridge.nativeSetForeground`：Activity 前后台切换时由 Kotlin 调用。
@@ -91,9 +85,7 @@ impl AndroidVpn {
                         }
                     }
                 }
-                std::thread::sleep(Duration::from_millis(
-                    POLL_MS.load(Ordering::Relaxed).max(500),
-                ));
+                std::thread::sleep(Duration::from_secs(2));
             });
         }
         Self { status, info }
