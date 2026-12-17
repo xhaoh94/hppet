@@ -484,8 +484,12 @@ impl HppetApp {
         } else {
             self.running_false_streak.saturating_add(1)
         };
-        // 连续两次观察到未运行（或处于 VPN 恢复态）才认定停止，避免状态轮询偶发抖动清空节点列表。
-        if !status.running && (recovering || self.running_false_streak >= 2) {
+        // 连续两次观察到未运行（或处于 VPN 恢复态）才认定停止，避免状态轮询偶发抖动清空节点列表；
+        // 外部内核在跑时列表仍由轮询维护，不能清空。
+        if !status.running
+            && !self.external_found()
+            && (recovering || self.running_false_streak >= 2)
+        {
             self.peers.clear();
             self.peers_at = None;
             self.peers_error = None;
@@ -612,6 +616,21 @@ impl HppetApp {
                 other => self.handle_action_message(other),
             }
         }
+    }
+
+    /// 本程序是否已经 spawn 了内核子进程（桌面端）。
+    #[cfg(not(target_os = "android"))]
+    fn engine_has_child(&self) -> bool {
+        self.core
+            .engine
+            .lock()
+            .map(|engine| engine.child.is_some())
+            .unwrap_or(false)
+    }
+
+    #[cfg(target_os = "android")]
+    fn engine_has_child(&self) -> bool {
+        false
     }
 
     pub(crate) fn vpn_recovery(&self) -> Option<&str> {
@@ -854,6 +873,7 @@ impl App for HppetApp {
             if let Some(profile_id) = self.selected_id.clone() {
                 if self.core_ready()
                     && !self.busy
+                    && (self.elevated || self.core_prepared())
                     && self.profiles.iter().any(|profile| profile.id == profile_id)
                 {
                     self.spawn_engine_start(profile_id);
