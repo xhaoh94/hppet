@@ -629,7 +629,8 @@ pub(crate) fn peer_table(
                 let t = ui.theme();
                 let local = is_local_peer(peer);
                 let (border_color, bg) = if drag_state.invalid {
-                    (t.danger, t.danger.alpha(0.06))
+                    // 不可放置只提示边框，背景保持原样
+                    (t.danger, t.muted)
                 } else if local {
                     (t.accent.alpha(0.35), t.accent.alpha(0.06))
                 } else {
