@@ -9,5 +9,5 @@ edition = "2024"
 winresource = "0.1"
 
 [dependencies]
-cpui = "=0.3.0"
+cpui = "=0.4.0"
 hppet-ui = { path = "../hppet-ui" }

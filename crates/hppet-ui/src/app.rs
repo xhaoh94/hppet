@@ -874,13 +874,18 @@ impl App for HppetApp {
         #[cfg(not(target_os = "android"))]
         if let Some(instance) = &self.instance {
             instance.wake_with(app.waker());
-            let mut activated = false;
-            for _activation in instance.activations() {
-                activated = true;
-            }
-            if activated {
+            // 第二次启动带来的 activation token：Wayland 下靠它经 xdg_activation_v1
+            // 把窗口真正提到前台，而不是只在任务栏里闪一下。
+            let tokens: Vec<Option<String>> = instance
+                .activations()
+                .map(|activation| activation.activation_token().map(str::to_owned))
+                .collect();
+            if !tokens.is_empty() {
                 self.show_main(app);
                 reopening = true;
+                for token in tokens {
+                    app.focus_window_with_token(Window::MAIN, token.as_deref());
+                }
             }
         }
 

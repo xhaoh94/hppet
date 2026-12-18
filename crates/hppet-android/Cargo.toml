@@ -9,5 +9,5 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [target.'cfg(target_os = "android")'.dependencies]
-cpui = "=0.3.0"
+cpui = "=0.4.0"
 hppet-ui = { path = "../hppet-ui" }
