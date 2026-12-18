@@ -303,6 +303,7 @@ fn render_groups(
                         .text_color(dim_color(&t))
                         .truncate();
                 });
+                ui.spacer();
                 ui.text(format_args!("{online}/{} 在线", group.monitors.len()))
                     .text_size(11.0)
                     .text_color(t.muted_foreground);
