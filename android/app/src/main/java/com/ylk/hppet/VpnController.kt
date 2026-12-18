@@ -221,13 +221,33 @@ class VpnController(private val activity: Activity) {
         check(kernelPath.isNotBlank() && File(kernelPath).isFile) {
             "请先在设置中下载并选择 Android 内核"
         }
-        val installedKernel = try {
+        val kernelVersion = args.optString("kernelVersion", "selected")
+        // 应用更新后系统可能回收过服务组件进程，旧的 binder 会在调用瞬间失败
+        // （Transaction failed ... remote process probably died）；重新绑定再试一次。
+        val installedKernel = runCatching {
             ParcelFileDescriptor.open(
                 File(kernelPath),
                 ParcelFileDescriptor.MODE_READ_ONLY,
-            ).use { fd -> binder.installKernel(fd, args.optString("kernelVersion", "selected")) }
-        } catch (t: Throwable) {
-            throw IllegalStateException("把内核传递给 VPN 服务组件失败：${t.message}", t)
+            ).use { fd -> binder.installKernel(fd, kernelVersion) }
+        }.getOrElse { first ->
+            Log.w(TAG, "installKernel failed, rebinding", first)
+            bridge.release("VPN 服务组件无响应，重新绑定")
+            val fresh = bridge.bind(8_000)
+                ?: throw IllegalStateException(
+                    "把内核传递给 VPN 服务组件失败：${first.message}",
+                    first,
+                )
+            runCatching {
+                ParcelFileDescriptor.open(
+                    File(kernelPath),
+                    ParcelFileDescriptor.MODE_READ_ONLY,
+                ).use { fd -> fresh.installKernel(fd, kernelVersion) }
+            }.getOrElse { second ->
+                throw IllegalStateException(
+                    "把内核传递给 VPN 服务组件失败：${second.message}",
+                    second,
+                )
+            }
         }
         check(installedKernel.isNotBlank()) { "VPN 服务组件没有返回内核路径" }
         payload.put("kernelPath", installedKernel)
