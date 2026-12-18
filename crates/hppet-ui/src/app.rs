@@ -777,6 +777,12 @@ impl App for HppetApp {
         if !background {
             ui.request_repaint_after(Duration::from_millis(repaint_ms));
         }
+        // 包广播只在 JNI 线程置了标志，没有事件唤醒 update()：在每帧的 ui() 里兜底消费。
+        #[cfg(target_os = "android")]
+        if crate::platform::android::take_service_check() {
+            self.refresh_vpn_service();
+            self.refresh_status_now();
+        }
         self.poll_status_if_due();
         // 节点列表轮询放在每帧的 ui() 中：定时重绘只触发 ui()，不会触发 update()。
         self.poll_peers_if_due();
