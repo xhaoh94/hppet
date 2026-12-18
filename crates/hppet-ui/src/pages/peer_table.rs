@@ -972,7 +972,9 @@ fn peer_card_content(
             .flex_wrap()
             .gap(4)
             .mt(8)
-            .h(38.0)
+            // 两行字段 chips：11px 文字在 Linux 上比 Windows 高 1~2px，
+            // 38 会把第二行裁掉一截，留到 46 让两行都完整。
+            .h(46.0)
             .overflow_hidden(),
     )
     .children(|ui| {
