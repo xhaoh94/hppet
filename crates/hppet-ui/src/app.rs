@@ -958,7 +958,7 @@ impl App for HppetApp {
                 && self.tray.is_ready()
             {
                 // Wayland 不支持隐藏已显示的窗口（hide_window 无效，窗口会留在屏幕上），
-                // 改为真正关闭窗口，进程和引擎留在托盘，点托盘图标再打开。
+                // 改为真正关闭窗口，进程留在托盘，点托盘图标再打开。
                 let wayland = cfg!(target_os = "linux")
                     && std::env::var_os("WAYLAND_DISPLAY").is_some();
                 if !wayland {
