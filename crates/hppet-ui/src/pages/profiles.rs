@@ -1665,6 +1665,13 @@ impl HppetApp {
                 if std::mem::take(scroll_to_top) {
                     ui.set_scroll_offset(&editor_scroll, 0);
                 }
+                // 折叠分组后内容变短：把偏移收回到有效范围，否则会停在中间、
+                // 看起来像滚不动（偏移已超过新的最大滚动量）。
+                if let Some(metrics) = ui.scroll_metrics(&editor_scroll)
+                    && metrics.offset > metrics.max_offset() + 0.5
+                {
+                    ui.set_scroll_offset(&editor_scroll, metrics.max_offset());
+                }
 
                 // 底部操作栏
                 widgets::divider(ui);
