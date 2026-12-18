@@ -9,5 +9,6 @@ pub mod monitor;
 pub mod probe;
 pub mod proxy_script;
 pub mod store;
+pub mod stun;
 pub mod update;
 pub mod vpn;

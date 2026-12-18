@@ -26,6 +26,16 @@ pub fn now_ms() -> u64 {
 
 #[cfg(not(target_os = "android"))]
 pub fn build_args(profile: &Profile) -> Vec<String> {
+    build_args_with_defaults(profile, None, None)
+}
+
+/// `build_args` 的可注入默认列表版本：内核升级后默认 STUN 列表可能变化，
+/// 由 [`crate::stun::default_servers`] 从二进制里现取。
+pub fn build_args_with_defaults(
+    profile: &Profile,
+    udp_defaults: Option<&[String]>,
+    v6_defaults: Option<&[String]>,
+) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
 
     if !profile.network_name.trim().is_empty() {
@@ -72,20 +82,30 @@ pub fn build_args(profile: &Profile) -> Vec<String> {
         }
         list
     };
-    let stun = list(
-        &profile.stun_servers,
-        &crate::models::DEFAULT_STUN_SERVERS,
-        profile.stun_append,
-    );
+    let udp_defaults: Vec<String> = udp_defaults
+        .map(|servers| servers.to_vec())
+        .unwrap_or_else(|| {
+            crate::models::DEFAULT_STUN_SERVERS
+                .iter()
+                .map(|server| (*server).to_string())
+                .collect()
+        });
+    let udp_refs: Vec<&str> = udp_defaults.iter().map(String::as_str).collect();
+    let stun = list(&profile.stun_servers, &udp_refs, profile.stun_append);
     if !stun.is_empty() {
         args.push("--stun-servers".into());
         args.extend(stun);
     }
-    let stun_v6 = list(
-        &profile.stun_servers_v6,
-        &crate::models::DEFAULT_STUN_V6_SERVERS,
-        profile.stun_append,
-    );
+    let v6_defaults: Vec<String> = v6_defaults
+        .map(|servers| servers.to_vec())
+        .unwrap_or_else(|| {
+            crate::models::DEFAULT_STUN_V6_SERVERS
+                .iter()
+                .map(|server| (*server).to_string())
+                .collect()
+        });
+    let v6_refs: Vec<&str> = v6_defaults.iter().map(String::as_str).collect();
+    let stun_v6 = list(&profile.stun_servers_v6, &v6_refs, profile.stun_append);
     if !stun_v6.is_empty() {
         args.push("--stun-servers-v6".into());
         args.extend(stun_v6);
@@ -437,7 +457,9 @@ impl Engine {
             return Err(format!("内核文件不存在：{core_path}"));
         }
 
-        let args = build_args(profile);
+        let udp_defaults = crate::stun::default_servers(std::path::Path::new(core_path));
+        let v6_defaults = crate::stun::default_servers_v6(std::path::Path::new(core_path));
+        let args = build_args_with_defaults(profile, Some(&udp_defaults), Some(&v6_defaults));
         #[cfg(target_os = "linux")]
         let mut cmd = if crate::elevate::is_elevated()
             || profile.no_tun
