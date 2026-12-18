@@ -193,7 +193,8 @@ impl HppetApp {
                 widgets::plain_card(ui).fill().children(|ui| {
                     render_header(ui, wide);
                     widgets::divider(ui);
-                    ui.scroll().fill().w_fill().scrollbar_gutter().children(|ui| {
+                    // 不预留滚动条槽位：表头在滚动区外，预留会让分组底色和表头错位
+                    ui.scroll().fill().w_fill().children(|ui| {
                         render_groups(ui, nodes, wide, &mut state, &mut append_addresses);
                     });
                     widgets::divider(ui);
