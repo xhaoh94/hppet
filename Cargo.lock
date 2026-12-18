@@ -1133,7 +1133,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hppet-android"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "cpui",
  "hppet-ui",
@@ -1141,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "hppet-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1160,7 +1160,7 @@ dependencies = [
 
 [[package]]
 name = "hppet-desktop"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "cpui",
  "hppet-ui",
@@ -1169,7 +1169,7 @@ dependencies = [
 
 [[package]]
 name = "hppet-ui"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "chrono",
