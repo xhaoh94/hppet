@@ -532,7 +532,7 @@ impl HppetApp {
             widgets::page_header(
                 ui,
                 "配置",
-                Some("每套配置对应一个 EasyTier 网络，可保存多套随时切换"),
+                None,
                 |ui| {
                     if widgets::button(ui, "导出", ButtonKind::Outline)
                         .icon(IconName::Download)

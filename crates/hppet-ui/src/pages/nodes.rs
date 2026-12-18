@@ -92,22 +92,7 @@ impl HppetApp {
                         ui.text("节点")
                             .text_size(18.0)
                             .font_semibold()
-                            .text_color(t.foreground);
-                        if wide {
-                            let hint = match selected_profile {
-                                Some(profile) => format!(
-                                    "点击 + 加入「{}」（已有 {} 个节点）",
-                                    profile.name,
-                                    profile.peers.len()
-                                ),
-                                None => "点击 + 加入当前配置，先选择一个配置".to_string(),
-                            };
-                            let t = ui.theme();
-                            ui.text(hint)
-                                .text_size(12.0)
-                                .text_color(t.muted_foreground)
-                                .truncate();
-                        }
+                            .text_color(t.foreground);                        
                     });
                     ui.row().gap(12).items_center().children(|ui| {
                         let t = ui.theme();

@@ -899,7 +899,9 @@ impl App for HppetApp {
         if !was_opened {
             self.window_opened = true;
             reopening = true;
-            let silent = self.autostart_flag && self.settings.silent_start && self.tray_ready();
+            // Linux 的 niri 等合成器没有状态栏托盘：没有托盘时也要静默，
+            // 否则开机自启会直接弹窗；窗口用再次启动程序（单实例唤醒）恢复。
+            let silent = self.autostart_flag && self.settings.silent_start;
             app.open_window(Window::MAIN, self.window_options(!silent));
         }
 
