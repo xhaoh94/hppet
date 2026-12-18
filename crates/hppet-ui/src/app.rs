@@ -620,6 +620,8 @@ impl HppetApp {
                             self.apply_status(status);
                             self.fast_poll_until =
                                 Some(Instant::now() + Duration::from_secs(8));
+                            #[cfg(target_os = "android")]
+                            self.refresh_vpn_service();
                             self.refresh_peers_now();
                             self.notify("内核已启动", ToastTone::Ok);
                         }

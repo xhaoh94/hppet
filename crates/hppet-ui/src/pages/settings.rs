@@ -453,25 +453,25 @@ impl HppetApp {
                         .w_fill()
                         .gap(8)
                         .items_center()
-                        .flex_wrap()
                         .children(|ui| {
                             let t = ui.theme();
                             ui.icon(IconName::ShieldCheck)
                                 .size(15.0)
                                 .text_color(t.accent);
-                            ui.text("VPN 服务组件")
+                            ui.text("服务组件")
                                 .text_size(14.0)
                                 .font_medium()
-                                .text_color(t.foreground);
+                                .text_color(t.foreground)
+                                .truncate();
+                            // 状态只占一个徽章，「可更新」取代「已安装」，避免把刷新挤到第二行
                             if !error.is_empty() {
                                 widgets::badge(ui, "不可用", widgets::BadgeTone::Danger);
+                            } else if update_available {
+                                widgets::badge(ui, "可更新", widgets::BadgeTone::Warn);
                             } else if installed {
                                 widgets::badge(ui, "已安装", widgets::BadgeTone::Ok);
                             } else {
                                 widgets::badge(ui, "未安装", widgets::BadgeTone::Warn);
-                            }
-                            if update_available {
-                                widgets::badge(ui, "可更新", widgets::BadgeTone::Warn);
                             }
                             if running {
                                 widgets::badge(ui, "运行中", widgets::BadgeTone::Brand);
