@@ -514,6 +514,8 @@ pub(crate) fn peer_table(
                                 actions,
                             );
                         });
+                    // 手指按下时把指针交给卡片：触摸拖拽要靠 grab 才能收到按下事件
+                    ui.grab(&response);
                     // 记录悬浮状态，隐藏按钮只在指针停在卡片上时出现
                     ui.local_mut(("peer-hover", key.as_str()), || false, |value| {
                         *value = response.hovered();
