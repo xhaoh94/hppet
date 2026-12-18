@@ -22,6 +22,15 @@ pub extern "system" fn Java_com_ylk_hppet_HppetBridge_nativeSetForeground(
     hppet_ui::platform::android::set_foreground(value != 0);
 }
 
+/// `HppetBridge.nativeServiceChanged`：服务组件安装/卸载后由 Kotlin 广播调用。
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_ylk_hppet_HppetBridge_nativeServiceChanged(
+    _env: *mut core::ffi::c_void,
+    _class: *mut core::ffi::c_void,
+) {
+    hppet_ui::platform::android::service_changed();
+}
+
 #[unsafe(no_mangle)]
 fn android_main(android: AndroidApp) {
     let data_dir = match android.internal_data_path() {

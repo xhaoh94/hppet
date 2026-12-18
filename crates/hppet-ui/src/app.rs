@@ -554,6 +554,8 @@ impl HppetApp {
                     self.peers_error = None;
                     self.apply_status(status);
                     self.sink.wake();
+                    #[cfg(target_os = "android")]
+                    self.refresh_vpn_service();
                     self.notify(
                         if cancelling_recovery {
                             "已取消恢复"
