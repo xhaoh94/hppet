@@ -87,25 +87,30 @@ pub fn title_bar(
             } else {
                 IconName::WindowMaximize
             };
-            if ui
+            // icon_only：图标按钮自成正方形、内边距清零，图标才落在背景正中；
+            // 否则图标与空文本之间仍有 gap，整体会偏几个像素。
+            let maximize = ui
                 .button("")
                 .icon(icon)
                 .ghost()
-                .w(button_w)
+                .icon_only()
                 .tab_stop(false)
-                .maximize_button()
-                .clicked()
-            {
+                .maximize_button();
+            // cpui 的调试断言要求图标按钮带 tooltip，但窗口按钮不该弹气泡。
+            #[cfg(debug_assertions)]
+            let maximize = maximize.tooltip("");
+            if maximize.clicked() {
                 ui.set_window_maximized(!maximized);
             }
-            if ui
+            let close = ui
                 .button("")
                 .icon(IconName::Close)
                 .ghost()
-                .w(button_w)
-                .tab_stop(false)
-                .clicked()
-            {
+                .icon_only()
+                .tab_stop(false);
+            #[cfg(debug_assertions)]
+            let close = close.tooltip("");
+            if close.clicked() {
                 ui.request_close();
             }
         }
