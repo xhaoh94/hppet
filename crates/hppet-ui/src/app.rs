@@ -249,6 +249,8 @@ pub struct HppetApp {
     pub(crate) fast_poll_until: Option<Instant>,
     pub(crate) running_false_streak: u32,
     hide_pending: bool,
+    /// Wayland 下「返回托盘」是关闭窗口而不是隐藏，用它避免退出进程。
+    tray_minimized: bool,
     pub(crate) window_hidden: bool,
     window_opened: bool,
     /// 首次绘制时把窗口缩到显示器工作区约 65%，避免默认窗口占满高 DPI 屏幕。
@@ -352,6 +354,7 @@ impl HppetApp {
             fast_poll_until: None,
             running_false_streak: 0,
             hide_pending: false,
+            tray_minimized: false,
             window_hidden: false,
             window_opened: false,
             window_sized: false,
@@ -700,6 +703,7 @@ impl HppetApp {
 
     /// 显示并聚焦主窗口；窗口不存在时按当前主题重新打开。
     fn show_main(&mut self, app: &mut AppControl<'_>) {
+        self.tray_minimized = false;
         self.window_hidden = false;
         if app.windows().contains(&Window::MAIN) {
             app.show_window(Window::MAIN);
@@ -941,7 +945,7 @@ impl App for HppetApp {
         self.tray.sync_menu(self.status.running);
 
         // 窗口被真正关闭（未拦截为隐藏到托盘）时退出应用；重开请求在 update 返回后生效。
-        if was_opened && !reopening && app.windows().is_empty() {
+        if was_opened && !reopening && app.windows().is_empty() && !self.tray_minimized {
             app.quit();
         }
     }
@@ -953,9 +957,17 @@ impl App for HppetApp {
                 && self.settings.minimize_to_tray
                 && self.tray.is_ready()
             {
-                // 返回 false 保留窗口，下一次 ui() 调用 hide_window() 隐藏到托盘。
-                self.hide_pending = true;
-                return false;
+                // Wayland 不支持隐藏已显示的窗口（hide_window 无效，窗口会留在屏幕上），
+                // 改为真正关闭窗口，进程和引擎留在托盘，点托盘图标再打开。
+                let wayland = cfg!(target_os = "linux")
+                    && std::env::var_os("WAYLAND_DISPLAY").is_some();
+                if !wayland {
+                    // 返回 false 保留窗口，下一次 ui() 调用 hide_window() 隐藏到托盘。
+                    self.hide_pending = true;
+                    return false;
+                }
+                self.tray_minimized = true;
+                return true;
             }
         }
         // Wayland 下窗口关闭后 ui() 不再运行，等不到 windows().is_empty() 的检查，
