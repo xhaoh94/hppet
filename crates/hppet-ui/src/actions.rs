@@ -658,7 +658,9 @@ impl HppetApp {
 
     pub(crate) fn handle_action_message(&mut self, message: UiMessage) {
         match message {
-            UiMessage::Core(_) | UiMessage::EngineStarted { .. } => {}
+            UiMessage::Core(_)
+            | UiMessage::EngineStarted { .. }
+            | UiMessage::EngineStopped { .. } => {}
             UiMessage::NodesLoaded(result) => {
                 self.nodes_loading = false;
                 match result {

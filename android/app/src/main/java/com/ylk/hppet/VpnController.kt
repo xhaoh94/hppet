@@ -190,6 +190,11 @@ class VpnController(private val activity: Activity) {
             data?.extras?.getBinder("bridge")?.let { bridge.acceptForeground(it) }
             checkNotNull(bridge.current()) { "VPN 服务组件在授权期间已断开，请重新连接" }
         } else {
+            // 服务组件空闲时会被系统冻结，同步 Binder 调用会直接把它杀掉
+            // （Sync transaction while frozen），先发广播唤醒再绑定。
+            if (bridge.current() != null) {
+                runCatching { bridge.wakeUp() }
+            }
             checkNotNull(bridge.bind()) {
                 "VPN 服务组件绑定失败，请在设置中重装服务组件"
             }
@@ -232,6 +237,7 @@ class VpnController(private val activity: Activity) {
         }.getOrElse { first ->
             Log.w(TAG, "installKernel failed, rebinding", first)
             bridge.release("VPN 服务组件无响应，重新绑定")
+            runCatching { bridge.wakeUp() }
             val fresh = bridge.bind(8_000)
                 ?: throw IllegalStateException(
                     "把内核传递给 VPN 服务组件失败：${first.message}",

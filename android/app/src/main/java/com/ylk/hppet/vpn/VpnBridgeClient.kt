@@ -147,6 +147,9 @@ internal class VpnBridgeClient(private val context: Context) {
         }
     }
 
+    /** 唤醒可能被系统冻结的服务组件进程；返回是否收到回应。 */
+    fun wakeUp(): Boolean = contactRunningProcess(attach = false)
+
     private fun contactRunningProcess(attach: Boolean): Boolean {
         val done = CountDownLatch(1)
         var available = false

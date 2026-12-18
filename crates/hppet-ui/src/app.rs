@@ -76,6 +76,10 @@ pub(crate) enum UiMessage {
         profile_id: String,
         result: Result<EngineStatus, String>,
     },
+    EngineStopped {
+        result: Result<EngineStatus, String>,
+        cancelling_recovery: bool,
+    },
     NodesLoaded(Result<Vec<MonitorGroup>, String>),
     PeersLoaded(Result<Vec<PeerInfo>, String>),
     ExternalProbed(Result<ExternalCore, String>),
@@ -247,6 +251,8 @@ pub struct HppetApp {
     last_status_poll: Instant,
     /// 刚连上的一段窗口内加快轮询，节点一出现就不用等满刷新间隔。
     pub(crate) fast_poll_until: Option<Instant>,
+    /// 开关的防抖冷却：快速连点不会立刻启停组网。
+    switch_guard_until: Instant,
     pub(crate) running_false_streak: u32,
     hide_pending: bool,
     /// Wayland 下「返回托盘」是关闭窗口而不是隐藏，用它避免退出进程。
@@ -352,6 +358,7 @@ impl HppetApp {
             toast: None,
             last_status_poll: Instant::now(),
             fast_poll_until: None,
+            switch_guard_until: Instant::now(),
             running_false_streak: 0,
             hide_pending: false,
             tray_minimized: false,
@@ -541,35 +548,29 @@ impl HppetApp {
     }
 
     pub(crate) fn toggle_connection(&mut self) {
-        if self.busy {
+        if self.busy || Instant::now() < self.switch_guard_until {
             return;
         }
+        self.switch_guard_until = Instant::now() + Duration::from_millis(700);
         if self.status.running || self.vpn_recovery().is_some() {
             let cancelling_recovery = self.vpn_recovery().is_some();
-            match self.core.engine_stop() {
-                Ok(status) => {
-                    self.running_false_streak = 0;
-                    self.fast_poll_until = None;
-                    // 主动断开后旧的外部内核探测结果不再适用，别让卡片短暂显示「外部内核」
-                    self.external = None;
-                    self.peers.clear();
-                    self.peers_at = None;
-                    self.peers_error = None;
-                    self.apply_status(status);
-                    self.sink.wake();
-                    #[cfg(target_os = "android")]
-                    self.refresh_vpn_service();
-                    self.notify(
-                        if cancelling_recovery {
-                            "已取消恢复"
-                        } else {
-                            "已断开连接"
-                        },
-                        ToastTone::Info,
-                    );
-                }
-                Err(error) => self.notify(error, ToastTone::Err),
-            }
+            // 停止内核在 Android 上要跨 Binder 等服务组件，同步做会把界面卡住；
+            // 立刻进入 busy 也让开关的第二次点击被忽略。
+            self.busy = true;
+            self.sink.wake();
+            let core = self.core.clone();
+            let tx = self.tx.clone();
+            let sink = self.sink.clone();
+            self.runtime.spawn(async move {
+                let result = tokio::task::spawn_blocking(move || core.engine_stop())
+                    .await
+                    .unwrap_or_else(|error| Err(format!("停止内核失败：{error}")));
+                let _ = tx.send(UiMessage::EngineStopped {
+                    result,
+                    cancelling_recovery,
+                });
+                sink.wake();
+            });
             return;
         }
         let Some(profile_id) = self.selected_id.clone() else {
@@ -610,6 +611,35 @@ impl HppetApp {
                     } else {
                         -1
                     };
+                }
+                UiMessage::EngineStopped {
+                    result,
+                    cancelling_recovery,
+                } => {
+                    self.busy = false;
+                    match result {
+                        Ok(status) => {
+                            self.running_false_streak = 0;
+                            self.fast_poll_until = None;
+                            // 主动断开后旧的外部内核探测结果不再适用，别让卡片短暂显示「外部内核」
+                            self.external = None;
+                            self.peers.clear();
+                            self.peers_at = None;
+                            self.peers_error = None;
+                            self.apply_status(status);
+                            #[cfg(target_os = "android")]
+                            self.refresh_vpn_service();
+                            self.notify(
+                                if cancelling_recovery {
+                                    "已取消恢复"
+                                } else {
+                                    "已断开连接"
+                                },
+                                ToastTone::Info,
+                            );
+                        }
+                        Err(error) => self.notify(error, ToastTone::Err),
+                    }
                 }
                 UiMessage::EngineStarted { profile_id, result } => {
                     self.busy = false;
