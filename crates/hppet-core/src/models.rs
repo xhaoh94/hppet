@@ -11,6 +11,8 @@ pub struct Profile {
     pub use_dhcp: bool,
     pub hostname: String,
     pub peers: Vec<String>,
+    /// 覆盖内置的 STUN 服务器列表，空表示用内核默认值。
+    pub stun_servers: Vec<String>,
     pub proxy_networks: Vec<String>,
     pub port_forwards: Vec<String>,
     pub listeners: Vec<String>,
@@ -76,6 +78,7 @@ impl Default for Profile {
             use_dhcp: true,
             hostname: String::new(),
             peers: Vec::new(),
+            stun_servers: Vec::new(),
             proxy_networks: Vec::new(),
             port_forwards: Vec::new(),
             listeners: Vec::new(),

@@ -194,6 +194,19 @@ pub fn prepare(profile: &Profile) -> Result<Prepared, String> {
         if list.is_empty() { None } else { Some(list) }
     };
 
+    let stun_servers: Vec<String> = profile
+        .stun_servers
+        .iter()
+        .map(|server| server.trim())
+        .filter(|server| !server.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    let stun_servers = if stun_servers.is_empty() {
+        None
+    } else {
+        Some(stun_servers)
+    };
+
     let exit_nodes: Vec<String> = profile
         .exit_nodes
         .iter()
@@ -251,6 +264,7 @@ pub fn prepare(profile: &Profile) -> Result<Prepared, String> {
             network_secret: non_empty(&profile.network_secret),
         },
         listeners,
+        stun_servers,
         routes: if routes.is_empty() {
             None
         } else {
@@ -569,6 +583,8 @@ struct EtConfig {
     network_identity: NetworkIdentityCfg,
     #[serde(skip_serializing_if = "Option::is_none")]
     listeners: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stun_servers: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     routes: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]

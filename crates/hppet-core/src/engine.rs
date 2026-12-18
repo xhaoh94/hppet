@@ -57,6 +57,17 @@ pub fn build_args(profile: &Profile) -> Vec<String> {
         }
     }
 
+    let stun: Vec<&str> = profile
+        .stun_servers
+        .iter()
+        .map(|server| server.trim())
+        .filter(|server| !server.is_empty())
+        .collect();
+    if !stun.is_empty() {
+        args.push("--stun-servers".into());
+        args.extend(stun.into_iter().map(str::to_string));
+    }
+
     for net in &profile.proxy_networks {
         let net = net.trim();
         if !net.is_empty() {
@@ -585,6 +596,28 @@ mod tests {
 
     fn has_pair(args: &[String], flag: &str, value: &str) -> bool {
         args.windows(2).any(|w| w[0] == flag && w[1] == value)
+    }
+
+    #[test]
+    fn build_args_passes_stun_servers() {
+        let mut profile = Profile::default();
+        profile.network_name = "net".into();
+        profile.stun_servers = vec![
+            " stun.example.com:3478 ".into(),
+            String::new(),
+            "stun2.example.com:3478".into(),
+        ];
+        let args = build_args(&profile);
+        let pos = args
+            .iter()
+            .position(|arg| arg == "--stun-servers")
+            .expect("缺少 --stun-servers");
+        assert_eq!(args[pos + 1], "stun.example.com:3478");
+        assert_eq!(args[pos + 2], "stun2.example.com:3478");
+        assert_eq!(
+            args.iter().filter(|arg| *arg == "--stun-servers").count(),
+            1
+        );
     }
 
     #[test]

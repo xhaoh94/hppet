@@ -1368,6 +1368,58 @@ impl HppetApp {
                                         Some("关闭运行时 UPnP/NAT-PMP 自动端口映射"),
                                     );
                                 });
+                                // STUN 服务器：覆盖内核内置列表，留空用默认
+                                ui.column().w_fill().gap(8).children(|ui| {
+                                    ui.row()
+                                        .w_fill()
+                                        .items_center()
+                                        .justify_between()
+                                        .children(|ui| {
+                                            let t = ui.theme();
+                                            ui.text("STUN 服务器")
+                                                .text_size(12.5)
+                                                .font_medium()
+                                                .text_color(dim_color(&t));
+                                            if widgets::button(ui, "添加", ButtonKind::Ghost)
+                                                .icon(IconName::Plus)
+                                                .small()
+                                                .clicked()
+                                            {
+                                                draft.profile.stun_servers.push(String::new());
+                                            }
+                                        });
+                                    let mut remove = None;
+                                    for (index, server) in
+                                        draft.profile.stun_servers.iter_mut().enumerate()
+                                    {
+                                        ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                            widgets::input(
+                                                ui,
+                                                server,
+                                                "stun.example.com:3478",
+                                            )
+                                            .changed();
+                                            if widgets::button(ui, "删除", ButtonKind::Ghost)
+                                                .icon(IconName::Trash)
+                                                .icon_only()
+                                                .small()
+                                                .tooltip("删除 STUN 服务器")
+                                                .clicked()
+                                            {
+                                                remove = Some(index);
+                                            }
+                                        });
+                                    }
+                                    if let Some(index) = remove {
+                                        draft.profile.stun_servers.remove(index);
+                                    }
+                                    let t = ui.theme();
+                                    ui.text(
+                                        "覆盖内核内置的 STUN 列表，留空使用默认；UDP 与 TCP STUN 都会用它",
+                                    )
+                                    .text_size(11.5)
+                                    .text_color(t.muted_foreground);
+                                });
                             },
                         );
 
