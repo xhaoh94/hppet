@@ -209,7 +209,7 @@ object HppetBridge {
     fun stop(): String = requireController().stop()
 
     @JvmStatic
-    fun status(): String = requireController().status()
+    fun status(): String = controller?.status() ?: "{}"
 
     @JvmStatic
     fun info(): String = requireController().info()

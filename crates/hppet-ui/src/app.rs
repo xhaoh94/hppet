@@ -845,6 +845,7 @@ impl App for HppetApp {
         #[cfg(target_os = "android")]
         if crate::platform::android::take_service_check() {
             self.refresh_vpn_service();
+            self.refresh_status_now();
         }
 
         #[cfg(not(target_os = "android"))]

@@ -278,6 +278,29 @@ impl VpnPlatform for AndroidVpn {
     }
 
     fn status(&self) -> VpnStatus {
+        // 主包重启后缓存是空的，主动问一次服务组件，界面不用等下一次轮询才同步。
+        if let Ok(raw) = call_no_args("status")
+            && let Ok(value) = parse_ok(&raw, "status")
+        {
+            let status = VpnStatus {
+                running: value.get("running").and_then(Value::as_bool).unwrap_or(false),
+                recovery: value
+                    .get("recovery")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                profile_id: value
+                    .get("profileId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                ipv4: value.get("ipv4").and_then(Value::as_str).unwrap_or("").to_string(),
+            };
+            if let Ok(mut guard) = self.status.lock() {
+                *guard = status.clone();
+            }
+            return status;
+        }
         self.status
             .lock()
             .map(|guard| guard.clone())
