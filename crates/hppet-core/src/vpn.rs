@@ -194,18 +194,31 @@ pub fn prepare(profile: &Profile) -> Result<Prepared, String> {
         if list.is_empty() { None } else { Some(list) }
     };
 
-    let stun_servers: Vec<String> = profile
-        .stun_servers
-        .iter()
-        .map(|server| server.trim())
-        .filter(|server| !server.is_empty())
-        .map(ToString::to_string)
-        .collect();
-    let stun_servers = if stun_servers.is_empty() {
-        None
-    } else {
-        Some(stun_servers)
+    // 内核的 stun_servers 是覆盖语义；勾选「追加」时把内置默认一起写进配置。
+    let stun_list = |servers: &[String], defaults: &[&str], append: bool| -> Option<Vec<String>> {
+        let mut list: Vec<String> = Vec::new();
+        if append {
+            list.extend(defaults.iter().map(|server| (*server).to_string()));
+        }
+        for server in servers {
+            let server = server.trim();
+            if !server.is_empty() && !list.iter().any(|entry| entry == server) {
+                list.push(server.to_string());
+            }
+        }
+        if list.is_empty() { None } else { Some(list) }
     };
+    let stun_servers = stun_list(
+        &profile.stun_servers,
+        &crate::models::DEFAULT_STUN_SERVERS,
+        profile.stun_append,
+    );
+    let stun_servers_v6 = stun_list(
+        &profile.stun_servers_v6,
+        &crate::models::DEFAULT_STUN_V6_SERVERS,
+        profile.stun_append,
+    );
+    let tcp_stun_servers = stun_list(&profile.tcp_stun_servers, &[], false);
 
     let exit_nodes: Vec<String> = profile
         .exit_nodes
@@ -265,6 +278,8 @@ pub fn prepare(profile: &Profile) -> Result<Prepared, String> {
         },
         listeners,
         stun_servers,
+        stun_servers_v6,
+        tcp_stun_servers,
         routes: if routes.is_empty() {
             None
         } else {
@@ -585,6 +600,10 @@ struct EtConfig {
     listeners: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stun_servers: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stun_servers_v6: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tcp_stun_servers: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     routes: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]

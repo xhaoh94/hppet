@@ -57,15 +57,43 @@ pub fn build_args(profile: &Profile) -> Vec<String> {
         }
     }
 
-    let stun: Vec<&str> = profile
-        .stun_servers
-        .iter()
-        .map(|server| server.trim())
-        .filter(|server| !server.is_empty())
-        .collect();
+    // STUN：内核的 --stun-servers 是覆盖语义，没有追加参数；
+    // 勾选「追加」时把内置默认列表一起显式传给内核。
+    let list = |servers: &[String], defaults: &[&str], append: bool| {
+        let mut list: Vec<String> = Vec::new();
+        if append {
+            list.extend(defaults.iter().map(|server| (*server).to_string()));
+        }
+        for server in servers {
+            let server = server.trim();
+            if !server.is_empty() && !list.iter().any(|entry| entry == server) {
+                list.push(server.to_string());
+            }
+        }
+        list
+    };
+    let stun = list(
+        &profile.stun_servers,
+        &crate::models::DEFAULT_STUN_SERVERS,
+        profile.stun_append,
+    );
     if !stun.is_empty() {
         args.push("--stun-servers".into());
-        args.extend(stun.into_iter().map(str::to_string));
+        args.extend(stun);
+    }
+    let stun_v6 = list(
+        &profile.stun_servers_v6,
+        &crate::models::DEFAULT_STUN_V6_SERVERS,
+        profile.stun_append,
+    );
+    if !stun_v6.is_empty() {
+        args.push("--stun-servers-v6".into());
+        args.extend(stun_v6);
+    }
+    let tcp_stun = list(&profile.tcp_stun_servers, &[], false);
+    if !tcp_stun.is_empty() {
+        args.push("--tcp-stun-servers".into());
+        args.extend(tcp_stun);
     }
 
     for net in &profile.proxy_networks {
@@ -607,6 +635,8 @@ mod tests {
             String::new(),
             "stun2.example.com:3478".into(),
         ];
+        profile.stun_servers_v6 = vec!["[2001:db8::1]:3478".into()];
+        profile.tcp_stun_servers = vec!["tcp.example.com:3478".into()];
         let args = build_args(&profile);
         let pos = args
             .iter()
@@ -618,6 +648,31 @@ mod tests {
             args.iter().filter(|arg| *arg == "--stun-servers").count(),
             1
         );
+        assert!(has_pair(&args, "--stun-servers-v6", "[2001:db8::1]:3478"));
+        assert!(has_pair(&args, "--tcp-stun-servers", "tcp.example.com:3478"));
+    }
+
+    #[test]
+    fn build_args_appends_builtin_stun_servers() {
+        let mut profile = Profile::default();
+        profile.network_name = "net".into();
+        profile.stun_append = true;
+        profile.stun_servers = vec![
+            "stun.easytier.cn:3478".into(),
+            "custom.example.com:3478".into(),
+        ];
+        let args = build_args(&profile);
+        let pos = args
+            .iter()
+            .position(|arg| arg == "--stun-servers")
+            .expect("缺少 --stun-servers");
+        let list: Vec<&String> = args[pos + 1..]
+            .iter()
+            .take_while(|arg| !arg.starts_with("--"))
+            .collect();
+        assert_eq!(list.len(), crate::models::DEFAULT_STUN_SERVERS.len() + 1);
+        assert_eq!(list.first().unwrap().as_str(), "stun.easytier.cn:3478");
+        assert_eq!(list.last().unwrap().as_str(), "custom.example.com:3478");
     }
 
     #[test]

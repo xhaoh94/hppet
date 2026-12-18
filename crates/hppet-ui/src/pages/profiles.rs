@@ -516,6 +516,58 @@ fn profile_section<'a>(
     outer
 }
 
+/// 一组可增删的 STUN 服务器输入行。
+fn stun_editor(
+    ui: &mut Ui<'_>,
+    title: &str,
+    hint: &str,
+    servers: &mut Vec<String>,
+    placeholder: &str,
+) {
+    ui.column().w_fill().gap(8).children(|ui| {
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .children(|ui| {
+                let t = ui.theme();
+                ui.text(title)
+                    .text_size(12.5)
+                    .font_medium()
+                    .text_color(dim_color(&t));
+                if widgets::button(ui, "添加", ButtonKind::Ghost)
+                    .icon(IconName::Plus)
+                    .small()
+                    .clicked()
+                {
+                    servers.push(String::new());
+                }
+            });
+        let mut remove = None;
+        for (index, server) in servers.iter_mut().enumerate() {
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                widgets::input(ui, server, placeholder).changed();
+                if widgets::button(ui, "删除", ButtonKind::Ghost)
+                    .icon(IconName::Trash)
+                    .icon_only()
+                    .small()
+                    .tooltip("删除 STUN 服务器")
+                    .clicked()
+                {
+                    remove = Some(index);
+                }
+            });
+        }
+        if let Some(index) = remove {
+            servers.remove(index);
+        }
+        let t = ui.theme();
+        ui.text(hint)
+            .text_size(11.5)
+            .text_color(t.muted_foreground);
+    });
+}
+
 impl HppetApp {
     pub(crate) fn profiles_page(&mut self, ui: &mut Ui<'_>) {
         let mut actions: Vec<ProfilesAction> = Vec::new();
@@ -1368,57 +1420,35 @@ impl HppetApp {
                                         Some("关闭运行时 UPnP/NAT-PMP 自动端口映射"),
                                     );
                                 });
-                                // STUN 服务器：覆盖内核内置列表，留空用默认
-                                ui.column().w_fill().gap(8).children(|ui| {
-                                    ui.row()
-                                        .w_fill()
-                                        .items_center()
-                                        .justify_between()
-                                        .children(|ui| {
-                                            let t = ui.theme();
-                                            ui.text("STUN 服务器")
-                                                .text_size(12.5)
-                                                .font_medium()
-                                                .text_color(dim_color(&t));
-                                            if widgets::button(ui, "添加", ButtonKind::Ghost)
-                                                .icon(IconName::Plus)
-                                                .small()
-                                                .clicked()
-                                            {
-                                                draft.profile.stun_servers.push(String::new());
-                                            }
-                                        });
-                                    let mut remove = None;
-                                    for (index, server) in
-                                        draft.profile.stun_servers.iter_mut().enumerate()
-                                    {
-                                        ui.row().w_fill().gap(8).items_center().children(|ui| {
-                                            widgets::input(
-                                                ui,
-                                                server,
-                                                "stun.example.com:3478",
-                                            )
-                                            .changed();
-                                            if widgets::button(ui, "删除", ButtonKind::Ghost)
-                                                .icon(IconName::Trash)
-                                                .icon_only()
-                                                .small()
-                                                .tooltip("删除 STUN 服务器")
-                                                .clicked()
-                                            {
-                                                remove = Some(index);
-                                            }
-                                        });
-                                    }
-                                    if let Some(index) = remove {
-                                        draft.profile.stun_servers.remove(index);
-                                    }
-                                    let t = ui.theme();
-                                    ui.text(
-                                        "覆盖内核内置的 STUN 列表，留空使用默认；UDP 与 TCP STUN 都会用它",
-                                    )
-                                    .text_size(11.5)
-                                    .text_color(t.muted_foreground);
+                                // STUN：内核只支持覆盖，勾选「追加」时把内置默认一起传
+                                ui.column().w_fill().gap(12).children(|ui| {
+                                    widgets::check(
+                                        ui,
+                                        &mut draft.profile.stun_append,
+                                        "在内置默认基础上追加",
+                                        Some("内核只支持覆盖；勾选后把内置默认列表一并传给内核，再跟上你填的条目"),
+                                    );
+                                    stun_editor(
+                                        ui,
+                                        "STUN 服务器",
+                                        "留空使用内核默认；UDP STUN，未填 TCP 列表时 TCP 也用它",
+                                        &mut draft.profile.stun_servers,
+                                        "stun.example.com:3478",
+                                    );
+                                    stun_editor(
+                                        ui,
+                                        "IPv6 STUN 服务器",
+                                        "留空使用内核默认；只影响 IPv6 的 NAT 类型探测",
+                                        &mut draft.profile.stun_servers_v6,
+                                        "[2001:db8::1]:3478",
+                                    );
+                                    stun_editor(
+                                        ui,
+                                        "TCP STUN 服务器",
+                                        "留空时回退到上面的列表或内核默认",
+                                        &mut draft.profile.tcp_stun_servers,
+                                        "tcp-stun.example.com:3478",
+                                    );
                                 });
                             },
                         );

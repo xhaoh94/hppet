@@ -1,5 +1,21 @@
 use serde::{Deserialize, Serialize};
 
+/// EasyTier 2.7.1 内置的默认 STUN 列表（UDP）。勾选「在内置默认基础上追加」时，
+/// 与用户填写的条目一起显式传给内核——内核本身没有追加参数，`--stun-servers` 是覆盖。
+pub const DEFAULT_STUN_SERVERS: [&str; 8] = [
+    "stun.easytier.cn:3478",
+    "stun.chat.bilibili.com:3478",
+    "stun.hot-chilli.net:3478",
+    "fwa.lifesizecloud.com:3478",
+    "global.turn.twilio.com:3478",
+    "turn.cloudflare.com:3478",
+    "stun.voip.blackberry.com:3478",
+    "stun.radiojar.com:3478",
+];
+
+/// EasyTier 2.7.1 内置的默认 IPv6 STUN 列表。
+pub const DEFAULT_STUN_V6_SERVERS: [&str; 1] = ["stun-v6.easytier.cn:3478"];
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Profile {
@@ -13,6 +29,12 @@ pub struct Profile {
     pub peers: Vec<String>,
     /// 覆盖内置的 STUN 服务器列表，空表示用内核默认值。
     pub stun_servers: Vec<String>,
+    /// IPv6 STUN 服务器列表，空表示用内核默认值。
+    pub stun_servers_v6: Vec<String>,
+    /// TCP STUN 服务器列表，空表示用内核默认值（或沿用 UDP 列表）。
+    pub tcp_stun_servers: Vec<String>,
+    /// 把内置默认列表与上面的条目合并后再传给内核，而不是纯覆盖。
+    pub stun_append: bool,
     pub proxy_networks: Vec<String>,
     pub port_forwards: Vec<String>,
     pub listeners: Vec<String>,
@@ -79,6 +101,9 @@ impl Default for Profile {
             hostname: String::new(),
             peers: Vec::new(),
             stun_servers: Vec::new(),
+            stun_servers_v6: Vec::new(),
+            tcp_stun_servers: Vec::new(),
+            stun_append: false,
             proxy_networks: Vec::new(),
             port_forwards: Vec::new(),
             listeners: Vec::new(),
