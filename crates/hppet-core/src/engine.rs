@@ -31,6 +31,7 @@ pub fn build_args(profile: &Profile) -> Vec<String> {
 
 /// `build_args` 的可注入默认列表版本：内核升级后默认 STUN 列表可能变化，
 /// 由 [`crate::stun::default_servers`] 从二进制里现取。
+#[cfg(not(target_os = "android"))]
 pub fn build_args_with_defaults(
     profile: &Profile,
     udp_defaults: Option<&[String]>,
