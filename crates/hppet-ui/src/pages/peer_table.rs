@@ -401,7 +401,8 @@ pub(crate) fn peer_table(
                     if ui
                         .select(&mut current_ms, &REFRESH_OPTIONS)
                         .small()
-                        .w(74)
+                        // 菜单行还有面板/行内边距与勾，比按钮本身更宽
+                        .w(96)
                         .changed()
                     {
                         actions.push(PeerTableAction::ChangeRefresh(current_ms));

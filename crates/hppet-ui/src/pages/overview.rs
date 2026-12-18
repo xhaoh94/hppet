@@ -193,7 +193,8 @@ impl HppetApp {
                                     let response = ui
                                         .select(&mut selected, &options)
                                         .small()
-                                        .w(96)
+                                        // 菜单行还有面板/行内边距与勾，比按钮本身更宽
+                                        .w(112)
                                         .disabled(vpn_recovery.is_some())
                                         .response();
                                     if response.clicked() {
@@ -368,6 +369,8 @@ impl HppetApp {
                                     let response = ui
                                         .select(&mut selected, &options)
                                         .small()
+                                        // 菜单行还有面板/行内边距与勾，比按钮本身更宽
+                                        .w(112)
                                         .disabled(vpn_recovery.is_some())
                                         .response();
                                     if response.clicked() {
