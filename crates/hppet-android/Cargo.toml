@@ -1,6 +1,6 @@
 [package]
 name = "hppet-android"
-version = "0.2.2"
+version = "0.2.3"
 description = "hppet cpui Android 入口（NativeActivity + JNI 桥）"
 authors = ["ylk"]
 edition = "2024"
