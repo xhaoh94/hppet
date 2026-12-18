@@ -22,7 +22,13 @@ fn status_dot(ui: &mut Ui<'_>, size: f32, color: Color) {
     });
 }
 
-pub fn title_bar(ui: &mut Ui<'_>, tab: Tab, running: bool, _can_minimize_to_tray: bool) {
+pub fn title_bar(
+    ui: &mut Ui<'_>,
+    tab: Tab,
+    running: bool,
+    _can_minimize_to_tray: bool,
+    show_minimize: bool,
+) {
     let t = ui.theme();
     let panel = panel_color(&t);
     let line = t.border.alpha(0.7);
@@ -64,13 +70,14 @@ pub fn title_bar(ui: &mut Ui<'_>, tab: Tab, running: bool, _can_minimize_to_tray
         if cfg!(not(target_os = "android")) {
             // 窗口按钮用固定宽度的图标按钮，不带 tooltip。
             let button_w = ui.theme().control_height;
-            if ui
-                .button("")
-                .icon(IconName::Minus)
-                .ghost()
-                .w(button_w)
-                .tab_stop(false)
-                .clicked()
+            if show_minimize
+                && ui
+                    .button("")
+                    .icon(IconName::Minus)
+                    .ghost()
+                    .w(button_w)
+                    .tab_stop(false)
+                    .clicked()
             {
                 ui.minimize_window();
             }

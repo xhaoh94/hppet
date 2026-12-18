@@ -814,7 +814,16 @@ impl App for HppetApp {
                 }
                 ui.column().fill().children(|ui| {
                     if !narrow {
-                        layout::title_bar(ui, tab, running, can_minimize_to_tray);
+                        // Wayland 平铺合成器（niri/sway 等）不会最小化窗口，隐藏这个按钮
+                        let show_minimize = !(cfg!(target_os = "linux")
+                            && std::env::var_os("WAYLAND_DISPLAY").is_some());
+                        layout::title_bar(
+                            ui,
+                            tab,
+                            running,
+                            can_minimize_to_tray,
+                            show_minimize,
+                        );
                     }
                     if show_warning
                         && layout::warn_banner(ui, cfg!(not(target_os = "linux")))
@@ -948,6 +957,11 @@ impl App for HppetApp {
                 self.hide_pending = true;
                 return false;
             }
+        }
+        // Wayland 下窗口关闭后 ui() 不再运行，等不到 windows().is_empty() 的检查，
+        // 这里直接请求退出，否则进程会一直挂在后台，表现为「关不掉」。
+        if window == Window::MAIN || self.window_opened {
+            self.quit_requested = true;
         }
         self.stop_engine("关闭窗口");
         let _ = window;
