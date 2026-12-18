@@ -156,6 +156,8 @@ struct PeerCardDrag {
     order: Vec<String>,
     /// 拖动开始时各卡片的位置，用来判断落点。
     rects: Vec<(String, cpui::Rect)>,
+    /// 指针停在本机卡片上：本机固定在最前，浮层显示为不可放置。
+    invalid: bool,
 }
 
 fn server_addr_by_peer(
@@ -369,8 +371,8 @@ pub(crate) fn peer_table(
                                                     ui.text(label)
                                                         .text_size(12.0)
                                                         .text_color(dim_color(&t))
+                                                        .w_fill()
                                                         .truncate();
-                                                    ui.spacer();
                                                     let (_, unhide) = ui
                                                         .container(
                                                             Style::row().py(2),
@@ -514,8 +516,10 @@ pub(crate) fn peer_table(
                                 actions,
                             );
                         });
-                    // 手指按下时把指针交给卡片：触摸拖拽要靠 grab 才能收到按下事件
-                    ui.grab(&response);
+                    // 手指按下时把指针交给卡片：触摸拖拽要靠 grab 才能收到按下事件；本机固定在最前，不拖也放不下
+                    if !local {
+                        ui.grab(&response);
+                    }
                     // 记录悬浮状态，隐藏按钮只在指针停在卡片上时出现
                     ui.local_mut(("peer-hover", key.as_str()), || false, |value| {
                         *value = response.hovered();
@@ -523,6 +527,7 @@ pub(crate) fn peer_table(
                     // 拖拽排序：按住卡片移动后才算拖动，点击仍交给卡片里的按钮
                     let rect = response.rect();
                     if ui.input().pressed
+                        && !local
                         && !hide_hovered
                         && drag_state.key.is_empty()
                         && ui.pointer().is_some_and(|(px, py)| rect.contains(px, py))
@@ -563,6 +568,7 @@ pub(crate) fn peer_table(
                             h,
                             order: sorted_keys.clone(),
                             rects: rects.clone(),
+                            invalid: false,
                         };
                         pending = None;
                     }
@@ -575,6 +581,7 @@ pub(crate) fn peer_table(
                 // 拖动中：拖到哪个卡片上，就和它换位置
                 if !drag_state.key.is_empty() {
                     let mut order = sorted_keys.clone();
+                    let mut invalid = false;
                     if let Some((pointer_x, pointer_y)) = ui.pointer()
                         && let Some(target) = drag_state
                             .rects
@@ -584,13 +591,20 @@ pub(crate) fn peer_table(
                             })
                             .map(|(key, _)| key.clone())
                     {
-                        if let (Some(from), Some(to)) = (
-                            order.iter().position(|item| *item == drag_state.key),
-                            order.iter().position(|item| *item == target),
-                        ) {
+                        // 本机固定在最前，拖到它上面不放
+                        invalid = sorted
+                            .iter()
+                            .any(|peer| peer_addr_key(peer) == target && is_local_peer(peer));
+                        if !invalid
+                            && let (Some(from), Some(to)) = (
+                                order.iter().position(|item| *item == drag_state.key),
+                                order.iter().position(|item| *item == target),
+                            )
+                        {
                             order.swap(from, to);
                         }
                     }
+                    drag_state.invalid = invalid;
                     drag_state.order = order;
                 }
                 // 松手：按预览顺序保存
@@ -614,7 +628,9 @@ pub(crate) fn peer_table(
             {
                 let t = ui.theme();
                 let local = is_local_peer(peer);
-                let (border_color, bg) = if local {
+                let (border_color, bg) = if drag_state.invalid {
+                    (t.danger, t.danger.alpha(0.06))
+                } else if local {
                     (t.accent.alpha(0.35), t.accent.alpha(0.06))
                 } else {
                     (t.border.alpha(0.6), t.muted)
