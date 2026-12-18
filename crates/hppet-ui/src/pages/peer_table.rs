@@ -517,8 +517,11 @@ pub(crate) fn peer_table(
                                 actions,
                             );
                         });
-                    // 手指按下时把指针交给卡片：触摸拖拽要靠 grab 才能收到按下事件；本机固定在最前，不拖也放不下
-                    if !local {
+                    // 鼠标按下就接管，拖拽跟手；
+                    // 触摸按下先让滚动区处理，长按（cpui 把触摸长按映射成 secondary）后才接管，
+                    // 否则手指一滑就被当成拖动卡片，列表滚不动。
+                    let long_press = ui.input().touch && ui.input().secondary;
+                    if !local && (!ui.input().touch || long_press) {
                         ui.grab(&response);
                     }
                     // 记录悬浮状态，隐藏按钮只在指针停在卡片上时出现
@@ -527,6 +530,24 @@ pub(crate) fn peer_table(
                     });
                     // 拖拽排序：按住卡片移动后才算拖动，点击仍交给卡片里的按钮
                     let rect = response.rect();
+                    // 触摸：长按成立时立刻进入拖拽，之后跟手移动
+                    if !local
+                        && long_press
+                        && drag_state.key.is_empty()
+                        && let Some((px, py)) = ui.pointer()
+                        && rect.contains(px, py)
+                    {
+                        drag_state = PeerCardDrag {
+                            key: key.clone(),
+                            offset_x: px - rect.x,
+                            offset_y: py - rect.y,
+                            w: rect.w,
+                            h: rect.h,
+                            order: sorted_keys.clone(),
+                            rects: rects.clone(),
+                            invalid: false,
+                        };
+                    }
                     if ui.input().pressed
                         && !local
                         && !hide_hovered
@@ -557,9 +578,10 @@ pub(crate) fn peer_table(
                 {
                     if !ui.input().down {
                         pending = None;
-                    } else if ui
-                        .pointer()
-                        .is_some_and(|(px, py)| (px - start_x).hypot(py - start_y) > 4.0)
+                    } else if !ui.input().touch
+                        && ui
+                            .pointer()
+                            .is_some_and(|(px, py)| (px - start_x).hypot(py - start_y) > 4.0)
                     {
                         drag_state = PeerCardDrag {
                             key,

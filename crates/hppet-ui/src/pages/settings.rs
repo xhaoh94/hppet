@@ -1120,7 +1120,7 @@ impl HppetApp {
 
             // 页脚
             let t = ui.theme();
-            ui.text("hppet · cpui 0.3.0 + Rust · 内核 EasyTier（LGPL-3.0）")
+            ui.text("hppet · cpui 0.4.0 + Rust · 内核 EasyTier（LGPL-3.0）")
                 .text_size(11.5)
                 .text_color(t.muted_foreground);
         });
