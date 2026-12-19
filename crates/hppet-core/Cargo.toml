@@ -1,6 +1,6 @@
 [package]
 name = "hppet-core"
-version = "0.2.3"
+version = "0.2.4"
 description = "hppet 核心业务逻辑（不依赖 UI / 框架）"
 authors = ["ylk"]
 edition = "2024"
