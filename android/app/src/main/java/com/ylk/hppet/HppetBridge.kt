@@ -57,6 +57,12 @@ object HppetBridge {
     fun shutdown() {
         controller?.shutdown()
         controller = null
+        // 下载完成的广播注册在 Activity 上，不注销会连同 Activity 一起泄漏。
+        downloadReceiver?.let { receiver ->
+            runCatching { activity?.unregisterReceiver(receiver) }
+        }
+        downloadReceiver = null
+        activity = null
     }
 
     @JvmStatic
@@ -156,6 +162,8 @@ object HppetBridge {
     }
 
     private fun finishDownload(activity: Activity) {
+        // 下载可能比页面活得久：Activity 已经销毁时不要拿它去启动安装器。
+        if (activity.isFinishing || activity.isDestroyed) return
         val pending = pendingUpdate ?: return
         pendingUpdate = null
         val manager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager

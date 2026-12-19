@@ -107,10 +107,9 @@ class EasyTierVpnService : VpnService() {
     private val routeSignal = Semaphore(0)
 
     private var vpnInterface: ParcelFileDescriptor? = null
-    @Volatile
-    private var running = false
-    private var instanceName = ""
-    private var currentParams: VpnParams? = null
+    @Volatile private var running = false
+    @Volatile private var instanceName = ""
+    @Volatile private var currentParams: VpnParams? = null
     private var currentRoutes: List<String> = emptyList()
 
     // 仅为本次会话保留用户传入的配置和内核路径；不会保存到磁盘或放入通知。
@@ -187,8 +186,10 @@ class EasyTierVpnService : VpnService() {
             return errorJson("解析 VPN 参数失败：${t.message}")
         }
 
-        synchronized(startLock) {
+        // 锁只保护状态读写；等待启动结果放到锁外，否则第二个连接请求要排队 35 秒。
+        val (thread, latch, result) = synchronized(startLock) {
             if (recovery.isNotEmpty()) return errorJson("请先取消正在等待的组网恢复")
+            if (startThread != null) return errorJson("正在启动中，请稍候")
             this.followAppExit = followAppExit
             if (running && instanceName == args.instanceName && currentParams != null) {
                 return successJson(currentParams?.ipv4s?.firstOrNull().orEmpty())
@@ -216,22 +217,23 @@ class EasyTierVpnService : VpnService() {
             thread.name = "hppet-start"
             startThread = thread
             thread.start()
-
-            val finished = try {
-                latch.await(35, TimeUnit.SECONDS)
-            } catch (_: InterruptedException) {
-                thread.interrupt()
-                false
-            }
-            synchronized(this) {
-                if (startThread === thread) {
-                    if (!finished) stopVpn(deleteInstance = true)
-                    startThread = null
-                }
-            }
-            if (!finished) return errorJson("启动超时")
-            return result.get() ?: errorJson("启动失败")
+            Triple(thread, latch, result)
         }
+
+        val finished = try {
+            latch.await(35, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            thread.interrupt()
+            false
+        }
+        synchronized(this) {
+            if (startThread === thread) {
+                if (!finished) stopVpnLocked(deleteInstance = true)
+                startThread = null
+            }
+        }
+        if (!finished) return errorJson("启动超时")
+        return result.get() ?: errorJson("启动失败")
     }
 
     private fun doStart(args: ServiceStartArgs): String {
@@ -712,13 +714,16 @@ class EasyTierVpnService : VpnService() {
     @Synchronized
     internal fun stopVpn(deleteInstance: Boolean) {
         Log.i(TAG, "stopVpn deleteInstance=$deleteInstance")
-        clearRecovery()
-        startThread?.interrupt()
-        startThread = null
-        stopRouteMonitor()
-        runCatching { EasyTierJNI.setInstanceEventCallback(null) }
-        stopVpnLocked(deleteInstance)
-        clearForegroundNotification()
+        // 和 doStart 的写入串行，避免两边交错改 running/instanceName/currentParams。
+        synchronized(this) {
+            clearRecovery()
+            startThread?.interrupt()
+            startThread = null
+            stopRouteMonitor()
+            runCatching { EasyTierJNI.setInstanceEventCallback(null) }
+            stopVpnLocked(deleteInstance)
+            clearForegroundNotification()
+        }
         stopSelf()
         sendStateChanged()
     }

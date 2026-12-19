@@ -88,17 +88,22 @@ class VpnBridgeService : Service() {
             val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
             val dir = File(filesDir, "kernels/$safeVersion/$abi").apply { mkdirs() }
             val output = File(dir, "libeasytier_android_jni.so")
-            // 同版本已在，直接复用；跳过复制能让二次连接快一截。
-            if (output.exists() && output.length() > 0) {
-                runCatching { ParcelFileDescriptor.AutoCloseInputStream(fd).close() }
+            // 同版本号也可能是不同的构建：先落盘算哈希，内容相同才复用，
+            // 只看文件名和大小会一直加载过期内核。
+            val temp = File(dir, "kernel.tmp")
+            ParcelFileDescriptor.AutoCloseInputStream(fd).use { input ->
+                temp.outputStream().use { input.copyTo(it) }
+            }
+            val incoming = temp.sha256()
+            if (output.isFile && output.length() == temp.length() && output.sha256() == incoming) {
+                temp.delete()
                 return output.absolutePath
             }
-            // 上次安装时 setReadOnly 会去掉写权限，重装同版本前先删除旧的。
             if (output.exists()) output.delete()
-            ParcelFileDescriptor.AutoCloseInputStream(fd).use { input ->
-                output.outputStream().use { input.copyTo(it) }
+            if (!temp.renameTo(output)) {
+                temp.copyTo(output, overwrite = true)
+                temp.delete()
             }
-            runCatching { output.setReadOnly() }
             Log.i(TAG, "kernel installed: ${output.absolutePath} (${output.length()} bytes)")
             return output.absolutePath
         }
@@ -219,4 +224,18 @@ class VpnBridgeService : Service() {
         put("error", message)
         put("ipv4", message)
     }.toString()
+}
+
+/** 计算文件内容的 SHA-256，用于判断内核文件是否真的换了。 */
+private fun File.sha256(): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    inputStream().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            digest.update(buffer, 0, read)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
 }
