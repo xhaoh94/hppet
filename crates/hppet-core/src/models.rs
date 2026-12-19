@@ -172,6 +172,9 @@ pub struct Settings {
     pub minimize_to_tray: bool,
     pub last_profile_id: Option<String>,
     pub peer_refresh_ms: u64,
+    /// 上次退出时的窗口尺寸（逻辑像素）；为空用默认 1120 × 780
+    pub window_width: Option<f32>,
+    pub window_height: Option<f32>,
     pub peer_columns: Vec<String>,
     /// 用户拖拽后的节点顺序（peer id / hostname）
     pub peer_order: Vec<String>,
@@ -192,6 +195,8 @@ impl Default for Settings {
             minimize_to_tray: true,
             last_profile_id: None,
             peer_refresh_ms: 5000,
+            window_width: None,
+            window_height: None,
             peer_order: Vec::new(),
             peer_columns: [
                 "ipv4",

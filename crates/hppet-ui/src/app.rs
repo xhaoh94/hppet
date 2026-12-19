@@ -261,6 +261,8 @@ pub struct HppetApp {
     window_opened: bool,
     /// 首次绘制时把窗口缩到显示器工作区约 65%，避免默认窗口占满高 DPI 屏幕。
     window_sized: bool,
+    /// 上次非最大化时的窗口尺寸，退出时写回设置
+    last_window_size: Option<(f32, f32)>,
     auto_connect_pending: bool,
     #[cfg(not(target_os = "android"))]
     pub(crate) instance: Option<SingleInstance>,
@@ -365,6 +367,7 @@ impl HppetApp {
             window_hidden: false,
             window_opened: false,
             window_sized: false,
+            last_window_size: None,
             auto_connect_pending: false,
             #[cfg(not(target_os = "android"))]
             instance,
@@ -385,8 +388,12 @@ impl HppetApp {
 
     fn build_options(&self, visible: bool) -> Options {
         let (light, dark) = theme::themes_for_accent(self.prefs.accent_u32());
+        // 2K/4K 屏上 1252 × 875 偏大，默认收紧到 1120 × 780；
+        // 用户拖动过窗口后按上次的尺寸恢复。
+        let window_w = self.settings.window_width.unwrap_or(1120.0).round() as u32;
+        let window_h = self.settings.window_height.unwrap_or(780.0).round() as u32;
         Options::new("hppet")
-            .size(1252, 875)
+            .size(window_w.max(760), window_h.max(480))
             .min_size(760, 480)
             .centered()
             .decorations(false)
@@ -773,6 +780,14 @@ impl App for HppetApp {
             self.tab,
             Tab::Overview | Tab::Nodes
         ));
+        if let Some(monitor) = ui.window_monitor() {
+            let area = monitor.work_area;
+            let (w, h) = ui.window_size();
+            // 最大化或接近铺满时不记录，避免下次启动直接占满屏幕
+            if w < area.w * 0.95 || h < area.h * 0.95 {
+                self.last_window_size = Some((w, h));
+            }
+        }
         if !self.window_sized {
             self.window_sized = true;
             if let Some(monitor) = ui.window_monitor() {
@@ -1008,6 +1023,13 @@ impl App for HppetApp {
         // Wayland 下窗口关闭后 ui() 不再运行，等不到 windows().is_empty() 的检查，
         // 这里直接请求退出，否则进程会一直挂在后台，表现为「关不掉」。
         if window == Window::MAIN || self.window_opened {
+            if let Some((w, h)) = self.last_window_size {
+                if let Ok(mut store) = self.core.store.lock() {
+                    store.settings.window_width = Some(w);
+                    store.settings.window_height = Some(h);
+                    store.save_settings();
+                }
+            }
             self.quit_requested = true;
         }
         self.stop_engine("关闭窗口");
