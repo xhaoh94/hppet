@@ -64,6 +64,24 @@ Function .onInit
   ; 已有安装目录优先复用，但旧版可能写入缺少盘符冒号的相对路径，
   ; 必须确认目录里真的有程序，否则回落到默认安装目录。
   ReadRegStr $0 HKCU "${UNINST_KEY}" "InstallLocation"
+  ${If} $0 == ""
+    ; 0.1（Tauri）的卸载项没有 InstallLocation，安装目录记在 DisplayIcon
+    ;（"<目录>\hppet.exe"）里。不读回来就会回落到默认目录，旧版留在
+    ; 自定义路径并保留开机自启，表现为更新后开机又跑回旧版本。
+    ReadRegStr $0 HKCU "${UNINST_KEY}" "DisplayIcon"
+    ${If} $0 != ""
+      ; 兼容带引号以及 "路径\hppet.exe",0 两种写法
+      StrCpy $1 $0 1
+      ${If} $1 == '"'
+        StrCpy $0 $0 -1 1
+      ${EndIf}
+      StrCpy $1 $0 -1 -1
+      ${If} $1 == '"'
+        StrCpy $0 $0 -1
+      ${EndIf}
+      ${GetParent} "$0" $0
+    ${EndIf}
+  ${EndIf}
   ${If} $0 != ""
     ${If} ${FileExists} "$0\${APP_EXE}"
       StrCpy $INSTDIR $0

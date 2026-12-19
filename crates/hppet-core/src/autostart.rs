@@ -14,14 +14,78 @@ fn no_window(cmd: &mut Command) {
     cmd.creation_flags(CREATE_NO_WINDOW);
 }
 
+/// schtasks /XML 默认输出 UTF-16LE（带 BOM），直接按 UTF-8 读会得到乱码。
+#[cfg(windows)]
+fn decode_output(bytes: &[u8]) -> String {
+    if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+/// 计划任务实际要运行的程序路径；任务不存在或查询失败返回 None。
+#[cfg(windows)]
+fn task_command() -> Option<String> {
+    let mut cmd = Command::new("schtasks");
+    cmd.args(["/Query", "/TN", TASK_NAME, "/XML"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    no_window(&mut cmd);
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let xml = decode_output(&output.stdout);
+    let command = xml.split("<Command>").nth(1)?.split("</Command>").next()?.trim();
+    Some(
+        command
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&"),
+    )
+}
+
+#[cfg(windows)]
+fn points_to_current(command: &str) -> bool {
+    std::env::current_exe()
+        .map(|exe| command.trim_matches('"').eq_ignore_ascii_case(&exe.to_string_lossy()))
+        .unwrap_or(false)
+}
+
+/// 只认「任务存在且指向当前 exe」：升级或换安装目录后任务仍指向旧版，
+/// 不能算开启，否则界面会显示已开启、开机却启动旧版本。
 #[cfg(windows)]
 pub fn enabled() -> bool {
+    task_command().is_some_and(|command| points_to_current(&command))
+}
+
+/// 升级/换目录后计划任务仍指向旧版 exe：先删旧任务，再按当前路径重建。
+/// 重建需要管理员权限；失败时保持「未开启」，至少不会开机启动旧版本。
+#[cfg(windows)]
+pub fn ensure_current() -> Result<bool, String> {
+    let Some(command) = task_command() else {
+        return Ok(false);
+    };
+    if points_to_current(&command) {
+        return Ok(true);
+    }
     let mut cmd = Command::new("schtasks");
-    cmd.args(["/Query", "/TN", TASK_NAME])
+    cmd.args(["/Delete", "/TN", TASK_NAME, "/F"])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     no_window(&mut cmd);
-    cmd.status().map(|s| s.success()).unwrap_or(false)
+    let _ = cmd.status();
+    match set(true) {
+        Ok(enabled) => Ok(enabled),
+        Err(error) => Err(format!("开机自启指向旧版本，旧任务已清理，重新开启失败：{error}")),
+    }
 }
 
 #[cfg(windows)]
@@ -112,6 +176,11 @@ X-GNOME-Autostart-enabled=true
     } else if path.exists() {
         std::fs::remove_file(&path).map_err(|e| format!("删除自启动文件失败：{e}"))?;
     }
+    Ok(enabled())
+}
+
+#[cfg(not(windows))]
+pub fn ensure_current() -> Result<bool, String> {
     Ok(enabled())
 }
 

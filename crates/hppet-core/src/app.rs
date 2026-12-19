@@ -172,11 +172,19 @@ impl AppCore {
             let mut e = self.engine.lock().map_err(|_| "读取内核状态失败")?;
             e.status()
         };
+        // 升级后计划任务可能仍指向旧安装目录里的程序，这里顺手纠正。
+        let autostart = match autostart::ensure_current() {
+            Ok(enabled) => enabled,
+            Err(error) => {
+                eprintln!("{error}");
+                false
+            }
+        };
         Ok(Bootstrap {
             profiles,
             settings,
             status,
-            autostart: autostart::enabled(),
+            autostart,
             elevated: elevate::is_elevated(),
             app_version: app_version.to_string(),
         })
