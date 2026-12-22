@@ -1,0 +1,456 @@
+name: Build All Platforms
+
+# 只手动触发。signed=true 且 release=true 时，构建完成后会直接把产物上传到
+# GitHub Release，并生成最新的 latest.json 与 SHA256SUMS.txt 作为 Release 资产，
+# 全程无需本地下载。正式发布前请阅读 docs/RELEASE.md；发布动作必须由维护者明确确认。
+
+on:
+  workflow_dispatch:
+    inputs:
+      signed:
+        description: "使用正式签名（Android release keystore + 更新包 minisign 私钥）"
+        required: true
+        type: boolean
+        default: false
+      release:
+        description: "构建完成后直接上传到 GitHub Release"
+        required: true
+        type: boolean
+        default: false
+      draft:
+        description: "先创建为草稿，确认后手动发布"
+        required: true
+        type: boolean
+        default: true
+      version:
+        description: "可选：校验版本号，例如 0.3.0；留空则使用仓库当前版本"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: build-all-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: read
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_SIGNED: ${{ inputs.signed }}
+          INPUT_RELEASE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib
+
+          cfg = json.loads(pathlib.Path("go/mygo.json").read_text(encoding="utf-8"))
+          version = str(cfg.get("version", "")).strip()
+          if not version:
+              raise SystemExit("go/mygo.json 缺少 version")
+
+          expected = os.environ.get("INPUT_VERSION", "").strip().lstrip("v")
+          if expected and expected != version:
+              raise SystemExit(f"版本号不一致：仓库为 {version}，输入为 {expected}")
+
+          if os.environ.get("INPUT_RELEASE", "") == "true" and os.environ.get("INPUT_SIGNED", "") != "true":
+              raise SystemExit("release=true 需要 signed=true（更新清单需要正式签名）")
+
+          required = [
+              "go/internal/core/embedded/windows_amd64/easytier-core.exe",
+              "go/internal/core/embedded/windows_amd64/easytier-cli.exe",
+              "go/internal/core/embedded/linux-amd64/easytier-core",
+              "go/internal/core/embedded/linux-amd64/easytier-cli",
+              "go/internal/core/embedded/arm64-v8a/libeasytier_android_jni.so",
+              "go/internal/core/embedded/x86_64/libeasytier_android_jni.so",
+              "go/modules/androidbridge/kotlin/src/main/assets/vpn-service.apk",
+          ]
+          missing = [p for p in required if not pathlib.Path(p).is_file()]
+          if missing:
+              raise SystemExit(f"缺少内嵌内核或服务包：{missing}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={version}\n")
+          print(f"version={version}")
+          PY
+
+  windows:
+    name: Windows x64
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+
+      - name: Build Windows desktop + installer
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd go
+          go tool mygo build -platform windows/amd64
+          test -f "dist/windows-amd64/hppet-setup-${VERSION}-amd64.exe"
+          mkdir -p ../release-assets
+          cp "dist/windows-amd64/hppet-setup-${VERSION}-amd64.exe" ../release-assets/
+
+      - name: Sign installer
+        if: ${{ inputs.signed }}
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw "缺少 TAURI_SIGNING_PRIVATE_KEY secret" }
+          npm install -g @tauri-apps/cli@^2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          tauri signer sign -k "$env:TAURI_SIGNING_PRIVATE_KEY" -p "$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD" "release-assets/hppet-setup-${env:VERSION}-amd64.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "release-assets/hppet-setup-${env:VERSION}-amd64.exe.sig")) {
+            throw "未生成安装包签名文件"
+          }
+
+      - name: List Windows assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -la release-assets
+          sha256sum release-assets/*
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hppet-windows-x64
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Windows to release
+        if: ${{ inputs.release }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="app-v${VERSION}"
+          # 平台 job 一律先创建草稿，汇总 job 在确认全部资产后再正式发布
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "hppet v${VERSION}" --generate-notes --draft || true
+          gh release upload "$TAG" release-assets/* --clobber
+
+  linux:
+    name: Linux x64
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+
+      - name: Build Linux desktop
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd go
+          go tool mygo build -platform linux/amd64
+          dir="dist/linux-amd64"
+          test -f "$dir/hppet-${VERSION}-linux-amd64.tar.gz"
+          mkdir -p ../release-assets
+          cp "$dir/hppet-${VERSION}-linux-amd64.tar.gz" ../release-assets/
+          cp "$dir/install.sh" "$dir/PKGBUILD" ../release-assets/
+          cp "$dir/hppet-256x256.png" "$dir/hppet-512x512.png" ../release-assets/
+          chmod +x ../release-assets/install.sh
+
+      - name: List Linux assets
+        run: |
+          set -euo pipefail
+          ls -la release-assets
+          sha256sum release-assets/*
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hppet-linux-x64
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Linux to release
+        if: ${{ inputs.release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="app-v${VERSION}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "hppet v${VERSION}" --generate-notes --draft || true
+          gh release upload "$TAG" release-assets/* --clobber
+
+  android:
+    name: Android arm64 + x86_64
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -path '*/bin/sdkmanager' -type f 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "找不到 sdkmanager，SDK_ROOT=$SDK_ROOT"
+            exit 1
+          fi
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          (yes || true) | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Configure Gradle mirrors
+        run: |
+          mkdir -p "$HOME/.gradle"
+          cat > "$HOME/.gradle/init.gradle" <<'EOF'
+          beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  maven { url = 'https://maven.aliyun.com/repository/gradle-plugin' }
+                  maven { url = 'https://maven.aliyun.com/repository/google' }
+                  maven { url = 'https://maven.aliyun.com/repository/public' }
+                  gradlePluginPortal()
+                  google()
+                  mavenCentral()
+              }
+          }
+          allprojects {
+              repositories {
+                  maven { url = 'https://maven.aliyun.com/repository/google' }
+                  maven { url = 'https://maven.aliyun.com/repository/public' }
+                  google()
+                  mavenCentral()
+              }
+          }
+          EOF
+
+      - name: Configure mygo.json for CI
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          INPUT_SIGNED: ${{ inputs.signed }}
+        run: |
+          set -euo pipefail
+          if [ "$INPUT_SIGNED" = "true" ]; then
+            if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+              echo "缺少 ANDROID_KEYSTORE_BASE64 secret"
+              exit 1
+            fi
+            if [ -z "${ANDROID_KEY_ALIAS:-}" ]; then
+              echo "缺少 ANDROID_KEY_ALIAS secret"
+              exit 1
+            fi
+            mkdir -p "$RUNNER_TEMP/android-signing"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android-signing/release.keystore"
+            test -s "$RUNNER_TEMP/android-signing/release.keystore"
+          fi
+          python3 - <<'PY'
+          import json, os, pathlib
+
+          p = pathlib.Path("go/mygo.json")
+          cfg = json.loads(p.read_text(encoding="utf-8"))
+          android = cfg.setdefault("android", {})
+          gradle = android.setdefault("gradle", {})
+          # CI 运行器直连 services.gradle.org，避免使用本地配置的镜像
+          gradle.pop("mirror", None)
+          if os.environ.get("INPUT_SIGNED", "") == "true":
+              android["keystore"] = os.path.join(
+                  os.environ["RUNNER_TEMP"], "android-signing", "release.keystore"
+              )
+              android["keyAlias"] = os.environ["ANDROID_KEY_ALIAS"]
+          p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(cfg, ensure_ascii=False, indent=2))
+          PY
+
+      - name: Build APKs
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          MYGO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          MYGO_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          INPUT_SIGNED: ${{ inputs.signed }}
+        run: |
+          set -euo pipefail
+          if [ "$INPUT_SIGNED" = "true" ]; then
+            test -n "${MYGO_ANDROID_KEYSTORE_PASSWORD:-}"
+          fi
+          mkdir -p release-assets
+          cd go
+
+          go tool mygo build -platform android/arm64
+          test -f "dist/android/hppet-${VERSION}.apk"
+          cp "dist/android/hppet-${VERSION}.apk" ../release-assets/hppet-android-arm64-release.apk
+
+          rm -rf .mygo/android/app/build dist/android/hppet-${VERSION}.apk dist/android/hppet-${VERSION}.aab
+
+          go tool mygo build -platform android/amd64
+          test -f "dist/android/hppet-${VERSION}.apk"
+          cp "dist/android/hppet-${VERSION}.apk" ../release-assets/hppet-android-x86_64-release.apk
+
+      - name: Verify APK signatures
+        env:
+          INPUT_SIGNED: ${{ inputs.signed }}
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -path '*/apksigner' -type f 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "找不到 apksigner"
+            exit 1
+          fi
+          echo "signed=$INPUT_SIGNED"
+          for f in release-assets/*.apk; do
+            echo "== $f"
+            "$APKSIGNER" verify --print-certs "$f" | head -4
+          done
+
+      - name: List Android assets
+        run: |
+          set -euo pipefail
+          ls -la release-assets
+          sha256sum release-assets/*
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hppet-android
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Android to release
+        if: ${{ inputs.release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="app-v${VERSION}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "hppet v${VERSION}" --generate-notes --draft || true
+          gh release upload "$TAG" release-assets/* --clobber
+
+  summary:
+    name: Build summary
+    needs: [validate, windows, linux, android]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish updater manifest
+        if: ${{ inputs.release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="app-v${VERSION}"
+          mkdir -p sigs
+          gh release download "$TAG" -p "hppet-setup-${VERSION}-amd64.exe.sig" -D sigs
+          node - <<'NODE'
+          const fs = require("fs");
+          const version = process.env.VERSION;
+          const manifest = {
+            version,
+            notes: `hppet v${version}`,
+            pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+            platforms: {
+              "windows-x86_64": {
+                signature: fs
+                  .readFileSync(`sigs/hppet-setup-${version}-amd64.exe.sig`, "utf8")
+                  .trim(),
+                url: `https://github.com/xhaoh94/hppet/releases/download/app-v${version}/hppet-setup-${version}-amd64.exe`,
+              },
+            },
+          };
+          fs.writeFileSync("latest.json", JSON.stringify(manifest, null, 2) + "\n");
+          NODE
+          gh release upload "$TAG" latest.json --clobber
+
+          mkdir -p checksums
+          gh release download "$TAG" -D checksums
+          ( cd checksums && ls -1 | grep -v '^SHA256SUMS.txt$' | xargs -r sha256sum > SHA256SUMS.txt )
+          gh release upload "$TAG" checksums/SHA256SUMS.txt --clobber
+
+          if [ "${{ inputs.draft }}" != "true" ]; then
+            gh release edit "$TAG" --draft=false --latest
+          fi
+
+      - name: Sync fallback updater manifest
+        if: ${{ inputs.release && !inputs.draft }}
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          cp latest.json updates/latest.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add updates/latest.json
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git commit -m "chore: publish updater manifest for v${VERSION}"
+          git push
+
+      - name: Write summary
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ## 构建完成
+
+          - Windows x64：NSIS 安装包 `hppet-setup-<version>-amd64.exe`（含 minisign `.sig`）
+          - Linux x64：tar.gz + `install.sh` + `PKGBUILD`（附图标）
+          - Android：arm64-v8a + x86_64 APK
+
+          勾选 release 时，产物已直接上传到 GitHub Release，并生成 `latest.json`
+          与 `SHA256SUMS.txt` 作为 Release 资产。本地无需下载或重新上传。
+          EOF
