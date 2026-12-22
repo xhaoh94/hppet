@@ -44,8 +44,17 @@ object EasyTierJNI {
     fun loadedPath(): String? = loadedPath
 
     /** EasyTier 原生实例事件（代理网段、DHCP 地址、节点变化），可选能力。 */
-    fun interface InstanceEventCallback {
+    interface InstanceEventCallback {
         fun onEvent(eventInstanceName: String, event: String)
+
+        /**
+         * 带事件载荷的重载（payloadJson 为 GlobalCtxEvent 的 JSON，如
+         * {"PeerConnAdded":{...}}）。新内核优先走这个签名；旧内核只会调用
+         * 两参版本，新服务包同时实现两者。
+         */
+        fun onEvent(eventInstanceName: String, event: String, payloadJson: String) {
+            onEvent(eventInstanceName, event)
+        }
     }
 
     /**

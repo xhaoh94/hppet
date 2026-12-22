@@ -14,8 +14,8 @@ android {
         applicationId = "com.ylk.hppet.vpn"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1012
-        versionName = "0.1.12"
+        versionCode = 1013
+        versionName = "0.1.13"
     }
 
     val androidKeystorePath = System.getenv("HPPET_ANDROID_KEYSTORE")

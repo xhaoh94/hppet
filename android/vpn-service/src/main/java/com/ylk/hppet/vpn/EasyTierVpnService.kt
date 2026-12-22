@@ -103,8 +103,10 @@ class EasyTierVpnService : VpnService() {
     @Volatile
     private var followAppExit = false
 
-    /** 原生事件到达时唤醒路由监测线程；旧内核只靠超时轮询。 */
+    /** 原生事件唤醒路由监测，旧会话迟到的回调不能改变新会话。 */
     private val routeSignal = Semaphore(0)
+    private val eventGeneration = AtomicInteger(0)
+    private val tunRevision = AtomicInteger(0)
 
     private var vpnInterface: ParcelFileDescriptor? = null
     @Volatile private var running = false
@@ -134,6 +136,23 @@ class EasyTierVpnService : VpnService() {
             .setPackage(MAIN_APP_PACKAGE)
             .putExtra("recoveryFailed", recoveryFailed)
         sendBroadcast(change, "com.ylk.hppet.permission.CONNECT_VPN")
+        // 主包注册了事件回调时同步推一条，替代它的 2 秒状态轮询。
+        VpnEventHub.send(eventSnapshotJson("state_changed"))
+    }
+
+    /** 组装一条推给主包的事件 JSON，附带当前会话快照与可选的事件载荷。 */
+    private fun eventSnapshotJson(type: String, payloadJson: String = ""): String = synchronized(this) {
+        org.json.JSONObject().apply {
+            put("type", type)
+            put("running", running)
+            put("ipv4", currentParams?.ipv4s?.firstOrNull() ?: "")
+            put("instanceName", sessionArgs?.instanceName ?: instanceName)
+            put("recovery", recovery)
+            put("error", lastError ?: "")
+            if (payloadJson.isNotEmpty() && payloadJson != "{}") {
+                runCatching { put("payload", org.json.JSONObject(payloadJson)) }
+            }
+        }.toString()
     }
 
     /** 当前已生效的 TUN 路由（含自动补上的虚拟网段） */
@@ -142,6 +161,7 @@ class EasyTierVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        VpnEventHub.attach(this)
         ensureChannel(this)
         // 不在 onCreate 里 startForeground：主进程绑定服务只是为了查询状态，
         // 没连接时不应该弹出常驻通知。
@@ -207,7 +227,9 @@ class EasyTierVpnService : VpnService() {
                         is InterruptedException -> "连接已取消"
                         else -> t.message ?: t.javaClass.simpleName
                     }
-                    fail(message)
+                    synchronized(this) {
+                        if (startThread === Thread.currentThread()) fail(message)
+                    }
                     errorJson(message)
                 }
                 result.set(value)
@@ -228,7 +250,10 @@ class EasyTierVpnService : VpnService() {
         }
         synchronized(this) {
             if (startThread === thread) {
-                if (!finished) stopVpnLocked(deleteInstance = true)
+                if (!finished) {
+                    thread.interrupt()
+                    fail("启动超时")
+                }
                 startThread = null
             }
         }
@@ -253,28 +278,23 @@ class EasyTierVpnService : VpnService() {
             if (EasyTierJNI.runNetworkInstance(args.config) != 0) {
                 throw RuntimeException(EasyTierJNI.getLastError() ?: "EasyTier 启动失败")
             }
-            if (startThread !== Thread.currentThread()) {
-                // 取消可能发生在 JNI 创建实例期间，这时 stopVpn 尚未看到新实例。
-                synchronized(this) {
+            val eventsEnabled = synchronized(this) {
+                if (startThread !== Thread.currentThread()) {
+                    // 取消可能发生在 JNI 创建实例期间，不能覆盖下一会话的订阅。
                     if (instanceName != args.instanceName) runCatching { EasyTierJNI.stopInstance(args.instanceName) }
+                    return errorJson("连接已取消")
                 }
-                return errorJson("连接已取消")
+                enableInstanceEvents(args.instanceName)
             }
-            val eventsEnabled = enableInstanceEvents(args.instanceName)
 
             var ipv4 = args.ipv4.orEmpty()
             var initialProxyRoutes: List<String> = emptyList()
             if (ipv4.isEmpty()) {
+                VpnEventHub.send(eventSnapshotJson("dhcp_waiting"))
                 val (resolvedIpv4, proxyRoutes) =
                     waitForNetwork(args.instanceName, args.waitForIpMs, eventsEnabled)
                 ipv4 = resolvedIpv4.ifEmpty {
-                    throw RuntimeException(
-                        if (eventsEnabled) {
-                            "等待虚拟 IP 超时，请在配置中设置固定虚拟 IP"
-                        } else {
-                            "当前内核不支持事件通知，无法等待 DHCP 地址；请升级内核或在配置中设置固定虚拟 IP"
-                        },
-                    )
+                    throw RuntimeException("等待虚拟 IP 超时，请检查组网或在配置中设置固定虚拟 IP")
                 }
                 initialProxyRoutes = proxyRoutes
             }
@@ -311,8 +331,9 @@ class EasyTierVpnService : VpnService() {
                 }.onFailure { Log.w(TAG, "Cannot monitor VPN handover", it) }.getOrNull()
                 showForegroundNotification(args.title, args.text)
                 getSystemService(NotificationManager::class.java)?.cancel(RECOVERY_NOTICE_ID)
-                startRouteMonitor(args.instanceName, routes, eventsEnabled)
-                if (restored) sendStateChanged()
+                startRouteMonitor(args.instanceName, args.routes, eventsEnabled)
+                // 启动成功必须推状态：主包事件驱动模式下没有 2 秒轮询兜底。
+                sendStateChanged()
             }
             return successJson(ipv4)
         } catch (t: Throwable) {
@@ -333,66 +354,57 @@ class EasyTierVpnService : VpnService() {
         val proxyRoutes: List<String>,
     )
 
-    /**
-     * DHCP 模式启动内核后等待虚拟 IP 就绪。
-     * 只等待原生实例事件，不做定时轮询；旧内核没有事件能力时只读取一次快照。
-     */
+    /** 等待 DHCP 通告。仅在启动期间有限复核快照，以容忍事件丢失和旧内核。 */
     private fun waitForNetwork(
         instanceName: String,
         timeoutMs: Long,
         eventsEnabled: Boolean,
     ): Pair<String, List<String>> {
-        val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(1_000)
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs.coerceIn(1_000, 30_000)
         var ipv4 = ""
         var proxyRoutes: List<String> = emptyList()
 
         fun refreshSnapshot() {
-            val snapshot = collectSnapshot(instanceName)
-            if (snapshot.ipv4.isNotEmpty()) ipv4 = snapshot.ipv4
-            if (snapshot.proxyRoutes.isNotEmpty()) proxyRoutes = snapshot.proxyRoutes
+            val revision = tunRevision.get()
+            val snapshot = collectSnapshot(instanceName)?.takeIf { revision == tunRevision.get() }
+            ipv4 = snapshot?.ipv4.orEmpty()
+            proxyRoutes = snapshot?.proxyRoutes.orEmpty()
         }
 
         routeSignal.drainPermits()
         refreshSnapshot()
         if (ipv4.isNotEmpty() && proxyRoutes.isNotEmpty()) return ipv4 to proxyRoutes
-        if (!eventsEnabled) return ipv4 to proxyRoutes
-
-        var ipReadyAt = if (ipv4.isNotEmpty()) System.currentTimeMillis() + 1_500 else 0L
+        var ipReadyAt = if (ipv4.isNotEmpty()) SystemClock.elapsedRealtime() + 1_500 else 0L
         while (true) {
-            val now = System.currentTimeMillis()
+            val now = SystemClock.elapsedRealtime()
             if (now >= deadline) break
             if (ipReadyAt > 0 && now >= ipReadyAt) break
             val waitUntil = if (ipReadyAt > 0) minOf(ipReadyAt, deadline) else deadline
-            val signaled = routeSignal.tryAcquire(
-                waitUntil - now,
+            routeSignal.tryAcquire(
+                minOf(waitUntil - now, if (eventsEnabled) 2_000L else 500L),
                 TimeUnit.MILLISECONDS,
             )
+            routeSignal.drainPermits()
             refreshSnapshot()
-            if (ipv4.isNotEmpty() && ipReadyAt == 0L) {
-                ipReadyAt = System.currentTimeMillis() + 1_500
+            if (ipv4.isEmpty()) {
+                ipReadyAt = 0L
+            } else if (ipReadyAt == 0L) {
+                ipReadyAt = SystemClock.elapsedRealtime() + 1_500
             }
             if (ipv4.isNotEmpty() && proxyRoutes.isNotEmpty()) break
-            // 等待超时后只再读一次快照，不进入下一轮轮询。
-            if (!signaled) break
         }
         return ipv4 to proxyRoutes
     }
 
-    private fun collectSnapshot(instanceName: String): NetworkSnapshot {
+    private fun collectSnapshot(instanceName: String): NetworkSnapshot? {
         val raw = runCatching { EasyTierJNI.collectNetworkInfos(64) }.getOrNull()
-            ?: return NetworkSnapshot("", emptyList())
+            ?: return null
         return runCatching {
             val root = JSONObject(raw)
             val map = root.optJSONObject("map") ?: root
-            val key = when {
-                map.has(instanceName) -> instanceName
-                map.keys().hasNext() -> map.keys().next()
-                else -> return NetworkSnapshot("", emptyList())
-            }
-            val info = map.optJSONObject(key)
-                ?: return NetworkSnapshot("", emptyList())
-
-            val v4 = info.optJSONObject("my_node_info")?.optJSONObject("virtual_ipv4")
+            val info = map.optJSONObject(instanceName) ?: return null
+            val node = info.optJSONObject("my_node_info") ?: return null
+            val v4 = node.optJSONObject("virtual_ipv4")
             val addr = v4?.optJSONObject("address")?.optLong("addr", 0L)
                 ?: v4?.optLong("addr", 0L)
                 ?: 0L
@@ -412,7 +424,7 @@ class EasyTierVpnService : VpnService() {
                 }
             }
             NetworkSnapshot(ipv4, proxyRoutes.toList())
-        }.getOrElse { NetworkSnapshot("", emptyList()) }
+        }.getOrNull()
     }
 
     private fun formatIpv4(addr: Long): String = listOf(
@@ -427,15 +439,14 @@ class EasyTierVpnService : VpnService() {
      * 旧内核没有这两个 JNI 方法，runCatching 失败后回退到轮询。
      */
     private fun enableInstanceEvents(instanceName: String): Boolean {
+        val generation = eventGeneration.incrementAndGet()
         val callback = object : EasyTierJNI.InstanceEventCallback {
             override fun onEvent(eventInstanceName: String, event: String) {
-                if (eventInstanceName != instanceName) return
-                when (event) {
-                    "proxy_cidrs_updated",
-                    "dhcp_ip_changed",
-                    "event_lagged",
-                    -> routeSignal.release()
-                }
+                handleInstanceEvent(generation, eventInstanceName, event, "")
+            }
+
+            override fun onEvent(eventInstanceName: String, event: String, payloadJson: String) {
+                handleInstanceEvent(generation, eventInstanceName, event, payloadJson)
             }
         }
         val setResult = runCatching {
@@ -449,6 +460,7 @@ class EasyTierVpnService : VpnService() {
             EasyTierJNI.subscribeInstanceEvents(instanceName)
         }.getOrDefault(-1)
         if (subscribeResult != 0) {
+            runCatching { EasyTierJNI.setInstanceEventCallback(null) }
             Log.w(TAG, "subscribe instance events failed: $instanceName")
             return false
         }
@@ -456,10 +468,29 @@ class EasyTierVpnService : VpnService() {
         return true
     }
 
-    /**
-     * 路由更新：只响应原生实例事件，不做轮询，也不在旧内核上轮询兜底。
-     * 旧内核没有事件能力时只应用启动时的一次快照。
-     */
+    /** 内核实例事件统一入口：释放路由信号并带载荷转发给主包。 */
+    private fun handleInstanceEvent(
+        generation: Int,
+        eventInstanceName: String,
+        event: String,
+        payloadJson: String,
+    ) {
+        val json = synchronized(this) {
+            if (generation != eventGeneration.get() || eventInstanceName != instanceName) return
+            when (event) {
+                "dhcp_ip_conflicted", "dhcp_ip_changed", "event_lagged" -> {
+                    // ET 在应用 DHCP 变更前会卸下 TUN，即使恢复成原地址也需要重新绑定。
+                    tunRevision.incrementAndGet()
+                    routeSignal.release()
+                }
+                "proxy_cidrs_updated" -> routeSignal.release()
+            }
+            eventSnapshotJson(event, payloadJson)
+        }
+        VpnEventHub.send(json)
+    }
+
+    /** 事件驱动更新，读取失败或 DHCP 暂失地址时重试。旧内核只应用启动快照。 */
     private fun startRouteMonitor(
         instanceName: String,
         baseRoutes: List<String>,
@@ -467,49 +498,43 @@ class EasyTierVpnService : VpnService() {
     ) {
         stopRouteMonitor()
         val token = monitorToken.incrementAndGet()
+        val initialRevision = tunRevision.get()
         val thread = Thread {
-            var knownRoutes: Set<String> = emptySet()
-            var knownIpv4 = ""
-
-            fun applySnapshot(): Boolean {
-                if (!isRunning()) return false
+            var installedRevision = initialRevision
+            var retries = 0
+            // 先消费已有信号，再读取快照，保留读取过程中产生的下一次通知。
+            while (!Thread.currentThread().isInterrupted && token == monitorToken.get()) {
+                routeSignal.drainPermits()
+                val revision = tunRevision.get()
                 val snapshot = collectSnapshot(instanceName)
-                // 实例信息还没就绪或读取失败时跳过本轮，
-                // 否则会把已经生效的代理路由误判为“已消失”而重建。
-                if (snapshot.ipv4.isNotEmpty()) {
-                    val remote = snapshot.proxyRoutes.toSet()
-                    val ipv4Changed = snapshot.ipv4 != knownIpv4
-                    if (remote != knownRoutes || ipv4Changed) {
-                        knownRoutes = remote
-                        knownIpv4 = snapshot.ipv4
+                synchronized(this) {
+                    if (!running || token != monitorToken.get() || this.instanceName != instanceName) {
+                        return@Thread
+                    }
+                    if (snapshot != null && snapshot.ipv4.isNotEmpty() && revision == tunRevision.get()) {
                         updateRoutes(
-                            (baseRoutes + remote).distinct(),
+                            (baseRoutes + snapshot.proxyRoutes).distinct(),
                             snapshot.ipv4,
+                            reattach = revision != installedRevision,
                         )
+                        installedRevision = revision
+                        retries = 0
+                    } else {
+                        // 快照不可读或冲突后尚未分配新地址，不能把空快照当成路由撤销。
+                        retries++
                     }
                 }
-                return true
-            }
-
-            // 先清掉启动阶段残留的事件许可，再读取一次最新快照。
-            routeSignal.drainPermits()
-            if (!applySnapshot()) return@Thread
-
-            if (!eventsAvailable) {
-                Log.i(TAG, "instance events unavailable; dynamic route updates disabled")
-                return@Thread
-            }
-
-            while (!Thread.currentThread().isInterrupted && token == monitorToken.get()) {
+                if (!eventsAvailable || token != monitorToken.get()) return@Thread
                 try {
-                    routeSignal.acquire()
-                    // 合并短时间内的连续事件，避免反复读取 JNI 快照和重建 TUN。
+                    if (retries in 1..3 || installedRevision != tunRevision.get()) {
+                        routeSignal.tryAcquire(if (retries <= 3) 1L else 5L, TimeUnit.SECONDS)
+                    } else {
+                        routeSignal.acquire()
+                    }
                     Thread.sleep(EVENT_COALESCE_MS)
                 } catch (_: InterruptedException) {
                     break
                 }
-                routeSignal.drainPermits()
-                if (!applySnapshot()) break
             }
         }
         thread.isDaemon = true
@@ -662,7 +687,7 @@ class EasyTierVpnService : VpnService() {
      * 运行期更新路由。VpnService 不支持动态 addRoute，
      * 只能在路由变化时重建 TUN 并重新 setTunFd。
      */
-    fun updateRoutes(routes: List<String>, ipv4: String? = null) {
+    fun updateRoutes(routes: List<String>, ipv4: String? = null, reattach: Boolean = false) {
         synchronized(this) {
             if (!running) return
             val params = currentParams ?: return
@@ -681,7 +706,13 @@ class EasyTierVpnService : VpnService() {
                 nextRoutes.toSet() == currentRoutes.toSet() &&
                 sameAddress(next.ipv4s, params.ipv4s)
             ) {
-                return
+                if (!reattach) return
+                // ET 只借用 fd。地址和路由不变时，复用系统 VPN 网卡，避免系统再次切网。
+                val rebound = runCatching {
+                    val pfd = vpnInterface ?: return@runCatching false
+                    pfd.fileDescriptor.valid() && EasyTierJNI.setTunFd(instanceName, pfd.fd) == 0
+                }.getOrDefault(false)
+                if (rebound) return
             }
 
             Log.d(TAG, "updating VPN routes -> ${nextRoutes.toList()}")
@@ -729,6 +760,7 @@ class EasyTierVpnService : VpnService() {
     }
 
     private fun stopVpnLocked(deleteInstance: Boolean) {
+        eventGeneration.incrementAndGet()
         running = false
         currentParams = null
         currentRoutes = emptyList()

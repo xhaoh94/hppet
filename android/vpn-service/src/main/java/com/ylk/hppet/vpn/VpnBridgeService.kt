@@ -81,6 +81,11 @@ class VpnBridgeService : Service() {
         // 兼容已安装测试主包的 Binder 调用。恢复由会话管理，旧开关不再改变行为。
         override fun setAutoRecover(enabled: Boolean) = Unit
 
+        override fun setEventCallback(cb: IVpnEventCallback?) {
+            VpnEventHub.setCallback(cb)
+            Log.i(TAG, "event callback ${if (cb != null) "registered" else "cleared"}")
+        }
+
         override fun installKernel(fd: ParcelFileDescriptor, version: String): String {
             val safeVersion = version.trim()
                 .replace(Regex("[^A-Za-z0-9._-]"), "_")

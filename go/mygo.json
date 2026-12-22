@@ -1,0 +1,20 @@
+{
+  "name": "hppet",
+  "identifier": "com.ylk.hppet",
+  "version": "0.3.0",
+  "windows": {
+    "installerInclude": "build/windows/installer.nsh"
+  },
+  "android": {
+    "minSdk": 26,
+    "permissions": [
+      "CHANGE_NETWORK_STATE"
+    ],
+    "splash": "#ffffff",
+    "splashDark": "#0f172a",
+    "gradle": {
+      "mirror": "https://mirrors.cloud.tencent.com/gradle",
+      "networkTimeout": 60000
+    }
+  }
+}

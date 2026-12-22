@@ -11,8 +11,9 @@ Unicode true
   !define VERSION "0.0.0"
 !endif
 
-!define APP_EXE "hppet-desktop.exe"
-!define LEGACY_EXE "hppet.exe"
+!define APP_EXE "hppet.exe"
+; 0.2 早期版本的主程序名，安装时清理掉，不再保留副本。
+!define LEGACY_EXE "hppet-desktop.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\hppet"
 
 Name "hppet"
@@ -101,8 +102,8 @@ Section "hppet" SecInstall
   SetOutPath "$INSTDIR"
   File "..\target\release\${APP_EXE}"
 
-  ; 旧版快捷方式指向 hppet.exe，保留同名副本让旧快捷方式也能启动新版。
-  CopyFiles /SILENT "$INSTDIR\${APP_EXE}" "$INSTDIR\${LEGACY_EXE}"
+  ; 0.2 早期版本装的是 hppet-desktop.exe，删掉避免两个版本并存。
+  Delete "$INSTDIR\${LEGACY_EXE}"
 
   CreateDirectory "$SMPROGRAMS"
   CreateShortcut "$SMPROGRAMS\hppet.lnk" "$INSTDIR\${APP_EXE}"

@@ -21,6 +21,14 @@ releases/
 ci/*.exe
 *.apk
 *.aab
+# 服务包 APK 是 Android 构建输入，需要入库
+!go/modules/androidbridge/kotlin/src/main/assets/vpn-service.apk
+
+# Go / mygo build artifacts
+go/.mygo/
+go/dist/
+go/.ui-shots/
+go/hppet-go*.exe
 
 # Android signing / local SDK config
 *.jks

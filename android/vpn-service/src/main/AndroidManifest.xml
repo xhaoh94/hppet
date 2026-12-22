@@ -19,6 +19,8 @@
         <package android:name="com.ylk.hppet" />
     </queries>
 
+    <uses-permission android:name="com.ylk.hppet.permission.CONNECT_VPN" />
+
     <application
         android:name=".VpnComponentApplication"
         android:allowBackup="false"

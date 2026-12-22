@@ -18,5 +18,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "hppet"
-include(":app")
 include(":vpn-service")
