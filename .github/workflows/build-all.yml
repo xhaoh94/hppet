@@ -250,30 +250,6 @@ jobs:
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
-      - name: Configure Gradle mirrors
-        run: |
-          mkdir -p "$HOME/.gradle"
-          cat > "$HOME/.gradle/init.gradle" <<'EOF'
-          beforeSettings { settings ->
-              settings.pluginManagement.repositories {
-                  maven { url = 'https://maven.aliyun.com/repository/gradle-plugin' }
-                  maven { url = 'https://maven.aliyun.com/repository/google' }
-                  maven { url = 'https://maven.aliyun.com/repository/public' }
-                  gradlePluginPortal()
-                  google()
-                  mavenCentral()
-              }
-          }
-          allprojects {
-              repositories {
-                  maven { url = 'https://maven.aliyun.com/repository/google' }
-                  maven { url = 'https://maven.aliyun.com/repository/public' }
-                  google()
-                  mavenCentral()
-              }
-          }
-          EOF
-
       - name: Configure mygo.json for CI
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
