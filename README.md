@@ -145,18 +145,20 @@ JNI 对 EasyTier v2.6.x 会在构建时把 `easytier-ffi` 静态合并进 JNI，
 
 ## 应用发布
 
-构建在本地完成，产物手动上传到 GitHub Release：
+通过 GitHub Actions 的 `Build All Platforms` workflow（`.github/workflows/build-all.yml`）手动触发，本地不需要构建或上传：
 
 ```bash
-cd go
-# 两次构建默认输出同名 APK，按当前版本分别留存。
-version=0.3.0
-go tool mygo build -platform android/amd64
-cp "dist/android/hppet-$version.apk" "dist/android/hppet-$version-x86_64.apk"
-go tool mygo build -platform android/arm64
-cp "dist/android/hppet-$version.apk" "dist/android/hppet-$version-arm64-v8a.apk"
-go tool mygo build            # 桌面端：当前平台的安装包
+gh workflow run build-all.yml --ref main \
+  -f signed=true -f release=true -f draft=false -f version=0.3.0
 ```
+
+- 版本号读取自 `go/mygo.json`，输入的 `version` 用于校验一致
+- Windows：`hppet-setup-<版本>-amd64.exe` 及其 `.sig`
+- Linux：`hppet-<版本>-linux-amd64.tar.gz`、`install.sh`、`PKGBUILD` 与图标
+- Android：`hppet-android-arm64-release.apk`、`hppet-android-x86_64-release.apk`
+- 各平台 job 先创建草稿 Release；`summary` job 生成 `latest.json` 与 `SHA256SUMS.txt`，在 `draft=false` 时正式发布并同步 `updates/latest.json`
+
+需要在 GitHub Secrets 中配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_STORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。`draft=true` 时只创建草稿，确认后手动 `gh release edit app-v<版本> --draft=false --latest` 并同步 `updates/latest.json`。
 
 Windows 安装包由 MyGo 调用 NSIS 生成，输出在 `go/dist/windows-amd64/`。`go/mygo.json` 的 `windows.installerInclude` 引入 [installer.nsh](go/build/windows/installer.nsh)。`ci/installer.nsi` 仅用于旧客户端。
 

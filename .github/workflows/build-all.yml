@@ -2,7 +2,7 @@ name: Build All Platforms
 
 # 只手动触发。signed=true 且 release=true 时，构建完成后会直接把产物上传到
 # GitHub Release，并生成最新的 latest.json 与 SHA256SUMS.txt 作为 Release 资产，
-# 全程无需本地下载。正式发布前请阅读 docs/RELEASE.md；发布动作必须由维护者明确确认。
+# 全程无需本地下载。发布动作必须由维护者明确确认。
 
 on:
   workflow_dispatch:
