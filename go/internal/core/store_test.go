@@ -12,6 +12,9 @@ func TestSettingsRoundTrip(t *testing.T) {
 	if !st.Settings.VPNFollowAppExit {
 		t.Fatal("new install should default vpnFollowAppExit to true")
 	}
+	if st.Settings.AutoStart || st.Settings.AutoConnect {
+		t.Fatal("new install should not enable autoStart or autoConnect by default")
+	}
 	if st.Settings.PeerColumns == nil {
 		t.Fatal("new install should initialize peerColumns")
 	}

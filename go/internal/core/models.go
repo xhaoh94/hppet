@@ -132,6 +132,8 @@ type Settings struct {
 func DefaultSettings() Settings {
 	return Settings{
 		VPNFollowAppExit: true,
+		AutoStart:        false,
+		AutoConnect:      false,
 		SilentStart:      true,
 		MinimizeToTray:   true,
 		PeerColumns: []string{

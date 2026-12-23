@@ -23,7 +23,7 @@ on:
         type: boolean
         default: true
       version:
-        description: "可选：校验版本号，例如 0.3.0；留空则使用仓库当前版本"
+        description: "可选：校验版本号，例如 0.3.1；留空则使用仓库当前版本"
         required: false
         type: string
         default: ""
@@ -185,6 +185,55 @@ jobs:
           cp "$dir/install.sh" "$dir/PKGBUILD" ../release-assets/
           cp "$dir/hppet-256x256.png" "$dir/hppet-512x512.png" ../release-assets/
           chmod +x ../release-assets/install.sh
+
+      - name: Package AppImage
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          dir="go/dist/linux-amd64"
+          app_dir="$PWD/build-appimage/AppDir"
+          rm -rf "$PWD/build-appimage"
+          mkdir -p "$app_dir/usr/bin" "$app_dir/usr/share/icons/hicolor/256x256/apps" "$app_dir/usr/share/applications"
+          cp "$dir/hppet" "$app_dir/usr/bin/hppet"
+          cp "$dir/hppet-256x256.png" "$app_dir/hppet.png"
+          cp "$dir/hppet-256x256.png" "$app_dir/usr/share/icons/hicolor/256x256/apps/hppet.png"
+          cp "$dir/hppet.desktop" "$app_dir/hppet.desktop"
+          cp "$dir/hppet.desktop" "$app_dir/usr/share/applications/hppet.desktop"
+          ln -s hppet.png "$app_dir/.DirIcon"
+          cat > "$app_dir/AppRun" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/hppet" "$@"
+          EOF
+          chmod +x "$app_dir/AppRun" "$app_dir/usr/bin/hppet"
+
+          curl -fsSL -o appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 ./appimagetool "$app_dir" "release-assets/hppet-linux-x86_64.AppImage"
+
+          # 解包核对 AppImage 内的程序与桌面入口
+          mkdir -p "$RUNNER_TEMP/appimage-check"
+          (cd "$RUNNER_TEMP/appimage-check" && rm -rf squashfs-root && "$GITHUB_WORKSPACE/release-assets/hppet-linux-x86_64.AppImage" --appimage-extract >/dev/null)
+          test -x "$RUNNER_TEMP/appimage-check/squashfs-root/AppRun"
+          test -x "$RUNNER_TEMP/appimage-check/squashfs-root/usr/bin/hppet"
+          test -f "$RUNNER_TEMP/appimage-check/squashfs-root/hppet.desktop"
+
+      - name: Sign AppImage
+        if: ${{ inputs.signed }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "缺少 TAURI_SIGNING_PRIVATE_KEY secret"
+            exit 1
+          fi
+          npm install -g @tauri-apps/cli@^2
+          tauri signer sign -k "$TAURI_SIGNING_PRIVATE_KEY" -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" release-assets/hppet-linux-x86_64.AppImage
+          test -s release-assets/hppet-linux-x86_64.AppImage.sig
 
       - name: List Linux assets
         run: |
@@ -372,7 +421,7 @@ jobs:
           set -euo pipefail
           TAG="app-v${VERSION}"
           mkdir -p sigs
-          gh release download "$TAG" -p "hppet-setup-${VERSION}-amd64.exe.sig" -D sigs
+          gh release download "$TAG" -p "hppet-setup-${VERSION}-amd64.exe.sig" -p "hppet-linux-x86_64.AppImage.sig" -D sigs
           node - <<'NODE'
           const fs = require("fs");
           const version = process.env.VERSION;
@@ -386,6 +435,12 @@ jobs:
                   .readFileSync(`sigs/hppet-setup-${version}-amd64.exe.sig`, "utf8")
                   .trim(),
                 url: `https://github.com/xhaoh94/hppet/releases/download/app-v${version}/hppet-setup-${version}-amd64.exe`,
+              },
+              "linux-x86_64": {
+                signature: fs
+                  .readFileSync("sigs/hppet-linux-x86_64.AppImage.sig", "utf8")
+                  .trim(),
+                url: `https://github.com/xhaoh94/hppet/releases/download/app-v${version}/hppet-linux-x86_64.AppImage`,
               },
             },
           };
@@ -424,7 +479,7 @@ jobs:
           ## 构建完成
 
           - Windows x64：NSIS 安装包 `hppet-setup-<version>-amd64.exe`（含 minisign `.sig`）
-          - Linux x64：tar.gz + `install.sh` + `PKGBUILD`（附图标）
+          - Linux x64：AppImage `hppet-linux-x86_64.AppImage`（含 minisign `.sig`），另附 tar.gz + `install.sh` + `PKGBUILD`（附图标）
           - Android：arm64-v8a + x86_64 APK
 
           勾选 release 时，产物已直接上传到 GitHub Release，并生成 `latest.json`

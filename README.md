@@ -149,14 +149,14 @@ JNI 对 EasyTier v2.6.x 会在构建时把 `easytier-ffi` 静态合并进 JNI，
 
 ```bash
 gh workflow run build-all.yml --ref main \
-  -f signed=true -f release=true -f draft=false -f version=0.3.0
+  -f signed=true -f release=true -f draft=false -f version=0.3.1
 ```
 
 - 版本号读取自 `go/mygo.json`，输入的 `version` 用于校验一致
 - Windows：`hppet-setup-<版本>-amd64.exe` 及其 `.sig`
-- Linux：`hppet-<版本>-linux-amd64.tar.gz`、`install.sh`、`PKGBUILD` 与图标
+- Linux：`hppet-linux-x86_64.AppImage` 及其 `.sig`，另附 `hppet-<版本>-linux-amd64.tar.gz`、`install.sh`、`PKGBUILD` 与图标
 - Android：`hppet-android-arm64-release.apk`、`hppet-android-x86_64-release.apk`
-- 各平台 job 先创建草稿 Release；`summary` job 生成 `latest.json` 与 `SHA256SUMS.txt`，在 `draft=false` 时正式发布并同步 `updates/latest.json`
+- 各平台 job 先创建草稿 Release；`summary` job 生成 `latest.json`（含 `windows-x86_64` 与 `linux-x86_64`）与 `SHA256SUMS.txt`，在 `draft=false` 时正式发布并同步 `updates/latest.json`
 
 需要在 GitHub Secrets 中配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_STORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`、`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。`draft=true` 时只创建草稿，确认后手动 `gh release edit app-v<版本> --draft=false --latest` 并同步 `updates/latest.json`。
 
@@ -180,7 +180,7 @@ Windows 安装包由 MyGo 调用 NSIS 生成，输出在 `go/dist/windows-amd64/
 清单包含当前平台的下载地址与 minisign 签名，下载后先校验签名再安装：
 Windows 运行安装包（`/P /UPDATE /R`，安装完成后自动重启），Linux 直接替换当前 AppImage。
 
-发布 Windows 0.3 时，将 `latest.json` 中的 `platforms.windows-x86_64` 指向该次构建的 **NSIS 安装包**（例如 `hppet-setup-0.3.0-amd64.exe`），并填写对应安装包的 minisign 签名。0.2 的更新器可以直接调用它。
+发布 0.3 时，`latest.json` 中的 `platforms.windows-x86_64` 指向该次构建的 **NSIS 安装包**（例如 `hppet-setup-0.3.1-amd64.exe`），`platforms.linux-x86_64` 指向 **AppImage**（`hppet-linux-x86_64.AppImage`），并分别填写对应安装包的 minisign 签名。0.2 的更新器可以直接调用 Windows 安装包。
 
 - 安装器优先沿用 0.2 卸载项 `hppet` 记录的原目录，包括自定义路径。升级后仅保留 `com.ylk.hppet` 卸载项，后续更新继续使用该目录。
 - 两个版本已分别登记时，合并到 0.2 目录并清理另一目录的程序文件。保留用户其他文件和 `%APPDATA%\com.ylk.hppet` 下的配置。
