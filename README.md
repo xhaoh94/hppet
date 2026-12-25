@@ -201,7 +201,7 @@ JNI 对 EasyTier v2.6.x 会在构建时把 `easytier-ffi` 静态合并进 JNI，
 
 ```bash
 gh workflow run build-all.yml --ref main \
-  -f signed=true -f release=true -f draft=false -f version=0.3.3
+  -f signed=true -f release=true -f draft=false -f version=0.3.4
 ```
 
 - 版本号读取自 `go/mygo.json`，输入的 `version` 用于校验一致
@@ -232,7 +232,7 @@ Windows 安装包由 MyGo 调用 NSIS 生成，输出在 `go/dist/windows-amd64/
 清单包含当前平台的下载地址与 minisign 签名，下载后先校验签名再安装：
 Windows 运行安装包（`/P /UPDATE /R`，安装完成后自动重启），Linux 直接替换当前 AppImage。
 
-发布 0.3 时，`latest.json` 中的 `platforms.windows-x86_64` 指向该次构建的 **NSIS 安装包**（例如 `hppet-setup-0.3.3-amd64.exe`），`platforms.linux-x86_64` 指向 **AppImage**（`hppet-linux-x86_64.AppImage`），并分别填写对应安装包的 minisign 签名。0.2 的更新器可以直接调用 Windows 安装包。
+发布 0.3 时，`latest.json` 中的 `platforms.windows-x86_64` 指向该次构建的 **NSIS 安装包**（例如 `hppet-setup-0.3.4-amd64.exe`），`platforms.linux-x86_64` 指向 **AppImage**（`hppet-linux-x86_64.AppImage`），并分别填写对应安装包的 minisign 签名。0.2 的更新器可以直接调用 Windows 安装包。
 
 - 安装器优先沿用 0.2 卸载项 `hppet` 记录的原目录，包括自定义路径。升级后仅保留 `com.ylk.hppet` 卸载项，后续更新继续使用该目录。
 - 两个版本已分别登记时，合并到 0.2 目录并清理另一目录的程序文件。保留用户其他文件和 `%APPDATA%\com.ylk.hppet` 下的配置。
@@ -244,7 +244,8 @@ Windows 运行安装包（`/P /UPDATE /R`，安装完成后自动重启），Lin
 - 优先使用 `hppet-android-universal-release.apk`；没有时按设备 ABI 回退到 `hppet-android-arm64-release.apk` / `hppet-android-x86_64-release.apk`
 - 下载在应用内完成并写入应用私有目录，完成后校验 Release 资产公布的 SHA-256
 - 安装时打开系统安装器，首次需要允许 hppet 安装未知应用
-- 发布新版本时必须同步更新 `go/mygo.json` 的 `version` 与 `android.versionCode`；为兼容 0.2.x 的旧 `versionCode`，使用 `major×1000000 + minor×10000 + patch×100`（例如 0.3.3 为 `30300`），否则 Android 会按降级拒绝覆盖安装
+- 发布新版本时必须同步更新 `go/mygo.json` 的 `version` 与 `android.versionCode`；为兼容 0.2.x 的旧 `versionCode`，使用 `major×1000000 + minor×10000 + patch×100`（例如 0.3.4 为 `30400`），否则 Android 会按降级拒绝覆盖安装
+- `go/mygo.json` 的 `android.launcherAlias` 固定为旧版启动入口 `dev.cpui.CpuiActivity`，用于保留并刷新 0.2.x 桌面快捷方式的名称和图标，避免升级后仍显示旧名称或出现重复图标
 
 ## 安卓端已知限制
 

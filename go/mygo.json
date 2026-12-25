@@ -2,7 +2,7 @@
   "name": "hppdesk",
   "slug": "hppet",
   "identifier": "com.ylk.hppet",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "windows": {
     "displayName": "hppdesk",
     "installDirName": "hppet",
@@ -10,7 +10,8 @@
   },
   "android": {
     "minSdk": 26,
-    "versionCode": 30300,
+    "versionCode": 30400,
+    "launcherAlias": "dev.cpui.CpuiActivity",
     "extractNativeLibs": true,
     "permissions": [
       "CHANGE_NETWORK_STATE"
