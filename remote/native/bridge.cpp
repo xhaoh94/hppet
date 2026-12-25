@@ -4,6 +4,7 @@
 #include "rtc/Input.h"
 #include "media/DesktopSync.h"
 #include "media/Desktop.h"
+#include "media/TimerResolution.h"
 #include <tailrtc.h>
 #include <deque>
 #include <atomic>
@@ -31,6 +32,9 @@ struct Session {
     std::vector<std::unique_ptr<Decoder>> retired;
     std::shared_ptr<tv::StreamStats> stats=std::make_shared<tv::StreamStats>();
     std::unique_ptr<tv::VideoPipeline> video;
+    std::unique_ptr<tv::ScopedTimerResolution> timer;
+    tv::H264Profile h264Profile{tv::H264Profile::Baseline};
+    std::string h264LevelId{"42e03c"};
     tv::Input input{RECT{},[](void*,UINT count,const INPUT* events){
         if(desktop()) SendInput(count,const_cast<INPUT*>(events),sizeof(INPUT));
     }};
@@ -39,6 +43,7 @@ struct Session {
         active=false;
         input.close();
         video.reset();
+        timer.reset();
         staging.Reset();
         raw.reset();
         tailrtc_destroy(rtc);
@@ -103,11 +108,12 @@ static void *create(const char *local,const char *peer,int viewer,int control,in
     s->com=true;
     if(FAILED(MFStartup(MF_VERSION,MFSTARTUP_LITE))) return nullptr;
     s->mf=true;
+    s->timer=std::make_unique<tv::ScopedTimerResolution>(1);
     s->local=local; s->peer=peer; s->viewer=viewer!=0; s->control=control!=0;
     tailrtc_config_t c{};
     c.video_codec=s->codec=static_cast<tailrtc_video_codec_t>(codec);
     c.user_data=s.get();
-    c.bind_ipv4=s->local.c_str(); c.peer_ipv4=s->peer.c_str(); c.mtu=1140;
+    c.bind_ipv4=s->local.c_str(); c.peer_ipv4=s->peer.c_str(); c.mtu=1200;
     c.on_disconnected=[](void *ud){static_cast<Session*>(ud)->stopped=true;};
     c.on_request_keyframe=[](void *ud){static_cast<Session*>(ud)->stats->forceKeyFrame=true;};
     c.on_target_bitrate=[](void *ud,uint32_t b){static_cast<Session*>(ud)->bitrate=(int)b;};
@@ -128,9 +134,24 @@ static void *create(const char *local,const char *peer,int viewer,int control,in
     if(!s->rtc) return nullptr;
     return s.release();
 }
+static std::string h264LevelFromSDP(const char *sdp){
+    if(!sdp) return {};
+    const std::string text(sdp);
+    size_t at=text.find("profile-level-id=");
+    if(at==std::string::npos) return {};
+    at+=17;
+    size_t end=at;
+    while(end<text.size() && ((text[end]>='0'&&text[end]<='9')||(text[end]>='a'&&text[end]<='f')||(text[end]>='A'&&text[end]<='F'))) ++end;
+    if(end-at<4) return {};
+    return text.substr(at,std::min<size_t>(6,end-at));
+}
 static int signalSDP(void *handle,const char *desc,char *out,int cap){
     auto &s=*static_cast<Session*>(handle);
     if(s.viewer) return desc?tailrtc_apply_answer(s.rtc,desc):tailrtc_create_offer(s.rtc,out,cap);
+    if(auto id=h264LevelFromSDP(desc);!id.empty()){
+        s.h264LevelId=id;
+        s.h264Profile=tv::h264ProfileFromLevelId(id);
+    }
     const char *ip=s.local.c_str();
     return tailrtc_handle_offer(s.rtc,desc,&ip,1,out,cap);
 }
@@ -152,10 +173,12 @@ static int stream(void *handle,int width,int height,int fps,int bps,uint32_t scr
     s.stats->maxBitrate=bps;
     tailrtc_set_bitrate_limits(s.rtc,300000,bps);
     // Match the receiver's negotiated envelope, without upscaling the selected output.
-    const auto limits=s.codec==TAILRTC_CODEC_H264 ? tv::resolveH264Limits("42e03c")
+    const auto limits=s.codec==TAILRTC_CODEC_H264 ? tv::resolveH264Limits(s.h264LevelId)
+        : s.codec==TAILRTC_CODEC_H265 ? tv::resolveHevcLimits("")
         : tv::CaptureLimits{1,3840*2160,3840*2160*120,3840};
     tv::CaptureFitPolicy policy{limits,width,height};
-    if(s.codec!=TAILRTC_CODEC_H264){
+    const bool nativeHevc=s.codec==TAILRTC_CODEC_H265 && tv::supportsHardwareHEVC();
+    if(s.codec!=TAILRTC_CODEC_H264 && !nativeHevc){
         auto bounds=it->bounds;
         auto size=tv::fittedPixelSize(bounds.right-bounds.left,bounds.bottom-bounds.top,fps,policy.limits,width,height);
         s.staging.Reset();
@@ -165,16 +188,17 @@ static int stream(void *handle,int width,int height,int fps,int bps,uint32_t scr
         s.active=true;
         return 0;
     }
-    s.video=std::make_unique<tv::VideoPipeline>(*it,s.stats,tv::VideoCodec::H264,
-        tv::H264Profile::Baseline,policy,bps,
+    s.video=std::make_unique<tv::VideoPipeline>(*it,s.stats,
+        nativeHevc ? tv::VideoCodec::H265 : tv::VideoCodec::H264,
+        nativeHevc ? tv::H264Profile::Baseline : s.h264Profile,policy,bps,
         [&s](const tv::EncodedPacket &p,uint32_t ts){
             if(s.stopped || !desktop()){ s.stopped=true; return; }
             tailrtc_video_frame_t f{};
-            f.data=p.data; f.len=p.size; f.rtp_timestamp_90khz=ts; f.is_keyframe=p.key;
+            f.codec=s.codec; f.data=p.data; f.len=p.size; f.rtp_timestamp_90khz=ts; f.is_keyframe=p.key;
             if(tailrtc_send_video_frame_ex(s.rtc,&f)<0) s.stats->forceKeyFrame=true;
         },[&s](RECT bounds){s.input.setBounds(bounds);},[&s](){s.stopped=true;});
     s.active=true;
-    return 0;
+    return nativeHevc ? 1 : 0;
 }
 // Reuse the same selected-output capture, scaling, desktop isolation and input
 // bounds for the software codecs. Only the locked media thread calls capture.

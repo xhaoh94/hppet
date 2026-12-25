@@ -80,9 +80,15 @@ type media struct {
 }
 
 func openMedia(local, peer string, view, control bool, codec remote.Codec) (*media, error) {
-	path, err := codecTool(codec, view)
-	if err != nil {
-		return nil, err
+	var path string
+	// Windows 主机优先使用 Media Foundation 硬件 HEVC；只有硬件不可用时
+	// 才回退到 FFmpeg libx265，因此不在这里提前探测 FFmpeg。
+	if view || codec != remote.H265 {
+		var err error
+		path, err = codecTool(codec, view)
+		if err != nil {
+			return nil, err
+		}
 	}
 	a, b := C.CString(local), C.CString(peer)
 	defer C.free(unsafe.Pointer(a))
@@ -123,9 +129,16 @@ func (m *media) signal(s string) (string, error) {
 }
 
 func (m *media) stream(q remote.Quality) error {
-	if !q.Valid() || q.Codec != m.codec || C.stream(m.ptr, C.int(q.Width), C.int(q.Height), C.int(q.FPS), C.int(q.Mbps*1000000), C.uint32_t(m.screen)) != 0 {
+	if !q.Valid() || q.Codec != m.codec {
 		return errors.New("无法共享所选屏幕")
 	}
+	rc := int(C.stream(m.ptr, C.int(q.Width), C.int(q.Height), C.int(q.FPS), C.int(q.Mbps*1000000), C.uint32_t(m.screen)))
+	if rc < 0 {
+		return errors.New("无法共享所选屏幕")
+	}
+	// 主机 H.265 硬件编码由原生 VideoPipeline 直接采集/编码/发送，
+	// Go 侧无需再启动 FFmpeg 软件编码泵。
+	m.native = rc == 1
 	m.startExtra(q)
 	return nil
 }
@@ -155,7 +168,7 @@ func (m *media) encoded() (videoUnit, error) {
 }
 
 func (m *media) read(dst []byte, gpu bool) (picture, error) {
-	if m.codec != remote.H264 {
+	if m.codec != remote.H264 || m.native {
 		return m.readExtra(dst)
 	}
 	var pic C.hp_picture

@@ -392,7 +392,7 @@ hp_host *hp_open(const char *local, const char *peer, int control,int codec) {
     snprintf(h->local, sizeof(h->local), "%s", local);
     snprintf(h->peer, sizeof(h->peer), "%s", peer);
     h->codec=(tailrtc_video_codec_t)codec;
-    tailrtc_config_t cfg = {.video_codec=h->codec,.bind_ipv4 = h->local, .peer_ipv4 = h->peer, .mtu = 1140,
+    tailrtc_config_t cfg = {.video_codec=h->codec,.bind_ipv4 = h->local, .peer_ipv4 = h->peer, .mtu = 1200,
         .user_data = h, .on_disconnected = disconnect, .on_request_keyframe = keyframe,
         .on_target_bitrate = bitrate, .on_datachannel_message = control ? enqueue : NULL};
     h->rtc = tailrtc_create(&cfg);

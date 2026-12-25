@@ -1,6 +1,7 @@
 #include "RtcMedia.h"
 #include "../media/CapturePolicy.h"
 #include "../media/DesktopSync.h"
+#include "../media/TimerResolution.h"
 #include <roapi.h>
 #include <algorithm>
 #include <chrono>
@@ -34,6 +35,7 @@ VideoPipeline::VideoPipeline(Display display,
         int consecutiveDesktopSwitches = 0;
         bool lastCursorEmbedded = false;
         const char* lastCursorShape = "default";
+        ScopedTimerResolution timerResolution(1);
         constexpr int kMaxConsecutiveErrors = 15;
         const auto epoch = std::chrono::steady_clock::now();
         bool respawnedForDesktop = false;

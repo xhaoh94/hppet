@@ -17,7 +17,7 @@ static tailrtc_t *receiver(char *local, char *peer,int codec) {
     tailrtc_config_t cfg = {0};
     cfg.bind_ipv4 = local;
     cfg.peer_ipv4 = peer;
-    cfg.mtu = 1140;
+    cfg.mtu = 1200;
     cfg.video_codec = (tailrtc_video_codec_t)codec;
     cfg.on_video = video;
     cfg.on_disconnected = stopped;
@@ -40,11 +40,22 @@ import (
 )
 
 var (
-	frames  = make(chan pipe.Packet, 4)
+	frames  = make(chan pipe.Packet, 8)
 	ended   = make(chan struct{}, 1)
+	idr     = make(chan struct{}, 1)
 	needKey atomic.Bool
 )
 
+func requestIDR() {
+	select {
+	case idr <- struct{}{}:
+	default:
+	}
+}
+
+// hpFrame 把收到的帧放进有界队列。队列满或预测链损坏时立即请求
+// IDR，而不是等 1 秒统计定时器；关键帧到来时丢弃队列里的旧预测帧，
+// 让解码器尽快从最新关键帧恢复。
 //export hpFrame
 func hpFrame(p *C.uint8_t, n C.size_t, key C.int) {
 	if n == 0 || n > 8<<20 || (key == 0 && needKey.Load()) {
@@ -53,14 +64,24 @@ func hpFrame(p *C.uint8_t, n C.size_t, key C.int) {
 	kind := pipe.DeltaFrame
 	if key != 0 {
 		kind = pipe.KeyFrame
+		for {
+			select {
+			case <-frames:
+				continue
+			default:
+			}
+			break
+		}
 	}
+	packet := pipe.Packet{Kind: kind, Data: C.GoBytes(unsafe.Pointer(p), C.int(n))}
 	select {
-	case frames <- pipe.Packet{Kind: kind, Data: C.GoBytes(unsafe.Pointer(p), C.int(n))}:
+	case frames <- packet:
 		if key != 0 {
 			needKey.Store(false)
 		}
 	default:
 		needKey.Store(true)
+		requestIDR()
 	}
 }
 
@@ -139,6 +160,8 @@ func main() {
 			if pipe.Write(os.Stdout, p.Kind, p.Data) != nil {
 				return
 			}
+		case <-idr:
+			C.tailrtc_request_idr(rtc)
 		case <-tick.C:
 			if needKey.Load() {
 				C.tailrtc_request_idr(rtc)

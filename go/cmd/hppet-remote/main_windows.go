@@ -19,7 +19,7 @@ func prepareCommand(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 }
 func (m *media) interval() time.Duration {
-	if m.codec != remote.H264 {
+	if m.codec != remote.H264 && !m.native {
 		return 3 * time.Millisecond
 	}
 	return 0

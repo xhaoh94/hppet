@@ -15,7 +15,7 @@ import (
 type Remote interface {
 	ReceiverPath() (string, error)
 	LocalNetworks() (string, error)
-	OpenVideo(width, height, codec int) (VideoDecoder, error)
+	OpenVideo(width, height, fps, codec int) (VideoDecoder, error)
 	KeepScreen(on bool) error
 	// SetOrientation applies the controller screen orientation. Supported values
 	// are auto, portrait and landscape.
@@ -27,6 +27,8 @@ type Remote interface {
 // encode width and height in the high and low 16 bits. -1 requests a keyframe.
 type VideoDecoder interface {
 	io.Closer
+	// Name 返回当前解码器类型（例如「硬解」/「软解」），用于性能面板展示。
+	Name() string
 	Decode(packet []byte, key bool, target *native.Buffer) (int, error)
 }
 

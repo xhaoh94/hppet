@@ -70,7 +70,8 @@ type Quality struct {
 }
 
 const (
-	DefaultFPS     = 30
+	// DefaultFPS 是默认首选帧率；60 FPS 能明显改善操作跟手度和动态画面流畅度。
+	DefaultFPS     = 60
 	MaxVideoWidth  = 3840
 	MaxVideoHeight = 2160
 	MaxFrameBytes  = MaxVideoWidth * MaxVideoHeight * 3 / 2
@@ -92,8 +93,8 @@ func (q Quality) Resolution() string {
 	return ""
 }
 
-var FrameRates = [...]int{24, DefaultFPS, 60, 120}
-var Presets = []Quality{{1280, 720, DefaultFPS, 3, H264}, {1920, 1080, DefaultFPS, 8, H264}, {1920, 1080, 60, 15, H264}}
+var FrameRates = [...]int{24, 30, 60, 120}
+var Presets = []Quality{{1280, 720, 60, 3, H264}, {1920, 1080, 60, 8, H264}, {1920, 1080, 60, 15, H264}}
 
 func (q Quality) Valid() bool {
 	return q.Codec <= AV1 && q.Resolution() != "" && slices.Contains(FrameRates[:], q.FPS) && q.Mbps >= 1 && q.Mbps <= 50

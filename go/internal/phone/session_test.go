@@ -26,7 +26,7 @@ type testDecoder struct {
 	empty         int
 }
 
-func (p *testPlatform) OpenVideo(w, h, codec int) (androidbridge.VideoDecoder, error) {
+func (p *testPlatform) OpenVideo(w, h, fps, codec int) (androidbridge.VideoDecoder, error) {
 	if p.unsupported[codec] {
 		return nil, errors.New("decoder unavailable")
 	}
@@ -34,6 +34,8 @@ func (p *testPlatform) OpenVideo(w, h, codec int) (androidbridge.VideoDecoder, e
 	p.opened = append(p.opened, d)
 	return d, nil
 }
+
+func (d *testDecoder) Name() string { return "硬解" }
 
 func (d *testDecoder) Decode(packet []byte, key bool, buf *native.Buffer) (int, error) {
 	if d.closed {
@@ -78,6 +80,23 @@ func TestProbeDecodersKeepsAllLocalCandidates(t *testing.T) {
 	}
 	if len(platform.opened) != 2 || !platform.opened[0].closed || !platform.opened[1].closed {
 		t.Fatalf("探测后未关闭解码器: %+v", platform.opened)
+	}
+}
+
+func TestDecoderTiers(t *testing.T) {
+	q := remote.Quality{Width: 3840, Height: 2160, FPS: 120, Mbps: 20, Codec: remote.H265}
+	tiers := decoderTiers(q)
+	if len(tiers) < 4 || tiers[0] != q {
+		t.Fatalf("降档顺序错误: %+v", tiers)
+	}
+	found := false
+	for _, tier := range tiers {
+		if tier.Width == 1920 && tier.Height == 1080 && tier.FPS == 60 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("缺少 1080p60 降档: %+v", tiers)
 	}
 }
 

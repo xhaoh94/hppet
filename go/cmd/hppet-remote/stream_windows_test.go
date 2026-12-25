@@ -27,50 +27,58 @@ func TestCaptureLoopback(t *testing.T) {
 		t.Fatal("desktop locked")
 	}
 	const ip = "127.0.0.1"
-	host, err := openMedia(ip, ip, false, false, remote.H264)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer host.close()
-	viewer, err := openMedia(ip, ip, true, false, remote.H264)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer viewer.close()
-	offer, err := viewer.signal("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	answer, err := host.signal(offer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = viewer.signal(answer); err != nil {
-		t.Fatal(err)
-	}
-	for until := time.Now().Add(6 * time.Second); !host.stats().ready || !viewer.stats().ready; {
-		if time.Now().After(until) {
-			t.Fatal("media not ready")
-		}
-		time.Sleep(time.Millisecond * 20)
-	}
-	for _, q := range []remote.Quality{remote.Presets[1], remote.Presets[0]} {
-		t.Log("starting stream", q)
-		before := viewer.stats().frames
-		if err := host.stream(q); err != nil {
-			t.Fatal(err)
-		}
-		t.Log("stream started")
-		for until := time.Now().Add(9 * time.Second); ; {
-			s := viewer.stats()
-			if s.frames >= before+3 {
-				t.Log("received frames", s.frames)
-				break
+	for _, codec := range []remote.Codec{remote.H264, remote.H265} {
+		t.Run(codec.String(), func(t *testing.T) {
+			host, err := openMedia(ip, ip, false, false, codec)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if time.Now().After(until) || host.stats().failed || s.failed {
-				t.Fatal("stream failed", host.stats(), s)
+			defer host.close()
+			viewer, err := openMedia(ip, ip, true, false, codec)
+			if err != nil {
+				t.Fatal(err)
 			}
-			time.Sleep(time.Millisecond * 50)
-		}
+			defer viewer.close()
+			offer, err := viewer.signal("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer, err := host.signal(offer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = viewer.signal(answer); err != nil {
+				t.Fatal(err)
+			}
+			for until := time.Now().Add(6 * time.Second); !host.stats().ready || !viewer.stats().ready; {
+				if time.Now().After(until) {
+					t.Fatal("media not ready")
+				}
+				time.Sleep(time.Millisecond * 20)
+			}
+			for _, q := range []remote.Quality{remote.Presets[1], remote.Presets[0]} {
+				q.Codec = codec
+				t.Log("starting stream", q)
+				before := viewer.stats().frames
+				if err := host.stream(q); err != nil {
+					t.Fatal(err)
+				}
+				if codec == remote.H265 && !host.native {
+					t.Fatal("H.265 未走原生硬件编码管线")
+				}
+				t.Log("stream started", "native", host.native)
+				for until := time.Now().Add(9 * time.Second); ; {
+					s := viewer.stats()
+					if s.frames >= before+3 {
+						t.Log("received frames", s.frames)
+						break
+					}
+					if time.Now().After(until) || host.stats().failed || s.failed {
+						t.Fatal("stream failed", host.stats(), s)
+					}
+					time.Sleep(time.Millisecond * 50)
+				}
+			}
+		})
 	}
 }

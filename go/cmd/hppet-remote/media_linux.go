@@ -18,7 +18,7 @@ static void frame(void *user, const uint8_t *p, size_t n, uint32_t ts, int key) 
 static void stopped(void *user) { viewerDisconnected((uintptr_t)user); }
 static tailrtc_t *receiver(char *local, char *peer, int codec, uintptr_t handle) {
     tailrtc_config_t cfg = {
-        .bind_ipv4 = local, .peer_ipv4 = peer, .mtu = 1140,
+        .bind_ipv4 = local, .peer_ipv4 = peer, .mtu = 1200,
         .video_codec = (tailrtc_video_codec_t)codec,
         .user_data = (void *)handle, .on_video = frame, .on_disconnected = stopped
     };

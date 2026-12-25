@@ -94,8 +94,8 @@ func TestRemotePage(t *testing.T) {
 	}
 	tt.Frame()
 	saveShot(t, tt, "remote-quality")
-	if a.remote.quality.Peek().FPS != 30 || tt.HasExactText("15") || tt.HasExactText("45") {
-		t.Fatal("默认应为 30 FPS，且不能显示已移除的档位", tt.Texts())
+	if a.remote.quality.Peek().FPS != 60 || tt.HasExactText("15") || tt.HasExactText("45") {
+		t.Fatal("默认应为 60 FPS，且不能显示已移除的档位", tt.Texts())
 	}
 	for _, label := range []string{"720p", "降低码率", "24", "30", "60", "120"} {
 		if err := tt.Click(label); err != nil {

@@ -78,7 +78,7 @@ func TestLAN(t *testing.T) {
 }
 
 func TestFrameRates(t *testing.T) {
-	if Presets[1].FPS != 30 || FrameRates != [...]int{24, 30, 60, 120} {
+	if Presets[1].FPS != 60 || FrameRates != [...]int{24, 30, 60, 120} {
 		t.Fatal("帧率档位或默认值有误", FrameRates, Presets[1])
 	}
 	for _, codec := range Codecs {

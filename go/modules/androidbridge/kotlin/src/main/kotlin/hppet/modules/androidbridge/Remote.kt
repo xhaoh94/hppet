@@ -101,23 +101,43 @@ private class PhoneRemote : Remote {
         }
     }
 
-    override fun openVideo(width: Long, height: Long, codec: Long): VideoDecoder {
+    override fun openVideo(width: Long, height: Long, fps: Long, codec: Long): VideoDecoder {
         val mime = when (codec) {
             0L -> MediaFormat.MIMETYPE_VIDEO_AVC
             1L -> MediaFormat.MIMETYPE_VIDEO_HEVC
             2L -> "video/av01"
             else -> error("不支持的视频编码")
         }
-        return RemoteVideoDecoder(width.toInt(), height.toInt(), mime)
+        return RemoteVideoDecoder(width.toInt(), height.toInt(), fps.toInt(), mime)
     }
 }
 
 // The video surface is a MyGO Bitmap. MediaCodec supplies YUV_420_888 planes
 // with device-specific strides. The output buffer is borrowed for one call.
-private class RemoteVideoDecoder(private val width: Int, private val height: Int, private val mime: String) : VideoDecoder {
+private class RemoteVideoDecoder(private val width: Int, private val height: Int, private val fps: Int, private val mime: String) : VideoDecoder {
+    private data class Candidate(val info: MediaCodecInfo, val color: Int?, val hardware: Boolean) {
+        val key: String get() = "${info.name}@${color ?: -1}"
+    }
+
+    private val candidates: List<Candidate> = buildList {
+        val all = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.filter { info ->
+            !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
+        }
+        val infos = all.filter { supports(it) }.ifEmpty { all }
+        // Hardware codecs must come first. The old ordering preferred c2.android
+        // and omx.google software codecs, which capped 1080p decoding near 10 FPS.
+        for (info in infos.sortedWith(
+            compareByDescending<MediaCodecInfo> { hardware(it) }
+                .thenBy { software(it) }
+                .thenBy { it.name }
+        )) {
+            for (color in colorCandidates(info)) add(Candidate(info, color, hardware(info)))
+        }
+    }
+    private val failed = HashSet<String>()
     private var codec: MediaCodec? = null
-    // 在会话发出 offer 前完成 codec 配置，使 Go 侧能够在不支持时自动降级。
-    init { start() }
+    private var current: Candidate? = null
+    private var lastFailure: Throwable? = null
     private val info = MediaCodec.BufferInfo()
     private var waiting = true
     private var lastTime = 0L
@@ -125,13 +145,31 @@ private class RemoteVideoDecoder(private val width: Int, private val height: Int
     private val v = ByteArray(4096)
     private val row = ByteArray(4096)
 
+    // 在会话发出 offer 前完成 codec 配置，使 Go 侧能够在不支持时自动降级。
+    init {
+        if (openNext() == null) {
+            throw lastFailure ?: IllegalStateException("设备没有可用的 $mime 解码器")
+        }
+    }
+
     private fun format(color: Int?): MediaFormat {
         val result = MediaFormat.createVideoFormat(mime, width, height)
         // Do not request a vendor-specific low-latency mode here. Some emulator
         // codecs reject the otherwise valid format when that key is present.
         if (color != null) result.setInteger(MediaFormat.KEY_COLOR_FORMAT, color)
+        if (fps > 0) result.setInteger(MediaFormat.KEY_FRAME_RATE, fps)
         result.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, (width * height).coerceIn(2 * 1024 * 1024, 8 * 1024 * 1024))
         return result
+    }
+
+    private fun supports(info: MediaCodecInfo): Boolean {
+        val caps = runCatching { info.getCapabilitiesForType(mime).videoCapabilities }.getOrNull() ?: return true
+        if (!runCatching { caps.isSizeSupported(width, height) }.getOrDefault(true)) return false
+        if (fps > 0) {
+            val rates = runCatching { caps.getSupportedFrameRatesFor(width, height) }.getOrNull()
+            if (rates != null && rates.upper > 0.0 && rates.upper + 0.5 < fps.toDouble()) return false
+        }
+        return true
     }
 
     private fun software(info: MediaCodecInfo): Boolean {
@@ -139,11 +177,9 @@ private class RemoteVideoDecoder(private val width: Int, private val height: Int
         return name.startsWith("c2.android.") || name.startsWith("omx.google.") || name.contains("software")
     }
 
-    private fun decoderInfos(): List<MediaCodecInfo> {
-        val infos = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.filter { info ->
-            !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
-        }
-        return infos.sortedWith(compareByDescending<MediaCodecInfo> { software(it) }.thenBy { it.name })
+    private fun hardware(info: MediaCodecInfo): Boolean {
+        if (Build.VERSION.SDK_INT >= 29) return info.isHardwareAccelerated
+        return !software(info) && !info.name.lowercase().contains("ffmpeg")
     }
 
     private fun colorCandidates(info: MediaCodecInfo): List<Int?> {
@@ -161,64 +197,98 @@ private class RemoteVideoDecoder(private val width: Int, private val height: Int
         }.distinct()
     }
 
-    private fun start(): MediaCodec {
-        var failure: Throwable? = null
-        for (info in decoderInfos()) {
-            for (color in colorCandidates(info)) {
-                val c = try {
-                    MediaCodec.createByCodecName(info.name)
-                } catch (e: Throwable) {
-                    failure = e
-                    continue
-                }
-                try {
-                    c.configure(format(color), null, null, 0)
-                    c.start()
-                    codec = c
-                    return c
-                } catch (e: Throwable) {
-                    failure = e
-                    runCatching { c.release() }
-                }
+    private fun openNext(): MediaCodec? {
+        for (candidate in candidates) {
+            if (!failed.add(candidate.key)) continue
+            val c = try {
+                MediaCodec.createByCodecName(candidate.info.name)
+            } catch (e: Throwable) {
+                lastFailure = e
+                continue
+            }
+            try {
+                c.configure(format(candidate.color), null, null, 0)
+                c.start()
+                codec = c
+                current = candidate
+                waiting = true
+                return c
+            } catch (e: Throwable) {
+                lastFailure = e
+                runCatching { c.release() }
             }
         }
-        throw failure ?: IllegalStateException("设备没有可用的 $mime 解码器")
+        return null
+    }
+
+    private fun closeCodec() {
+        runCatching { codec?.release() }
+        codec = null
+        current = null
+    }
+
+    private fun recover(cause: Throwable, packet: ByteArray, key: Boolean, target: NativeBuffer): Long {
+        // Mark the failing candidate as failed (openNext already recorded it
+        // before configuration); open the next hardware/software candidate.
+        lastFailure = cause
+        closeCodec()
+        if (openNext() == null) throw cause
+        return if (packet.isNotEmpty()) decode(packet, key, target) else if (key) 0 else -1
     }
 
     override fun decode(packet: ByteArray, key: Boolean, target: NativeBuffer): Long {
-        if (waiting && !key) return 0
-        val c = codec ?: start()
-        if (packet.isNotEmpty()) {
-            val id = c.dequeueInputBuffer(8000)
-            if (id < 0) {
-                c.flush()
-                waiting = true
-                return -1
+        if (waiting && !key) return -1
+        var c = codec ?: openNext()
+        if (c == null) throw lastFailure ?: IllegalStateException("设备没有可用的 $mime 解码器")
+        try {
+            if (packet.isNotEmpty()) {
+                val id = c.dequeueInputBuffer(8000)
+                if (id < 0) {
+                    c.flush()
+                    waiting = true
+                    return -1
+                }
+                val buffer = checkNotNull(c.getInputBuffer(id))
+                buffer.clear()
+                check(packet.size <= buffer.remaining()) { "视频帧超出设备解码上限" }
+                buffer.put(packet)
+                lastTime = maxOf(lastTime + 1, System.nanoTime() / 1000)
+                c.queueInputBuffer(id, 0, packet.size, lastTime, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                waiting = false
             }
-            val buffer = checkNotNull(c.getInputBuffer(id))
-            buffer.clear()
-            check(packet.size <= buffer.remaining()) { "视频帧超出设备解码上限" }
-            buffer.put(packet)
-            lastTime = maxOf(lastTime + 1, System.nanoTime() / 1000)
-            c.queueInputBuffer(id, 0, packet.size, lastTime, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
-            waiting = false
-        }
-        repeat(4) {
-            val id = c.dequeueOutputBuffer(info, 0)
-            if (id == MediaCodec.INFO_TRY_AGAIN_LATER) return 0
-            if (id >= 0) {
-                try {
-                    if (info.size > 0) {
-                        checkNotNull(c.getOutputImage(id)) { "设备未提供解码图像" }.use {
-                            return copy(it, target.bytes)
+            repeat(6) {
+                val id = c.dequeueOutputBuffer(info, 0)
+                if (id == MediaCodec.INFO_TRY_AGAIN_LATER) return 0
+                if (id >= 0) {
+                    try {
+                        if (info.size > 0) {
+                            val image = c.getOutputImage(id)
+                            checkNotNull(image) { "设备未提供解码图像" }
+                            image.use {
+                                return copy(it, target.bytes)
+                            }
                         }
+                    } finally {
+                        c.releaseOutputBuffer(id, false)
                     }
-                } finally {
-                    c.releaseOutputBuffer(id, false)
                 }
             }
+            return 0
+        } catch (e: Throwable) {
+            // A hardware decoder can be advertised but fail while decoding the
+            // first frame. Close it and continue down the candidate list (ending
+            // with software codecs). A keyframe can be queued on the replacement
+            // immediately; otherwise return -1 so the caller requests one.
+            if (current?.key != null && candidates.any { !failed.contains(it.key) }) {
+                return recover(e, packet, key, target)
+            }
+            throw e
         }
-        return 0
+    }
+
+    override fun name(): String {
+        val candidate = current ?: return "—"
+        return if (candidate.hardware) "硬解" else "软解"
     }
 
     private fun copy(image: Image, dst: ByteBuffer): Long {
@@ -248,7 +318,43 @@ private class RemoteVideoDecoder(private val width: Int, private val height: Int
         val vs = cr.pixelStride
         val u0 = ub.position() + crop.top / 2 * cb.rowStride + crop.left / 2 * us
         val v0 = vb.position() + crop.top / 2 * cr.rowStride + crop.left / 2 * vs
-        for (j in 0 until h / 2) {
+        val rows = h / 2
+        if (us == 2 && vs == 2 && cb.rowStride == cr.rowStride) {
+            // NV12/NV21 semi-planar: interleaved UV can be copied directly into
+            // the destination. Fall back to a row buffer only when the Cb
+            // plane's limit excludes the trailing V byte of the final row.
+            val stride = cb.rowStride
+            val enough = u0.toLong() + (rows - 1).toLong() * stride + w <= ub.limit()
+            if (enough) {
+                for (j in 0 until rows) {
+                    val off = u0 + j * stride
+                    ub.position(off)
+                    ub.limit(off + w)
+                    dst.put(ub)
+                }
+            } else {
+                for (j in 0 until rows) {
+                    val off = u0 + j * stride
+                    val vf = v0 + j * stride
+                    val available = ub.limit() - off
+                    if (available >= w) {
+                        ub.position(off)
+                        ub.limit(off + w)
+                        dst.put(ub)
+                    } else {
+                        // Cb buffer may exclude the final Cr byte; read U and V
+                        // planes sample by sample for this row.
+                        for (i in 0 until w / 2) {
+                            row[2 * i] = ub.get(off + i * us)
+                            row[2 * i + 1] = vb.get(vf + i * vs)
+                        }
+                        dst.put(row, 0, w)
+                    }
+                }
+            }
+            return (w.toLong() shl 16) or h.toLong()
+        }
+        for (j in 0 until rows) {
             ub.position(u0 + j * cb.rowStride)
             vb.position(v0 + j * cr.rowStride)
             ub.get(u, 0, (w / 2 - 1) * us + 1)
@@ -263,7 +369,6 @@ private class RemoteVideoDecoder(private val width: Int, private val height: Int
     }
 
     override fun close() {
-        codec?.release()
-        codec = null
+        closeCodec()
     }
 }

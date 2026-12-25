@@ -117,24 +117,25 @@ func DefaultProfile() Profile {
 // Settings 是应用设置，字段与 Rust 版一致。
 type Settings struct {
 	// VPNFollowAppExit 是 Android：退出应用时是否同时停止 VPN 服务。
-	VPNFollowAppExit bool                          `json:"vpnFollowAppExit"`
-	AutoStart        bool                          `json:"autoStart"`
-	AutoConnect      bool                          `json:"autoConnect"`
-	SilentStart      bool                          `json:"silentStart"`
-	MinimizeToTray   bool                          `json:"minimizeToTray"`
-	LastProfileID    *string                       `json:"lastProfileId"`
-	WindowWidth      *float64                      `json:"windowWidth"`
-	WindowHeight     *float64                      `json:"windowHeight"`
-	PeerColumns      []string                      `json:"peerColumns"`
-	RemoteCredential []byte                        `json:"remoteCredential,omitempty"` // OS-specific sealed registration only
-	RemoteListen     *remote.ListenScope           `json:"remoteListen,omitempty"`
-	RemoteQuality    *remote.Quality               `json:"remoteQuality,omitempty"`
-	RemoteRecent     map[string]int64              `json:"remoteRecent,omitempty"`
-	RemoteDevices    map[string]remote.DevicePrefs `json:"remoteDevices,omitempty"`
-	RemoteClipboard  bool                          `json:"remoteClipboard,omitempty"`
-	RemotePrivacy    bool                          `json:"remotePrivacy,omitempty"`
-	RemoteUnlock     bool                          `json:"remoteUnlock,omitempty"`
-	RemoteLockAfter  bool                          `json:"remoteLockAfter,omitempty"`
+	VPNFollowAppExit  bool                          `json:"vpnFollowAppExit"`
+	AutoStart         bool                          `json:"autoStart"`
+	AutoConnect       bool                          `json:"autoConnect"`
+	SilentStart       bool                          `json:"silentStart"`
+	MinimizeToTray    bool                          `json:"minimizeToTray"`
+	LastProfileID     *string                       `json:"lastProfileId"`
+	WindowWidth       *float64                      `json:"windowWidth"`
+	WindowHeight      *float64                      `json:"windowHeight"`
+	PeerColumns       []string                      `json:"peerColumns"`
+	RemoteCredential  []byte                        `json:"remoteCredential,omitempty"` // OS-specific sealed registration only
+	RemoteListen      *remote.ListenScope           `json:"remoteListen,omitempty"`
+	RemoteQuality     *remote.Quality               `json:"remoteQuality,omitempty"`
+	RemoteFPSMigrated bool                          `json:"remoteFpsMigrated,omitempty"`
+	RemoteRecent      map[string]int64              `json:"remoteRecent,omitempty"`
+	RemoteDevices     map[string]remote.DevicePrefs `json:"remoteDevices,omitempty"`
+	RemoteClipboard   bool                          `json:"remoteClipboard,omitempty"`
+	RemotePrivacy     bool                          `json:"remotePrivacy,omitempty"`
+	RemoteUnlock      bool                          `json:"remoteUnlock,omitempty"`
+	RemoteLockAfter   bool                          `json:"remoteLockAfter,omitempty"`
 	// PeerOrder 是用户拖拽后的节点顺序（peer id / hostname）。
 	PeerOrder []string `json:"peerOrder"`
 }

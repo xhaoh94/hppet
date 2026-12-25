@@ -72,4 +72,32 @@ func TestProfilesRoundTrip(t *testing.T) {
 	}
 }
 
+func TestRemoteFPSMigration(t *testing.T) {
+	dir := t.TempDir()
+	legacy := []byte(`{"remoteQuality":{"Width":1920,"Height":1080,"FPS":30,"Mbps":8,"Codec":0},"remoteDevices":{"k":{"platform":"windows","quality":{"Width":1920,"Height":1080,"FPS":30,"Mbps":8,"Codec":1}}}}`)
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), legacy, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := LoadStore(dir)
+	if st.Settings.RemoteQuality == nil || st.Settings.RemoteQuality.FPS != 60 {
+		t.Fatalf("默认画质未迁移到 60 FPS: %+v", st.Settings.RemoteQuality)
+	}
+	if got := st.Settings.RemoteDevices["k"].Quality.FPS; got != 60 {
+		t.Fatalf("设备画质未迁移到 60 FPS: %d", got)
+	}
+	if !st.Settings.RemoteFPSMigrated {
+		t.Fatal("迁移标记未保存")
+	}
+	// 用户迁移后明确选择 30 FPS，后续启动必须保持。
+	q := *st.Settings.RemoteQuality
+	q.FPS = 30
+	st.Settings.RemoteQuality = &q
+	if err := st.SaveSettings(); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadStore(dir).Settings.RemoteQuality.FPS; got != 30 {
+		t.Fatalf("手动选择 30 FPS 被再次迁移: %d", got)
+	}
+}
+
 func stringPtr(s string) *string { return &s }

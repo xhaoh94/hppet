@@ -171,7 +171,7 @@ func startEncoder(path string, q remote.Quality, w, h int, pix string) (*videoPi
 	args := []string{"-f", "rawvideo", "-pixel_format", pix, "-video_size", fmt.Sprintf("%dx%d", w, h), "-framerate", fps, "-i", "pipe:0", "-an", "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-colorspace", "bt709", "-color_trc", "bt709", "-g", fps, "-b:v", rate, "-maxrate", rate, "-bufsize", rate, "-threads", "4", "-flush_packets", "1"}
 	switch q.Codec {
 	case remote.H265:
-		args = append(args, "-c:v", "libx265", "-preset", "ultrafast", "-tune", "zerolatency", "-x265-params", "aud=1:repeat-headers=1:open-gop=0:bframes=0:pools=2:frame-threads=1:log-level=error", "-f", "hevc", "pipe:1")
+		args = append(args, "-c:v", "libx265", "-preset", "ultrafast", "-tune", "zerolatency", "-x265-params", "aud=1:repeat-headers=1:open-gop=0:bframes=0:pools=2:frame-threads=1:rc-lookahead=0:sync-lookahead=0:log-level=error", "-f", "hevc", "pipe:1")
 		return startVideoPipe(path, args, readHEVC)
 	case remote.AV1:
 		args = append(args, "-c:v", "libaom-av1", "-usage", "realtime", "-cpu-used", "8", "-lag-in-frames", "0", "-row-mt", "1", "-f", "ivf", "pipe:1")
@@ -309,12 +309,14 @@ func readYUV(r *bufio.Reader, send func(videoUnit) bool) {
 
 type extraVideo struct {
 	codec         remote.Codec
+	native        bool
 	path          string
 	quality       remote.Quality
 	pipe          *videoPipe
 	width, height int
 	next          time.Time
-	raw           []byte
+	raw, last     []byte
+	lastSend      time.Time
 	waitKey       bool
 }
 
@@ -326,7 +328,7 @@ func (m *media) startExtra(q remote.Quality) {
 }
 
 func (m *media) pumpExtra(pix string) error {
-	if m.codec == remote.H264 {
+	if m.codec == remote.H264 || m.native {
 		return nil
 	}
 	if m.pipe != nil {
@@ -345,22 +347,49 @@ func (m *media) pumpExtra(pix string) error {
 	if now.Before(m.next) || m.pipe != nil && m.pipe.full() {
 		return nil
 	}
-	if size := m.quality.Width * m.quality.Height * 3 / 2; len(m.raw) < size {
-		m.raw = make([]byte, size)
+	planned := m.quality.Width * m.quality.Height * 3 / 2
+	if len(m.raw) < planned {
+		m.raw = make([]byte, planned)
 	}
 	w, h, err := m.capture(m.raw)
 	if err != nil || w == 0 {
 		return err
 	}
+	size := w * h * 3 / 2
+	if len(m.raw) < size {
+		m.raw = make([]byte, size)
+		if _, _, err = m.capture(m.raw); err != nil {
+			return err
+		}
+	}
 	if m.pipe == nil || w != m.width || h != m.height {
+		if m.path == "" {
+			m.path, err = codecTool(m.codec, false)
+			if err != nil {
+				return fmt.Errorf("%w，%v", errVideoCodec, err)
+			}
+		}
 		m.pipe.close()
 		m.pipe, err = startEncoder(m.path, m.quality, w, h, pix)
 		if err != nil {
 			return fmt.Errorf("%w，%v", errVideoCodec, err)
 		}
 		m.width, m.height = w, h
+		m.last = nil
 	}
-	m.pipe.submit(m.raw[:w*h*3/2])
+	same := len(m.last) == size && bytes.Equal(m.last[:size], m.raw[:size])
+	// 静态画面不按 60 FPS 反复编码，只每 500ms 送一帧刷新统计/保活。
+	if same && time.Since(m.lastSend) < 500*time.Millisecond {
+		m.next = nextCaptureTime(m.next, now, m.quality.FPS)
+		return nil
+	}
+	m.pipe.submit(m.raw[:size])
+	m.lastSend = now
+	// 交换两块缓冲区，避免为比较静止画面再做一次整帧拷贝。
+	if len(m.last) != size {
+		m.last = make([]byte, size)
+	}
+	m.last, m.raw = m.raw[:size], m.last[:size]
 	m.next = nextCaptureTime(m.next, now, m.quality.FPS)
 	return nil
 }

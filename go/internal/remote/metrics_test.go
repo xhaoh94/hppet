@@ -7,7 +7,7 @@ import (
 )
 
 func TestRemoteResolutionLimits(t *testing.T) {
-	if Presets[1].Resolution() != "1080p" || Presets[1].FPS != 30 {
+	if Presets[1].Resolution() != "1080p" || Presets[1].FPS != 60 {
 		t.Fatal(Presets[1])
 	}
 	for h, label := range map[int]string{540: "", 720: "720p", 900: "", 1080: "1080p", 1440: "2K", 2160: "4K", 4320: ""} {

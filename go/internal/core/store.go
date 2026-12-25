@@ -48,6 +48,29 @@ func LoadStore(dir string) *Store {
 		}
 	}
 
+	// 旧版本默认 1080p@30 FPS。首次升级到默认 60 FPS 时，把仍为 30 FPS
+	// 的高分辨率画质提升到 60 FPS；之后用户手动选择 30 FPS 不会被覆盖。
+	if !st.Settings.RemoteFPSMigrated {
+		changed := false
+		if q := st.Settings.RemoteQuality; q != nil && q.FPS == 30 && q.Height >= 1080 {
+			n := *q
+			n.FPS = 60
+			st.Settings.RemoteQuality = &n
+			changed = true
+		}
+		for key, prefs := range st.Settings.RemoteDevices {
+			if prefs.Quality.FPS == 30 && prefs.Quality.Height >= 1080 {
+				prefs.Quality.FPS = 60
+				st.Settings.RemoteDevices[key] = prefs
+				changed = true
+			}
+		}
+		st.Settings.RemoteFPSMigrated = true
+		if changed || !firstInstall {
+			_ = st.SaveSettings()
+		}
+	}
+
 	// 旧默认列里没有「链路」；仅迁移仍使用旧默认组合的配置。
 	oldDefault := []string{"ipv4", "hostname", "tunnelProto", "lossRate", "latMs", "version"}
 	if equalStrings(st.Settings.PeerColumns, oldDefault) {
