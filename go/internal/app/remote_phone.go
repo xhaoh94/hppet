@@ -34,6 +34,7 @@ type phoneViewer struct {
 	cancel                                  context.CancelFunc
 	report                                  *ui.Signal[remote.VideoStats]
 	password, message, text                 *ui.Signal[string]
+	revealPassword                          *ui.Signal[bool]
 	busy, viewing, control, tools, keyboard *ui.Signal[bool]
 	actions                                 *ui.Signal[bool]
 	orientation                             *ui.Signal[string]
@@ -59,7 +60,7 @@ type phoneViewer struct {
 func newPhoneViewer(peer remote.Peer, local string, lan remote.LAN) *phoneViewer {
 	return &phoneViewer{
 		peer: peer, local: local, lan: lan,
-		password: ui.NewSignal(""), message: ui.NewSignal("请输入对方设置的访问密码"),
+		password: ui.NewSignal(""), message: ui.NewSignal("请输入对方设置的访问密码"), revealPassword: ui.NewSignal(false),
 		report: ui.NewSignal(remote.VideoStats{}), text: ui.NewSignal(""),
 		busy: ui.NewSignal(false), viewing: ui.NewSignal(false), control: ui.NewSignal(false),
 		clipEnabled: ui.NewSignal(false), clipBusy: ui.NewSignal(false), clipStatus: ui.NewSignal(""),
@@ -134,6 +135,7 @@ func (v *phoneViewer) stop() {
 	v.session = nil
 	v.touch = touchState{}
 	v.password.Set("")
+	v.revealPassword.Set(false)
 	v.clipEnabled.Set(false)
 	v.clipBusy.Set(false)
 	v.clipStatus.Set("")
@@ -340,49 +342,7 @@ func (a *App) phoneViewerPage(v *phoneViewer) {
 	})
 	ui.Dynamic(func() {
 		if !v.viewing.Get() {
-			ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.MinHeight(func() float32 { return ui.Current().Size().Get().Height }), s.Padding(14, 16), s.Gap(10)).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.MaxWidth(430), s.Align(s.Center), s.Gap(8)).Children(func() {
-						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-							ui.Text("远程控制").Style(s.FontSize(18), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-							ui.Text("连接到被控设备").Style(metaStyle, s.FontSize(11.5))
-						})
-					})
-					ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-						ui.Column().Style(s.Width(s.Fill), s.MaxWidth(430), s.Gap(14), styleCard, s.Position(s.Relative), s.Padding(20, 18, 18, 18),
-							s.Align(s.Start)).Children(func() {
-							iconBtn(iconClose, "关闭连接窗口", s.Of(btnGhostStyle, btnIconOnly, s.Position(s.Absolute), s.Top(12), s.Right(12)), a.resetRemote)
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
-								ui.Box().Style(s.Width(44), s.Height(44), s.Radius(12), s.Align(s.Center), s.Justify(s.Center),
-									s.Background(s.Palette.Accent.Alpha(.1)), s.NoShrink(true)).Children(func() {
-									ui.Icon(iconMonitor).Style(s.FontSize(25), s.TextColor(s.Palette.Accent))
-								})
-								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-									ui.Text("远程连接").Style(metaStyle, s.FontSize(11.5))
-									ui.Text(v.peer.Name).Style(s.FontSize(20), s.MaxLines(1), s.FontWeight(s.Semibold))
-									ui.Text(v.peer.IP).Style(metaStyle)
-								})
-							})
-							ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border.Alpha(.6)))
-							ui.Text("访问密码").Style(fieldLabel, s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
-							ui.Text(v.message).Style(metaStyle, s.MaxLines(2))
-							ui.Dynamic(func() {
-								if !v.busy.Get() {
-									submit := func() { a.loginPhone(v) }
-									inputSignal(v.password, "访问密码（至少 6 个字符）").Password(true).OnSubmit(submit)
-									btn("验证并连接", iconArrowRight, s.Of(btnPrimaryStyle, s.Width(s.Fill), s.Height(44), s.Radius(10))).OnClick(submit)
-								} else {
-									btn("取消连接", nil, s.Of(btnOutlineStyle, s.Width(s.Fill), s.Height(40))).OnClick(a.resetRemote)
-								}
-							})
-							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-								ui.Icon(iconShield).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-								ui.Text("连接成功后会记住密码，密码错误时自动清除。").Style(metaStyle)
-							})
-						})
-					})
-				})
-			})
+			a.phoneConnectionPage(v)
 			return
 		}
 		portrait := phonePortraitLayout()

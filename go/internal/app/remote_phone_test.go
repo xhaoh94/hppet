@@ -138,24 +138,34 @@ func TestPhoneViewerPage(t *testing.T) {
 	v := newPhoneViewer(remote.Peer{IP: "192.168.0.21", Name: "测试电脑"}, "192.168.0.22", remote.LAN{})
 	a.remote.phone.Set(v)
 	tt.Frame()
-	if !tt.HasText("验证并连接") || !tt.HasText("远程控制") || tt.HasExactText("返回") {
+	if !tt.HasText("连接") || !tt.HasText("远程控制") || !tt.HasExactText("返回") ||
+		!tt.HasText("连接到被控设备") || !tt.HasText("远程连接") || tt.HasExactText("关闭连接窗口") {
 		t.Fatal(tt.Texts())
 	}
-	closeButton, hasClose := tt.Find("关闭连接窗口")
-	title, hasTitle := tt.Find("远程连接")
-	if !hasClose || !hasTitle || closeButton.X+closeButton.W <= title.X+title.W || closeButton.Y > title.Y {
-		t.Fatal("安卓连接卡片右上角缺少关闭按钮", title, hasTitle, closeButton, hasClose, tt.Texts())
+	back, hasBack := tt.Find("返回")
+	title, hasTitle := tt.Find("远程控制")
+	if !hasBack || !hasTitle || back.X+back.W > title.X {
+		t.Fatal("安卓连接页缺少左上角返回按钮", title, hasTitle, back, hasBack, tt.Texts())
 	}
 	tt.Resize(360, 740)
 	tt.Frame()
-	if button, ok := tt.Find("验证并连接"); !ok || math.Abs(float64(button.Center().X-180)) > 1 {
+	if button, ok := tt.Find("连接"); !ok || math.Abs(float64(button.Center().X-180)) > 1 {
 		t.Fatalf("手机连接按钮未居中 %v %v", button, ok)
 	}
+	if !tt.HasExactText("连接成功后会记住密码，密码错误时自动清除") {
+		t.Fatal(tt.Texts())
+	}
 	saveShot(t, tt, "remote-phone-login")
+	if err := tt.Click("显示密码"); err != nil || !v.revealPassword.Peek() || !tt.HasExactText("隐藏密码") {
+		t.Fatal("密码显示切换失败", err, tt.Texts())
+	}
+	if err := tt.Click("隐藏密码"); err != nil || v.revealPassword.Peek() {
+		t.Fatal("密码隐藏切换失败", err, tt.Texts())
+	}
 	tt.Resize(1120, 780)
 	tt.Frame()
 	v.password.Set("Abcd5")
-	if err := tt.Click("验证并连接"); err != nil {
+	if err := tt.Click("连接"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
