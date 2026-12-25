@@ -70,7 +70,7 @@ func (a *App) phoneConnectionPage(v *phoneViewer) {
 			s.Align(s.Center),
 		).Draw(phoneLoginBackdrop).Children(func() {
 			ui.Column().Style(
-				s.Width(s.Fill), s.MaxWidth(430), s.Padding(10, 14, 0, 14), s.Gap(0),
+				s.Width(s.Fill), s.MaxWidth(430), s.Padding(10, 14, 0, 6), s.Gap(0),
 			).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 					ui.ButtonBase().Label("返回").Style(
@@ -89,7 +89,7 @@ func (a *App) phoneConnectionPage(v *phoneViewer) {
 
 			ui.Column().Style(
 				s.Width(s.Fill), s.MaxWidth(430), s.Grow(1),
-				s.Padding(8, 14, 24, 14), s.Align(s.Center), s.Justify(s.Center),
+				s.Padding(8, 14, 48, 14), s.Align(s.Center), s.Justify(s.Center),
 			).Children(func() {
 				ui.Column().Style(
 					s.Width(s.Fill), s.Radius(22), s.Padding(20, 18, 17, 18), s.Gap(0),
