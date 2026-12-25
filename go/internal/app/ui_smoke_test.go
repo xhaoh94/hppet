@@ -15,7 +15,11 @@ import (
 func saveShot(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
 	img := tt.Image()
-	f, err := os.Create(filepath.Join("..", "..", ".ui-shots", name+".png"))
+	dir := filepath.Join("..", "..", ".ui-shots")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(dir, name+".png"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,8 +92,7 @@ func TestUISmoke(t *testing.T) {
 	a.draft = nil
 	tt.Frame()
 
-	// 节点页
-	a.Tab.Set(2)
+	// 配置页节点弹窗
 	a.Nodes.Set([]core.MonitorGroup{
 		{Name: "公共节点", Monitors: []core.MonitorItem{
 			{ID: 1, Name: "北京联通 (tcp://1.2.3.4:11010)", Kind: "udp", Online: true, Ping: ptrI64(38), Uptime: ptrF64(0.996), Address: ptrStr("tcp://1.2.3.4:11010")},
@@ -98,8 +101,26 @@ func TestUISmoke(t *testing.T) {
 		}},
 	})
 	a.NodesAt.Set(nowMs())
+	if err := tt.Click("节点"); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
+	if !a.NodesOpen.Peek() || !tt.HasText("公共节点") || !tt.HasText("上海电信") || a.Tab.Peek() != profilesTab {
+		t.Fatal("节点弹窗未显示", tt.Texts())
+	}
 	saveShot(t, tt, "06-nodes")
+	tt.Resize(360, 740)
+	tt.Frame()
+	saveShot(t, tt, "06b-nodes-narrow")
+	if err := tt.Click("关闭节点"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.NodesOpen.Peek() || !tt.HasText("新建配置") {
+		t.Fatal("关闭后应返回配置页")
+	}
+	saveShot(t, tt, "03b-profiles-narrow")
+	tt.Resize(1120, 780)
 
 	// 设置页
 	a.Tab.Set(3)
@@ -161,6 +182,29 @@ func newTestApp(t *testing.T) (*App, *ui.Tester) {
 	a.startupDone = true
 	tt := ui.NewTester(a.View, 1120, 780)
 	return a, tt
+}
+
+func TestNodeDialogAddsToSelectedProfile(t *testing.T) {
+	a, tt := newTestApp(t)
+	defer tt.Close()
+	a.Nodes.Set([]core.MonitorGroup{{Name: "测试节点", Monitors: []core.MonitorItem{
+		{ID: 1, Name: "节点 A", Online: true, Address: ptrStr("tcp://192.0.2.12:11010")},
+	}}})
+	a.NodesAt.Set(nowMs())
+	tt.Frame()
+	if tt.HasExactText("节点") {
+		t.Fatal("不应保留节点页签")
+	}
+	for _, label := range []string{"配置", "节点", "加入当前配置"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	profile := core.LoadStore(a.Store.Dir).FindProfile("p1001")
+	if profile == nil || len(profile.Peers) != 2 || profile.Peers[1] != "tcp://192.0.2.12:11010" || a.NodesLoading.Peek() {
+		t.Fatal("未使用已缓存的节点更新选中配置")
+	}
 }
 
 func TestUIActions(t *testing.T) {

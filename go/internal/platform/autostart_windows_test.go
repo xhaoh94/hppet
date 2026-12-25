@@ -35,6 +35,7 @@ func TestLoginTaskUpgrade(t *testing.T) {
 		current, repair bool
 	}{
 		{"旧版带引号的入口", "D:\\自选 安装 &amp; 资料\\hppet.exe", `&quot;C:\旧目录\hppet-desktop.exe&quot;`, false, true},
+		{"新程序名的自启任务", "hppet.exe", "hppdesk.exe", false, true},
 		{"另一安装目录", "D:", "E:", false, true},
 		{"忽略大小写", "hppet.exe", "HPPET.EXE", true, false},
 		{"缺少自启参数", "--autostart", "", false, true},

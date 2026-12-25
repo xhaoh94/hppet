@@ -20,8 +20,10 @@ import (
 var trayIcon []byte
 
 func main() {
-	if runtime.GOOS == "windows" && len(os.Args) == 2 && platform.HandleAutoStartMaintenance(os.Args[1]) {
-		return
+	if runtime.GOOS == "windows" && len(os.Args) == 2 {
+		if platform.HandleAutoStartMaintenance(os.Args[1]) || platform.HandleWindowsUnlockMaintenance(os.Args[1]) {
+			return
+		}
 	}
 	// 对齐 0.2：正式包默认以管理员身份启动（组网需要创建 TUN、改路由）；
 	// dev 构建保持普通权限，避免每次调试都弹 UAC。
@@ -29,6 +31,14 @@ func main() {
 	if runtime.GOOS == "windows" && !mygo.IsDev() && !platform.IsElevated() {
 		if err := platform.RelaunchAsAdmin(); err == nil {
 			return
+		}
+	}
+	// The Credential Provider is never loaded from the user-writable app
+	// directory. Release startup publishes it to System32 after the existing
+	// administrator elevation; dev builds intentionally leave it untouched.
+	if runtime.GOOS == "windows" && !mygo.IsDev() && platform.IsElevated() {
+		if err := platform.EnsureWindowsUnlockComponent(); err != nil {
+			log.Printf("Windows system unlock unavailable: %v", err)
 		}
 	}
 	dir, err := platform.DataDir()
@@ -45,7 +55,7 @@ func main() {
 		// Android 没有托盘与单实例锁：窗口常驻由系统生命周期管理。
 		mygo.App.WhenReady(func() {
 			win := mygo.NewWindow(mygo.WindowOptions{
-				Title:   "hppet",
+				Title:   "hppdesk",
 				Content: ui.View(a.View),
 			})
 			a.SetWindow(win)
@@ -104,7 +114,7 @@ func main() {
 	mygo.App.WhenReady(func() {
 		startupW, startupH = fitWindowToWorkArea(startupW, startupH)
 		win = mygo.NewWindow(mygo.WindowOptions{
-			Title:             "hppet",
+			Title:             "hppdesk",
 			Width:             startupW,
 			Height:            startupH,
 			MinWidth:          760,
@@ -147,7 +157,7 @@ func main() {
 		tray, err := mygo.NewTray(mygo.TrayOptions{
 			ID:             "main",
 			Icon:           trayIcon,
-			Title:          "hppet",
+			Title:          "hppdesk",
 			IconIsTemplate: false,
 		})
 		if err != nil {
@@ -159,26 +169,43 @@ func main() {
 		}
 		a.SetTrayReady(true)
 		tray.OnClick(showMain)
-		tray.OnRightClick(func() {
-			toggleLabel := "连接"
+		toggleLabel := func() string {
 			if a.Running.Peek() {
-				toggleLabel = "断开连接"
+				return "断开连接"
 			}
-			menu := mygo.NewMenu([]*mygo.MenuItem{
-				{Label: "显示主界面", Click: func(*mygo.MenuItem, *mygo.Window) {
-					showMain()
-				}},
-				{Label: toggleLabel, Click: func(*mygo.MenuItem, *mygo.Window) {
-					a.Toggle()
-					showMain()
-				}},
-				mygo.Separator(),
-				{Label: "退出 hppet", Click: func(*mygo.MenuItem, *mygo.Window) {
-					a.Quit()
-				}},
-			})
-			menu.Popup(win)
+			return "连接"
+		}
+		toggleItem := &mygo.MenuItem{Label: toggleLabel(), Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.Toggle()
+			showMain()
+		}}
+		menu := mygo.NewMenu([]*mygo.MenuItem{
+			{Label: "显示主界面", Click: func(*mygo.MenuItem, *mygo.Window) {
+				showMain()
+			}},
+			toggleItem,
+			mygo.Separator(),
+			{Label: "退出 hppdesk", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.Quit()
+			}},
 		})
+		if runtime.GOOS == "linux" {
+			// Linux 面板通过 StatusNotifierItem 的 D-Bus 菜单显示右键选项；
+			// 仅注册 OnRightClick 并调用 Popup 时面板不会收到任何菜单项。
+			tray.SetMenu(menu)
+			ui.Watch(a.Running.Get, func(running, _ bool) {
+				if running {
+					toggleItem.SetLabel("断开连接")
+				} else {
+					toggleItem.SetLabel("连接")
+				}
+			})
+		} else {
+			tray.OnRightClick(func() {
+				toggleItem.SetLabel(toggleLabel())
+				menu.Popup(win)
+			})
+		}
 	})
 
 	if err := mygo.App.Run(); err != nil {

@@ -3,7 +3,32 @@
 // 桌面平台没有实现，方法返回 errors.ErrUnsupported，调用方只在 runtime.GOOS == "android" 时使用。
 package androidbridge
 
-import "io"
+import (
+	"io"
+
+	"github.com/egoist/mygo/native"
+)
+
+// Remote provides Android platform services for the MyGO remote viewer.
+//
+//mygo:native
+type Remote interface {
+	ReceiverPath() (string, error)
+	LocalNetworks() (string, error)
+	OpenVideo(width, height, codec int) (VideoDecoder, error)
+	KeepScreen(on bool) error
+	// SetOrientation applies the controller screen orientation. Supported values
+	// are auto, portrait and landscape.
+	SetOrientation(mode string) error
+	ExportSource() error
+}
+
+// VideoDecoder writes NV12 into a caller-owned direct buffer. Positive values
+// encode width and height in the high and low 16 bits. -1 requests a keyframe.
+type VideoDecoder interface {
+	io.Closer
+	Decode(packet []byte, key bool, target *native.Buffer) (int, error)
+}
 
 // Bridge 是 Android 平台能力的接口，由 Kotlin 实现。
 //

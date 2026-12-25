@@ -47,10 +47,10 @@ func main() {
     if _, err := os.Stat(filepath.Join(dir, "fail-maintenance")); err == nil { os.Exit(1) }
 }
 '@ | Set-Content -LiteralPath "$base\mock.go" -Encoding utf8
-    go build -ldflags '-H=windowsgui' -o "$base\hppet.exe" "$base\mock.go"
+    go build -ldflags '-H=windowsgui' -o "$base\hppdesk.exe" "$base\mock.go"
     if ($LASTEXITCODE) { throw '无法编译假程序' }
-    foreach ($name in 'icon.png','icon-32.png') { Set-Content -LiteralPath "$base\$name" -Value 'test' }
-    @('hppet.exe','icon-32.png','icon.png') | Set-Content -LiteralPath "$base\.mygo-files" -Encoding ascii
+    foreach ($name in 'icon.png','icon-32.png','hppet-remote.exe','hppet-media.dll','hppet-remote-source.zip') { Set-Content -LiteralPath "$base\$name" -Value 'test' }
+    @('hppet-media.dll','hppet-remote-source.zip','hppet-remote.exe','hppdesk.exe','icon-32.png','icon.png') | Set-Content -LiteralPath "$base\.mygo-files" -Encoding ascii
     @'
 package main
 import ("os"; "testing"; "path/filepath")
@@ -61,10 +61,10 @@ func TestHppetInstallerTemplate(t *testing.T) {
     c, err := loadConfig(string(project))
     if err != nil { t.Fatal(err) }
     files := ""
-    for _, file := range []string{"hppet.exe", "icon-32.png", "icon.png", ".mygo-files"} {
+    for _, file := range []string{"hppdesk.exe", "icon-32.png", "icon.png", "hppet-remote.exe", "hppet-media.dll", "hppet-remote-source.zip", ".mygo-files"} {
         files += "  File " + nsisString(filepath.Join(dir, file)) + "\n"
     }
-    s, err := installerScript(c, filepath.Join(dir,"hppet-setup-probe.exe"), "hppet.exe", files, "", "")
+    s, err := installerScript(c, filepath.Join(dir,"hppet-setup-probe.exe"), "hppdesk.exe", files, "", "")
     if err != nil { t.Fatal(err) }
     if err = writeNSIS(filepath.Join(dir,"original.nsi"),s); err != nil { t.Fatal(err) }
 }
@@ -90,7 +90,10 @@ func mustWD(t *testing.T) string {
     foreach ($file in 'test.nsi','test.nsh') {
         $s = if ($file -eq 'test.nsi') { $script } else { Get-Content -LiteralPath $include -Raw }
         $s = $s.Replace('Software\Microsoft\Windows\CurrentVersion',$reg).Replace('$LOCALAPPDATA',"$base\local").Replace('$SMPROGRAMS',"$base\start").Replace('$DESKTOP',"$base\desktop")
-        if ($s -match 'Software\\Microsoft|HKLM|\$(APPDATA|LOCALAPPDATA|SMPROGRAMS|DESKTOP)|build\\windows\\installer.nsh' -or !$s.Contains($reg)) {
+        $s = $s.Replace('HKLM "Software\Classes\CLSID\${HP_UNLOCK_CLSID}\InprocServer32"', "HKCU `"$reg\UnlockProbe`"")
+        # 仅允许读取 64 位解锁组件注册项；其余路径必须全部隔离到临时目录。
+        $isolated = $s -replace 'ReadRegStr \$R8 HKLM[^\r\n]*', ''
+        if ($isolated -match 'Software\\Microsoft|HKLM|\$(APPDATA|LOCALAPPDATA|SMPROGRAMS|DESKTOP)|build\\windows\\installer.nsh' -or !$isolated.Contains($reg)) {
             throw "安装器未完成隔离 $file"
         }
         Set-Content -LiteralPath "$base\$file" -Value $s -Encoding utf8BOM
@@ -111,7 +114,7 @@ function Add-ProbeEntry($key, $path, $version) {
     Set-ItemProperty -LiteralPath $key -Name InstallLocation -Value $path
     Set-ItemProperty -LiteralPath $key -Name DisplayVersion -Value $version
     Set-ItemProperty -LiteralPath $key -Name DisplayName -Value 'hppet'
-    Set-Content -LiteralPath "$path\hppet.exe" -Value 'prior'
+    Set-Content -LiteralPath "$path\hppdesk.exe" -Value 'prior'
     Set-Content -LiteralPath "$path\Uninstall.exe" -Value 'prior'
     Set-Content -LiteralPath "$path\keep.txt" -Value 'preserve'
 }
@@ -132,7 +135,10 @@ function Wait-Probe([scriptblock]$condition) {
 function Uninstall-Probe($path) {
     $proc = Start-Process -FilePath "$path\Uninstall.exe" -ArgumentList '/S' -WindowStyle Hidden -PassThru
     if (!$proc.WaitForExit(30000)) { throw '卸载器超时' }
-    Wait-Probe { !(Test-Path -LiteralPath $current) -and !(Test-Path -LiteralPath "$path\hppet.exe") }
+    Wait-Probe { !(Test-Path -LiteralPath $current) -and !(Test-Path -LiteralPath "$path\hppdesk.exe") }
+    foreach ($name in 'hppet-remote.exe','hppet-media.dll','hppet-remote-source.zip') {
+        Assert-Probe (!(Test-Path -LiteralPath "$path\$name")) "卸载清除 $name"
+    }
     Assert-Probe ((Get-Content -LiteralPath "$path\called.log") -eq '--remove-autostart') '卸载时清理本安装的自启'
 }
 
@@ -147,41 +153,52 @@ try {
     Add-ProbeEntry $old $chosen '0.2.2'
     Set-Content -LiteralPath "$chosen\hppet-desktop.exe" -Value 'older'
     Set-Content -LiteralPath "$chosen\icon.png" -Value '用户图标'
-    Set-Content -LiteralPath "$base\desktop\hppet.lnk" -Value 'old'
-    $lock = [IO.File]::Open("$chosen\hppet.exe", 'Open', 'Read', 'None')
+    Set-Content -LiteralPath "$base\desktop\hppdesk.lnk" -Value 'old'
+    $lock = [IO.File]::Open("$chosen\hppdesk.exe", 'Open', 'Read', 'None')
     try { Invoke-UpgradeProbe -flags $silentUpdate -expected 3 } finally { $lock.Dispose() }
-    Assert-Probe ((Get-Content "$chosen\hppet.exe") -eq 'prior' -and (Test-Path $old) -and !(Test-Path $current)) '程序被占用时保留原安装'
+    Assert-Probe ((Get-Content "$chosen\hppdesk.exe") -eq 'prior' -and (Test-Path $old) -and !(Test-Path $current)) '程序被占用时保留原安装'
     # 可读写但不允许重命名，模拟备份前两个 exe 后第三个文件替换失败。
     $lock = [IO.File]::Open("$chosen\Uninstall.exe", 'Open', 'Read', 'ReadWrite')
     try { Invoke-UpgradeProbe -flags $silentUpdate -expected 4 } finally { $lock.Dispose() }
-    Assert-Probe ((Get-Content "$chosen\hppet.exe") -eq 'prior' -and (Get-Content "$chosen\hppet-desktop.exe") -eq 'older' -and
+    Assert-Probe ((Get-Content "$chosen\hppdesk.exe") -eq 'prior' -and (Get-Content "$chosen\hppet-desktop.exe") -eq 'older' -and
         (Test-Path $old) -and !(Test-Path $current) -and !(Get-ChildItem -LiteralPath $chosen -Filter '*.tmp')) '替换中途失败时回滚并清理暂存文件'
     Invoke-UpgradeProbe
     Wait-Probe { Test-Path -LiteralPath "$chosen\called.log" }
     $entry = Get-ItemProperty -LiteralPath $current
     Assert-Probe ($entry.InstallLocation -eq $chosen -and $entry.UninstallString -eq ('"' + $chosen + '\Uninstall.exe"')) '0.2 自定义路径原地升级'
     Assert-Probe (!(Test-Path $old) -and !(Test-Path "$chosen\hppet-desktop.exe") -and !(Test-Path "$chosen\hppet")) '无旧卸载项、旧入口或嵌套目录'
-    Assert-Probe (!(Test-Path "$dup\hppet.exe") -and (Test-Path "$chosen\keep.txt")) '不新增默认副本且保留用户文件'
-    Assert-Probe ((Get-FileHash "$chosen\hppet.exe").Hash -eq (Get-FileHash "$base\hppet.exe").Hash) '主程序已替换'
+    Assert-Probe (!(Test-Path "$dup\hppdesk.exe") -and (Test-Path "$chosen\keep.txt")) '不新增默认副本且保留用户文件'
+    Assert-Probe ((Get-FileHash "$chosen\hppdesk.exe").Hash -eq (Get-FileHash "$base\hppdesk.exe").Hash) '主程序已替换'
     Assert-Probe ((Get-Content "$chosen\called.log") -eq 'restart') '/R 启动新版'
     $wsh = New-Object -ComObject WScript.Shell
     foreach ($folder in 'desktop','start') {
-        $link = $wsh.CreateShortcut("$base\$folder\hppet.lnk")
-        Assert-Probe ($link.TargetPath -eq "$chosen\hppet.exe") "$folder 快捷方式指向原目录"
+        $link = $wsh.CreateShortcut("$base\$folder\hppdesk.lnk")
+        Assert-Probe ($link.TargetPath -eq "$chosen\hppdesk.exe") "$folder 快捷方式指向原目录"
     }
+    foreach ($name in 'hppet-remote.exe','hppet-media.dll','hppet-remote-source.zip') {
+        Assert-Probe ((Get-Content -LiteralPath "$chosen\$name") -eq 'test') "安装 $name"
+        Set-Content -LiteralPath "$chosen\$name" -Value 'old'
+    }
+    $lock = [IO.File]::Open("$chosen\hppet-media.dll", 'Open', 'Read', 'ReadWrite')
+    try { Invoke-UpgradeProbe -flags $silentUpdate -expected 4 } finally { $lock.Dispose() }
+    Assert-Probe ((Get-Content "$chosen\hppet-remote.exe") -eq 'old' -and (Get-Content "$chosen\hppet-media.dll") -eq 'old' -and
+        (Test-Path "$chosen\hppdesk.exe") -and !(Get-ChildItem -LiteralPath $chosen -Filter '*.tmp')) '远程 DLL 占用时回滚主程序和远程组件'
     Invoke-UpgradeProbe -flags @('/P','/UPDATE')
+    foreach ($name in 'hppet-remote.exe','hppet-media.dll','hppet-remote-source.zip') {
+        Assert-Probe ((Get-Content -LiteralPath "$chosen\$name") -eq 'test') "升级 $name"
+    }
     Assert-Probe ((Get-Content "$chosen\called.log") -eq '--sync-autostart' -and (Get-ItemProperty $current).InstallLocation -eq $chosen) '0.3 重复升级时同步自启'
     Set-Content -LiteralPath "$chosen\fail-maintenance" -Value '1'
     $un = Start-Process -FilePath "$chosen\Uninstall.exe" -ArgumentList @('/S',"_?=$chosen") -WindowStyle Hidden -PassThru
-    Assert-Probe ($un.WaitForExit(30000) -and $un.ExitCode -eq 5 -and (Test-Path $current) -and (Test-Path "$chosen\hppet.exe")) '清理自启失败时保留程序及卸载项'
+    Assert-Probe ($un.WaitForExit(30000) -and $un.ExitCode -eq 5 -and (Test-Path $current) -and (Test-Path "$chosen\hppdesk.exe")) '清理自启失败时保留程序及卸载项'
     Remove-Item -LiteralPath "$chosen\fail-maintenance"
     Uninstall-Probe $chosen
     Assert-Probe ((Get-Content "$chosen\icon.png") -eq '用户图标' -and (Get-Content "$chosen\keep.txt") -eq 'preserve') '卸载保留用户的同名图标及其他文件'
-    Assert-Probe (!(Test-Path "$base\desktop\hppet.lnk") -and !(Test-Path "$base\start\hppet.lnk")) '清除快捷方式'
+    Assert-Probe (!(Test-Path "$base\desktop\hppdesk.lnk") -and !(Test-Path "$base\start\hppdesk.lnk")) '清除快捷方式'
 
     $both = "$base\旧版 自定义"
     Add-ProbeEntry $old $both '0.2.0'
-    Move-Item -LiteralPath "$both\hppet.exe" -Destination "$both\hppet-desktop.exe"
+    Move-Item -LiteralPath "$both\hppdesk.exe" -Destination "$both\hppet-desktop.exe"
     Set-ItemProperty -LiteralPath $old -Name InstallLocation -Value 'C\错误相对目录'
     Set-ItemProperty -LiteralPath $old -Name DisplayIcon -Value ('"' + $both + '\hppet-desktop.exe",0')
     Add-ProbeEntry $current $dup '0.3.0'

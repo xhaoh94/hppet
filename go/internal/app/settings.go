@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"hppet/internal/core"
+	"hppet/internal/remote"
 )
 
 var settingsCardStyle = s.Of(styleCard, s.Padding(16), s.Gap(12))
@@ -19,24 +20,20 @@ func (a *App) settingsPage() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
 				ui.Text("设置").Style(s.Of(s.FontSize(18), s.FontWeight(s.Semibold)))
 			})
-			ui.Dynamic(func() {
-				a.settingsBody()
-			})
-			ui.Text("hppet · Go + mygo · 内核 EasyTier（LGPL-3.0）").
+			ui.Dynamic(a.startupSettings)
+			ui.Dynamic(a.appearanceAndUpdates)
+			if remote.Available && !a.isAndroid() {
+				ui.Text("远程组件基于 TailRemote（AGPL-3.0），源码见安装目录 hppet-remote-source.zip").Style(fieldLabel, s.Width(s.Fill), s.TextAlign(s.Center))
+			}
+			ui.Text("hppdesk · Go + mygo · 内核 EasyTier（LGPL-3.0）").
 				Style(s.Of(s.Width(s.Fill), s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center), s.PaddingTop(8)))
 		})
 	})
 }
 
-func (a *App) settingsBody() {
-	stage := a.UpdateStageS.Get()
-	updateInfo := a.UpdateInfo.Get()
-	progress := a.UpdateProgress.Get()
-	updateErr := a.UpdateError.Get()
+func (a *App) startupSettings() {
 	elevated := a.Elevated.Get()
 	corePrepared := a.CorePrepared.Get()
-	themeMode := a.ThemeMode.Get()
-	accentHex := a.AccentHex.Get()
 	_ = a.AutoStart.Get()
 	_ = a.SilentStart.Get()
 	_ = a.AutoConnect.Get()
@@ -92,7 +89,11 @@ func (a *App) settingsBody() {
 			settingRow(iconInfo, "关闭窗口后驻留托盘", func() { ui.Switch(a.MinimizeToTray, "") })
 		}
 	})
+}
 
+func (a *App) appearanceAndUpdates() {
+	themeMode := a.ThemeMode.Get()
+	accentHex := a.AccentHex.Get()
 	// ================= 外观主题 =================
 	ui.Column().Style(settingsCardStyle).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true)).Children(func() {
@@ -174,7 +175,7 @@ func (a *App) settingsBody() {
 	})
 
 	// ================= 应用版本与更新 =================
-	a.updateCard(stage, updateInfo, progress, updateErr)
+	a.updateCard(a.UpdateStageS.Get(), a.UpdateInfo.Get(), a.UpdateProgress.Get(), a.UpdateError.Get())
 }
 
 func settingRow(ic *ui.SVG, label string, control func()) {
@@ -330,7 +331,7 @@ func (a *App) updateCard(stage int, info *core.AppUpdate, progress int, updateEr
 			status = "更新包已下载，点击「安装更新」替换当前 AppImage"
 		}
 	case UpdatePermission:
-		status = "需要允许 hppet 安装未知应用"
+		status = "需要允许 hppdesk 安装未知应用"
 	case UpdateError:
 		if updateErr != "" {
 			status = updateErr

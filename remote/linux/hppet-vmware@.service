@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=hppet VMware display lease for UID %i
+ConditionPathExists=/sys/class/drm/card0-Virtual-2/status
+After=systemd-udevd.service
+
+[Service]
+Type=simple
+RuntimeDirectory=hppet-vmware-%i
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/python3 -I /usr/local/lib/hppet/vmware-display.py %i
+UMask=0077
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_CHOWN
+DevicePolicy=closed
+DeviceAllow=/dev/dri/card0 rw
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallFilter=~@mount @reboot @swap @debug @module @raw-io @clock
+
+[Install]
+WantedBy=multi-user.target

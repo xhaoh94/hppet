@@ -11,6 +11,7 @@ import (
 
 	"hppet/internal/core"
 	"hppet/internal/platform"
+	"hppet/internal/remote"
 )
 
 var (
@@ -49,7 +50,22 @@ var (
 		s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover)))
 )
 
-var tabNames = []string{"组网", "配置", "节点", "设置"}
+const (
+	overviewTab = iota
+	profilesTab
+	remoteTab
+	settingsTab
+)
+
+var tabNames = [...]string{"组网", "配置", "远程", "设置"}
+
+// 未打包远程组件的平台只隐藏入口，设置页的 ID 保持不变。
+func navigationTabs() []int {
+	if remote.Available {
+		return []int{overviewTab, profilesTab, remoteTab, settingsTab}
+	}
+	return []int{overviewTab, profilesTab, settingsTab}
+}
 
 // btn 构建一个按钮，icon 可为 nil；返回元素以便链式设置 OnClick / Disabled / Tooltip。
 func btn(label string, ic *ui.SVG, styleAttr s.Attr) ui.Element {
@@ -112,6 +128,7 @@ func statusDot(size float32, color func() s.Color) {
 func (a *App) View() {
 	a.StartPolling()
 	c := ui.Current()
+	a.watchRemotePage()
 
 	// 主题：初始应用一次，模式或强调色变化时重新应用。
 	a.applyTheme(c)
@@ -152,7 +169,14 @@ func (a *App) View() {
 		a.subscribeVpnEvents()
 		a.refreshStatusNow()
 		a.scheduleEventPeersRefresh()
-		mygo.Power.OnSuspend(func() { a.setForeground(false) })
+		mygo.Power.OnSuspend(func() {
+			a.setForeground(false)
+			c.Post(func() {
+				if a.remote.phone.Peek() != nil {
+					a.resetRemote()
+				}
+			})
+		})
 		mygo.Power.OnResume(func() {
 			a.setForeground(true)
 			c.Post(func() {
@@ -242,6 +266,10 @@ func (a *App) watchStartupSettings(setAutoStart func(bool) error) {
 }
 
 func (a *App) shell(c *ui.Context) {
+	if v := a.remote.phone.Get(); v != nil {
+		a.phoneViewerPage(v)
+		return
+	}
 	width := c.Size().Get().Width
 	if width < Breakpoint {
 		// 对齐 0.2：窄窗口（含 Android 手机）没有顶部栏，只有提示条 + 内容 + 底部页签。
@@ -265,17 +293,10 @@ func (a *App) shell(c *ui.Context) {
 // warnBanner 对齐 0.2 的 warn_banner：无管理员权限时的顶部提示条，
 // 返回用户是否点击了「以管理员身份重启」。
 func (a *App) showElevationWarning() bool {
-	if !a.startupDone {
-		return false
-	}
 	if runtime.GOOS == "linux" {
-		return !a.Elevated.Peek() && !a.CorePrepared.Peek()
+		return !a.Elevated.Get() && !a.CorePrepared.Get()
 	}
-	return !a.Elevated.Peek()
-}
-
-func (a *App) rgbOf(c s.Color) [3]uint8 {
-	return [3]uint8{c.R, c.G, c.B}
+	return !a.Elevated.Get()
 }
 
 func (a *App) warnBanner() {
@@ -286,13 +307,13 @@ func (a *App) warnBanner() {
 	if runtime.GOOS == "linux" {
 		text = "首次连接会通过 pkexec 安装内核 TUN 权限，之后不再询问；不会重启整个应用。"
 	}
-	bg := mixRGB(a.rgbOf(s.Palette.Background), a.rgbOf(s.Palette.Warning), 0.05)
+	bg, fg := warningAlertColors()
 	ui.Row().Style(s.Of(
 		s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center),
-		s.Background(s.RGB(bg[0], bg[1], bg[2])),
+		s.Background(bg),
 	)).Children(func() {
-		ui.Icon(iconShield).Style(s.Of(s.FontSize(13), s.NoShrink(true), s.TextColor(s.Palette.Warning)))
-		ui.Text(text).Style(s.Of(s.FontSize(12), s.TextColor(s.Palette.Warning), s.Grow(1)))
+		ui.Icon(iconShield).Style(s.Of(s.FontSize(13), s.NoShrink(true), s.TextColor(fg)))
+		ui.Text(text).Style(s.Of(s.FontSize(12), s.TextColor(fg), s.Grow(1)))
 		if runtime.GOOS != "linux" {
 			btn("以管理员身份重启", nil, s.Of(btnOutlineStyle, btnSmallStyle, s.NoShrink(true))).OnClick(a.relaunchAsAdmin)
 		}
@@ -313,6 +334,9 @@ func (a *App) relaunchAsAdmin() {
 func (a *App) switchTab(i int) {
 	if a.Tab.Peek() == i {
 		return
+	}
+	if (a.Tab.Peek() == settingsTab || a.Tab.Peek() == remoteTab) && a.remote != nil {
+		a.remote.cancelEdit()
 	}
 	a.Tab.Set(i)
 	a.onTabChanged()
@@ -382,50 +406,26 @@ func (a *App) titleBar() {
 func (a *App) sidebar() {
 	ui.Column().Style(sideStyle).Children(func() {
 		ui.Row().DragWindow().Style(s.Of(s.Width(s.Fill), s.Height(48), s.Padding(0, 16), s.Gap(10), s.Align(s.Center))).Children(func() {
-			ui.Box().Style(s.Of(s.Width(24), s.Height(24), s.Radius(7), s.Align(s.Center), s.Justify(s.Center))).Draw(func(p *ui.Painter, r ui.Rect) {
-				t := p.Theme()
-				p.FillGradient(r, ui.LinearGradient{From: t.Accent, To: t.AccentHover, Angle: 135}, 7)
-			}).Children(func() {
-				ui.Text("H").Style(s.Of(s.FontSize(11.5), s.FontWeight(s.Bold), s.TextColor(s.Palette.AccentText)))
-			})
-			ui.Text("hppet").Style(s.Of(s.FontSize(14.5), s.FontWeight(s.Semibold)))
+			ui.Image(sidebarBrandIcon()).Fit(ui.Contain).Style(s.Of(s.Width(24), s.Height(24), s.NoShrink(true)))
+			ui.Text("hppdesk").Style(s.Of(s.FontSize(14.5), s.FontWeight(s.Semibold)))
 		})
 
 		ui.Column().Style(s.Width(s.Fill), s.Padding(8, 8, 0, 8), s.Gap(2)).Children(func() {
-			for i := range tabNames {
-				idx := i
-				label := tabNames[i]
+			for _, idx := range navigationTabs() {
+				label := tabNames[idx]
 				active := func() bool { return a.Tab.Get() == idx }
-				row := ui.Row().Style(s.Of(
+				accent, bg, text := s.Palette.Accent, cHoverBg, s.Palette.Text
+				if idx == remoteTab {
+					accent, bg, text = remoteBlue, remoteBlue.Alpha(.13), remoteBlue
+				}
+				row := ui.Row().Checked(active).Style(
 					s.Width(s.Fill), s.Height(36), s.Padding(0, 10), s.Gap(10), s.Radius(8),
-					s.Align(s.Center), s.Cursor(s.CursorPointer),
-					s.Dynamic(func() s.Attr {
-						if active() {
-							return s.Of(s.Background(cHoverBg))
-						}
-						return s.Of(s.Background(s.Transparent))
-					}),
-					s.Hover(s.Background(cHoverBg)),
-				)).OnClick(func() { a.switchTab(idx) })
+					s.Align(s.Center), s.Cursor(s.CursorPointer), s.Hover(s.Background(cHoverBg)), s.Checked(s.Background(bg)),
+				).OnClick(func() { a.switchTab(idx) })
 				row.Children(func() {
-					ui.Box().Style(s.Dynamic(func() s.Attr {
-						if active() {
-							return s.Of(s.Width(2), s.Height(14), s.Radius(1), s.Background(s.Palette.Accent))
-						}
-						return s.Of(s.Width(2), s.Height(14), s.Radius(1), s.Background(s.Transparent))
-					}))
-					ui.Icon(navIcon(idx)).Style(s.Dynamic(func() s.Attr {
-						if active() {
-							return s.Of(s.FontSize(15), s.TextColor(s.Palette.Accent))
-						}
-						return s.Of(s.FontSize(15), s.TextColor(cDim))
-					}))
-					ui.Text(label).Style(s.Dynamic(func() s.Attr {
-						if active() {
-							return s.Of(s.FontSize(13.5), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
-						}
-						return s.Of(s.FontSize(13.5), s.TextColor(cDim))
-					}))
+					ui.Box().Checked(active).Style(s.Width(3), s.Height(16), s.Radius(2), s.Checked(s.Background(accent)))
+					ui.Icon(navIcon(idx)).Checked(active).Style(s.FontSize(15), s.TextColor(cDim), s.Checked(s.TextColor(accent)))
+					ui.Text(label).Checked(active).Style(s.FontSize(13.5), s.TextColor(cDim), s.Checked(s.TextColor(text), s.FontWeight(s.Medium)))
 				})
 			}
 		})
@@ -446,15 +446,19 @@ func (a *App) sidebar() {
 
 // bottomNav 是窄窗口下的底部页签。
 func (a *App) bottomNav(c *ui.Context) {
+	tabs := navigationTabs()
 	itemW := float32(0)
 	if w := c.Size().Get().Width; w > 0 {
-		itemW = w / 4
+		itemW = w / float32(len(tabs))
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Background(cPanel), s.BorderWidth(1), s.BorderColor(cBorder.Alpha(0.7))).Children(func() {
-		for i := range tabNames {
-			idx := i
-			label := tabNames[i]
+		for _, idx := range tabs {
+			label := tabNames[idx]
 			active := func() bool { return a.Tab.Get() == idx }
+			accent := s.Palette.Accent
+			if idx == remoteTab {
+				accent = remoteBlue
+			}
 			cell := ui.Column().Style(s.Of(
 				s.Width(itemW), s.Height(s.Fill), s.Gap(2), s.Align(s.Center), s.Justify(s.Center),
 				s.Cursor(s.CursorPointer), s.Background(cPanel),
@@ -462,13 +466,13 @@ func (a *App) bottomNav(c *ui.Context) {
 			cell.Children(func() {
 				ui.Icon(navIcon(idx)).Style(s.Dynamic(func() s.Attr {
 					if active() {
-						return s.Of(s.FontSize(19), s.TextColor(s.Palette.Accent))
+						return s.Of(s.FontSize(19), s.TextColor(accent))
 					}
 					return s.Of(s.FontSize(19), s.TextColor(s.Palette.TextMuted))
 				}))
 				ui.Text(label).Style(s.Dynamic(func() s.Attr {
 					if active() {
-						return s.Of(s.FontSize(11), s.TextColor(s.Palette.Accent))
+						return s.Of(s.FontSize(11), s.TextColor(accent))
 					}
 					return s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				}))
@@ -482,13 +486,13 @@ func (a *App) content() {
 	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Align(s.Stretch), s.Background(s.Palette.Background)).Children(func() {
 		ui.Dynamic(func() {
 			switch a.Tab.Get() {
-			case 0:
+			case overviewTab:
 				a.overviewPage()
-			case 1:
+			case profilesTab:
 				a.profilesPage()
-			case 2:
-				a.nodesPage()
-			default:
+			case remoteTab:
+				a.remotePage()
+			case settingsTab:
 				a.settingsPage()
 			}
 		})
@@ -498,10 +502,12 @@ func (a *App) content() {
 // dialogs 放在外壳之外，任意页签都能弹出。
 func (a *App) dialogs() {
 	a.logDialog()
+	a.nodesDialog()
 	a.profileEditorDialog()
 	a.proxyExportDialog()
 	a.accentPickerDialog()
 	a.hintDialog()
+	a.remotePasswordDialog()
 
 	alertDialog(a.SwitchConfirmOpen, "切换配置", func() string {
 		if a.switchPending == nil {

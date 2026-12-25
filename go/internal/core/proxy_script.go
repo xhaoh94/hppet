@@ -300,7 +300,7 @@ func BuildProxyScript(profile Profile, options ScriptOptions) (string, error) {
 	}
 
 	var script strings.Builder
-	script.WriteString("// hppet · EasyTier 代理扩展脚本。含网络密钥，请勿上传或公开分享。\n")
+	script.WriteString("// hppdesk · EasyTier 代理扩展脚本。含网络密钥，请勿上传或公开分享。\n")
 	script.WriteString("function main(config) {\n")
 	script.WriteString("  const node = " + strings.ReplaceAll(jsLiteral(proxy), "\n", "\n  ") + ";\n")
 	script.WriteString("  const routes = " + strings.ReplaceAll(jsLiteral(rules), "\n", "\n  ") + ";\n")

@@ -568,7 +568,7 @@ func BuildAndroidStartPayload(profile *Profile, kernelPath, kernelVersion string
 		Routes:       prepared.Routes,
 		DNS:          prepared.DNS,
 		MTU:          prepared.MTU,
-		Title:        "hppet · " + profile.Name,
+		Title:        "hppdesk · " + profile.Name,
 		Text:         "组网运行中",
 		// 对端只有路由、尚无虚拟地址时，ET 会等待多轮 DHCP 通告。
 		// 与 VPN 服务的上限一致，获址后仍会提前返回。

@@ -1,0 +1,3 @@
+// hppdesk remote viewer Windows icon resource.
+// Rebuild: windres -i hppet-remote.rc -o hppet_remote_windows_amd64.syso -O coff
+1 ICON "icon.ico"

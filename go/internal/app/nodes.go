@@ -11,10 +11,24 @@ import (
 	"hppet/internal/core"
 )
 
-func (a *App) nodesPage() {
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
+func (a *App) openNodes() {
+	a.NodesOpen.Set(true)
+	a.ensureNodesLoaded()
+}
+
+func (a *App) nodesDialog() {
+	c := ui.Current()
+	ui.DialogBase(a.NodesOpen, func(backdrop, panel ui.Element) {
+		backdrop.Style(s.Background(cScrim), s.Align(s.Center), s.Justify(s.Center))
 		ui.Dynamic(func() {
-			a.nodesBody()
+			size := c.Size().Get()
+			width := min(size.Width-24, 820)
+			pad := 18
+			if width < 500 {
+				pad = 10
+			}
+			panel.Style(styleDialogPanel, s.Width(width), s.Height(min(size.Height-40, 620)), s.Padding(pad))
+			a.nodesBody(width >= 550)
 		})
 	})
 }
@@ -33,14 +47,12 @@ func pingColorToken(ping *int64) s.Color {
 	return s.Palette.Danger
 }
 
-func (a *App) nodesBody() {
+func (a *App) nodesBody(wide bool) {
 	c := ui.Current()
 	copied := a.CopiedKey.Get()
 	nodes := a.Nodes.Get()
 	loading := a.NodesLoading.Get()
 	updatedAt := a.NodesAt.Get()
-	windowW := c.Size().Get().Width
-	wide := windowW >= Breakpoint
 
 	total, online := 0, 0
 	for _, group := range nodes {
@@ -53,44 +65,37 @@ func (a *App) nodesBody() {
 	}
 
 	// 页头
-	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true)).Children(func() {
-		ui.Text("节点").Style(s.Of(s.FontSize(18), s.FontWeight(s.Semibold)))
-		ui.Row().Style(s.Gap(12), s.Align(s.Center), s.Wrap(true)).Children(func() {
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Box().Style(s.Of(s.Width(8), s.Height(8), s.Radius(4), s.Background(s.Palette.Success)))
-				ui.Text("在线").Style(s.Of(s.FontSize(12.5), s.TextColor(cDim)))
-				ui.Text(fmt.Sprintf("%d", online)).Style(s.Of(s.FontSize(12.5), s.FontWeight(s.Semibold)))
-				ui.Text(fmt.Sprintf(" / %d", total)).Style(s.Of(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted)))
-			})
-			if wide && updatedAt != 0 && len(nodes) > 0 {
-				ui.Text(formatTimeHMS(updatedAt)).Style(s.Of(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted.Alpha(0.7))))
-			}
-			refresh := btn("刷新", iconRefresh, s.Of(btnOutlineStyle, btnSmallStyle))
-			refresh.Disabled(func() bool { return a.NodesLoading.Get() })
-			refresh.OnClick(a.pullNodes)
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text("公共节点").Style(s.FontSize(16), s.FontWeight(s.Semibold))
+		if total > 0 {
+			ui.Text(fmt.Sprintf("%d/%d 在线", online, total)).Style(metaStyle, s.MaxLines(1))
+		}
+		ui.Spacer()
+		if wide && updatedAt != 0 {
+			ui.Text(formatTimeHMS(updatedAt) + " 更新").Style(metaStyle)
+		}
+		btn("刷新", iconRefresh, s.Of(btnOutlineStyle, btnSmallStyle)).Disabled(loading).OnClick(a.pullNodes)
+		iconBtn(iconClose, "关闭节点", s.Of(btnGhostStyle, btnIconOnly), func() {
+			a.NodesOpen.Set(false)
 		})
 	})
 
 	if loading && len(nodes) == 0 {
-		ui.Column().Style(styleCard, s.MinHeight(240), s.Gap(8), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Gap(8), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			ui.Spinner()
 			ui.Text("正在获取监控数据…").Style(s.Of(s.FontSize(13), s.TextColor(s.Palette.TextMuted)))
 		})
 		return
 	}
 	if !loading && len(nodes) == 0 {
-		ui.Column().Style(styleCard, s.MinHeight(240), s.Gap(12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Gap(12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			ui.Icon(iconGlobe).Style(s.Of(s.FontSize(22), s.TextColor(s.Palette.TextMuted)))
 			ui.Text("暂时没有拿到节点数据").Style(s.Of(s.FontSize(13.5), s.TextColor(cDim)))
 			btn("重试", iconRefresh, s.Of(btnPrimaryStyle, btnSmallStyle)).OnClick(a.pullNodes)
 		})
 		return
 	}
-	if len(nodes) == 0 {
-		return
-	}
-
-	ui.Column().Style(s.Of(stylePlainCard, s.Grow(1), s.Overflow(s.Clip))).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip), s.Radius(8), s.BorderWidth(1), s.BorderColor(cBorder)).Children(func() {
 		// 表头
 		ui.Row().Style(s.Width(s.Fill), s.Padding(6, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Box().Style(s.Of(s.Width(14)))
@@ -141,8 +146,13 @@ func (a *App) nodesBody() {
 		divider()
 		ui.Row().Style(s.Width(s.Fill), s.Padding(4, 16), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Icon(iconRss).Style(s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted)))
-			ui.Text("数据来自社区监控站 info.qtet.cn/uptime，标「打码」的节点地址不完整，需自行补全后才能使用").
-				Style(s.Of(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.MaxLines(1)))
+			ui.Text("数据来自 info.qtet.cn/uptime").Style(fieldLabel)
+			if wide {
+				ui.Spacer()
+				if profile := a.currentProfile(); profile != nil {
+					ui.Text("加入配置 · "+truncateTitle(displayName(*profile), 26)).Style(fieldLabel, s.MaxLines(1))
+				}
+			}
 		})
 	})
 }
@@ -152,7 +162,7 @@ func (a *App) monitorRow(c *ui.Context, m core.MonitorItem, wide bool, copied st
 	if m.Address != nil {
 		addr = strings.TrimSpace(*m.Address)
 	}
-	usable := m.Address != nil && !m.Masked && !strings.Contains(addr, "*")
+	usable := addr != "" && !m.Masked && !strings.Contains(addr, "*")
 	dot := s.Palette.Danger.Alpha(0.7)
 	if m.Online {
 		dot = s.Palette.Success
@@ -167,10 +177,10 @@ func (a *App) monitorRow(c *ui.Context, m core.MonitorItem, wide bool, copied st
 		})
 		// 名称 + 标签 + 地址
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 				label := cleanNodeName(m.Name, addr)
-				ui.Text(label).Style(s.Of(s.FontSize(12.5), s.TextColor(s.Palette.Text), s.MaxLines(1)))
-				if strings.TrimSpace(m.Kind) != "" {
+				ui.Text(label).Style(s.Of(s.FontSize(12.5), s.TextColor(s.Palette.Text), s.MaxLines(1), s.MinWidth(0), s.Shrink(1)))
+				if wide && strings.TrimSpace(m.Kind) != "" {
 					badge(strings.ToUpper(m.Kind), "neutral")
 				}
 				if m.Masked {
@@ -219,7 +229,7 @@ func (a *App) monitorRow(c *ui.Context, m core.MonitorItem, wide bool, copied st
 					}
 				})
 			})
-			if m.Address == nil {
+			if addr == "" {
 				cp.Disabled(true)
 			}
 			add := iconBtn(iconPlus, "加入当前配置", s.Of(btnGhostStyle, s.Width(24), s.Height(24), s.Padding(0)), func() {

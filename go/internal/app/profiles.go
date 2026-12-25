@@ -296,15 +296,25 @@ func profileAffectsNetworking(prev, next core.Profile) bool {
 // ---------------- 配置页 ----------------
 
 func (a *App) profilesPage() {
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(14)).Children(func() {
+	compact := ui.Current().Size().Get().Width < 480
+	padding := 24
+	if compact {
+		padding = 14
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(padding), s.Gap(14)).Children(func() {
 		// 页头
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true)).Children(func() {
-			ui.Text("配置").Style(s.Of(s.FontSize(20), s.FontWeight(s.Semibold)))
+			ui.Text("配置").Style(s.FontSize(20), s.FontWeight(s.Semibold))
 			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-				exp := btn("导出", iconDownload, s.Of(btnOutlineStyle, btnSmallStyle))
-				exp.Disabled(func() bool { return len(a.Profiles.Get()) == 0 })
-				exp.OnClick(a.exportProfiles)
-				btn("导入", iconUpload, s.Of(btnOutlineStyle, btnSmallStyle)).OnClick(a.importProfiles)
+				btn("节点", iconGlobe, s.Of(btnOutlineStyle, s.Height(32))).OnClick(a.openNodes)
+				fileButton := func(label string, ic *ui.SVG, fn func()) ui.Element {
+					if compact {
+						return iconBtn(ic, label, s.Of(btnOutlineStyle, s.Width(32), s.Padding(0)), fn)
+					}
+					return btn(label, ic, btnOutlineStyle).OnClick(fn)
+				}
+				fileButton("导出", iconDownload, a.exportProfiles).Disabled(func() bool { return len(a.Profiles.Get()) == 0 })
+				fileButton("导入", iconUpload, a.importProfiles)
 				btn("新建配置", iconPlus, btnPrimaryStyle).OnClick(a.newProfile)
 			})
 		})
@@ -390,8 +400,8 @@ func (a *App) profileRow(p core.Profile, index int) {
 // profileRowBody 是配置行的名称与摘要，列表行与拖拽浮层共用。
 func (a *App) profileRowBody(p core.Profile) {
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Text(displayName(p)).Style(s.Of(s.FontSize(15), s.FontWeight(s.Semibold), s.MaxLines(1)))
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(displayName(p)).Style(s.Of(s.FontSize(15), s.FontWeight(s.Semibold), s.MaxLines(1), s.MinWidth(0), s.Shrink(1)))
 			ui.Dynamic(func() {
 				running := a.Running.Get()
 				st := a.Status.Get()
@@ -404,9 +414,9 @@ func (a *App) profileRowBody(p core.Profile) {
 		if network == "" {
 			network = "未命名网络"
 		}
-		if a.isAndroid() {
-			// 手机第二行只留网络名，其余信息在详情页看
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+		if a.isAndroid() || ui.Current().Size().Get().Width < 540 {
+			// 窄屏第二行只留网络名，其余信息在详情页看。
+			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Icon(iconGlobe).Style(s.Of(s.FontSize(11), s.TextColor(s.Palette.TextMuted.Alpha(0.7))))
 				ui.Text("网络 " + network).Style(s.Of(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.MaxLines(1)))
 			})
@@ -786,6 +796,8 @@ type publicNode struct {
 
 func cleanNodeName(name, address string) string {
 	if address != "" {
+		name = strings.ReplaceAll(name, "("+address+")", "")
+		name = strings.ReplaceAll(name, "（"+address+"）", "")
 		name = strings.ReplaceAll(name, address, "")
 	}
 	name = strings.TrimSpace(name)

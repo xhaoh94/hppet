@@ -29,6 +29,14 @@ go/.mygo/
 go/dist/
 go/.ui-shots/
 go/hppet-go*.exe
+go/vendor/
+go/resources/windows-amd64/hppet-remote.exe
+go/resources/windows-amd64/hppet-media.dll
+go/resources/windows-amd64/hppet-remote-source.zip
+go/resources/windows-amd64/hppet-unlock.dll
+go/modules/androidbridge/kotlin/src/main/jniLibs/*/libhppetremote.so
+go/modules/androidbridge/kotlin/src/main/assets/hppet-remote-android-source.zip
+remote/android/__pycache__/
 
 # Android signing / local SDK config
 *.jks

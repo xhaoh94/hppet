@@ -30,7 +30,7 @@ type Controls struct {
 const Breakpoint = 767
 
 // AppVersion 与 mygo.json 保持一致。
-const AppVersion = "0.3.1"
+const AppVersion = "0.3.2"
 
 // 更新阶段，与 0.2 的 UpdateStage 一致。
 const (
@@ -57,6 +57,7 @@ type switchConfirm struct {
 
 // App 持有界面状态。信号只在主线程写，后台 goroutine 用 ui.Context.Post 投递。
 type App struct {
+	remote  *remoteState
 	Store   *core.Store
 	Engine  *core.Engine
 	DataDir string
@@ -103,6 +104,7 @@ type App struct {
 
 	// 对话框与局部界面状态
 	LogOpen           *ui.Signal[bool]
+	NodesOpen         *ui.Signal[bool]
 	EditorOpen        *ui.Signal[bool]
 	ProxyOpen         *ui.Signal[bool]
 	SwitchConfirmOpen *ui.Signal[bool]
@@ -213,6 +215,7 @@ func New(store *core.Store, engine *core.Engine, dataDir string) *App {
 		}
 	}
 	return &App{
+		remote:     newRemoteState(store),
 		Store:      store,
 		Engine:     engine,
 		DataDir:    dataDir,
@@ -262,6 +265,7 @@ func New(store *core.Store, engine *core.Engine, dataDir string) *App {
 		Maximized:         ui.NewSignal(false),
 		ProfileDrag:       ui.NewSignal(profileDragState{}),
 		LogOpen:           ui.NewSignal(false),
+		NodesOpen:         ui.NewSignal(false),
 		EditorOpen:        ui.NewSignal(false),
 		ProxyOpen:         ui.NewSignal(false),
 		SwitchConfirmOpen: ui.NewSignal(false),
@@ -406,6 +410,7 @@ func (a *App) StartPolling() {
 	}()
 
 	ui.OnCleanup(func() {
+		a.resetRemote()
 		a.mu.Lock()
 		a.closed = true
 		closer := a.vpnEventsCloser
@@ -424,6 +429,7 @@ func (a *App) tick() {
 		return
 	}
 	a.Clock.Set(nowMs())
+	a.remoteTick()
 	if a.Busy.Peek() || a.closed {
 		return
 	}
@@ -482,10 +488,7 @@ func (a *App) onVpnEvent(eventType string, running bool, detail json.RawMessage)
 	case "service_package_changed":
 		a.refreshVPNService()
 	case "network_changed":
-		// 系统网络切换（Wi-Fi/蜂窝）：内核会自行重连，界面立即刷新。
-		if a.Running.Peek() {
-			a.notify("网络已切换")
-		}
+		// 系统网络切换（Wi-Fi/蜂窝）由内核自行重连，只刷新界面，不再弹提示。
 	}
 	a.logVpnEvent(eventType, detail)
 	if running || a.Running.Peek() {
@@ -634,6 +637,7 @@ func (a *App) QuickToggleTray(running bool) {
 
 // 会话结束或切换时，使上个会话的定时器和查询结果一起失效。
 func (a *App) resetPeerSession() {
+	a.resetRemote()
 	a.peerSession++
 	a.eventPeerHold = false
 	a.peerRefreshPending = false
@@ -680,6 +684,11 @@ func (a *App) finishPeersFetch(session uint64, peers []core.PeerInfo, err error)
 	if !a.Running.Peek() {
 		return
 	}
+	forceProbe := a.remote.checkAfterFetch
+	a.remote.checkAfterFetch = false
+	if a.Tab.Peek() == remoteTab {
+		defer a.checkRemote(forceProbe)
+	}
 	pending := a.peerRefreshPending
 	a.peerRefreshPending = false
 	// 合并补拉，但持续有事件时仍要能展示本轮的新节点。
@@ -704,6 +713,7 @@ func (a *App) finishPeersFetch(session uint64, peers []core.PeerInfo, err error)
 	sortPeers(peers, a.PeerOrder.Peek())
 	a.Peers.Set(peers)
 	a.PeersAt.Set(nowMs())
+	a.updateRemotePeers()
 }
 
 // ---------------- 连接与配置 ----------------
@@ -812,7 +822,7 @@ func (a *App) connectFromOverviewID(id string) {
 	profile := a.Store.FindProfile(id)
 	if profile == nil {
 		a.notify("还没有配置，先去「配置」创建一个")
-		a.Tab.Set(1)
+		a.switchTab(profilesTab)
 		return
 	}
 	if !a.kernelReady() {
@@ -900,13 +910,15 @@ func (a *App) spawnEngineStart(profileID string) {
 			a.refreshPeersNow()
 			if a.isAndroid() {
 				a.refreshVPNService()
+			} else {
+				a.notify("内核已启动")
 			}
-			a.notify("内核已启动")
 		})
 	}()
 }
 
 func (a *App) stopEngine(reason string) {
+	a.resetRemote()
 	if a.isAndroid() {
 		a.Engine.Stop(reason)
 		return
@@ -1090,13 +1102,8 @@ func (a *App) ensureNodesLoaded() {
 }
 
 func (a *App) onTabChanged() {
-	switch a.Tab.Peek() {
-	case 2:
-		a.ensureNodesLoaded()
-	case 3:
-		if a.isAndroid() {
-			a.refreshVPNService()
-		}
+	if a.Tab.Peek() == settingsTab && a.isAndroid() {
+		a.refreshVPNService()
 	}
 }
 
@@ -1109,7 +1116,7 @@ func describeUpdateError(raw string) string {
 		{"DOWNLOAD_TOO_LARGE", "安装包大小异常，已停止下载"},
 		{"DOWNLOAD_FAILED", "安装包下载失败，请检查网络后重试"},
 		{"INSTALL_FILE_MISSING", "安装包已失效，请重新下载"},
-		{"INSTALL_PERMISSION_REQUIRED", "请先允许 hppet 安装未知应用"},
+		{"INSTALL_PERMISSION_REQUIRED", "请先允许 hppdesk 安装未知应用"},
 		{"UPDATE_REQUEST_INVALID", "更新请求无效，请稍后重试"},
 		{"UPDATE_METADATA_INVALID", "更新信息格式异常，请稍后重试"},
 	}

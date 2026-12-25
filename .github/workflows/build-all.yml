@@ -23,7 +23,7 @@ on:
         type: boolean
         default: true
       version:
-        description: "可选：校验版本号，例如 0.3.1；留空则使用仓库当前版本"
+        description: "可选：校验版本号，例如 0.3.2；留空则使用仓库当前版本"
         required: false
         type: string
         default: ""
@@ -99,6 +99,17 @@ jobs:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
 
+      - name: Build and test Windows remote desktop
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          if ('${{ inputs.release }}' -eq 'true') {
+            ./remote/build.ps1 -ReleaseVersion $env:VERSION
+          } else {
+            ./remote/build.ps1
+          }
+
       - name: Build Windows desktop + installer
         shell: bash
         env:
@@ -107,9 +118,32 @@ jobs:
           set -euo pipefail
           cd go
           go tool mygo build -platform windows/amd64
+          for file in hppet-remote.exe hppet-media.dll hppet-remote-source.zip hppet-unlock.dll; do
+            cmp "resources/windows-amd64/$file" "dist/windows-amd64/$file"
+          done
           test -f "dist/windows-amd64/hppet-setup-${VERSION}-amd64.exe"
           mkdir -p ../release-assets
           cp "dist/windows-amd64/hppet-setup-${VERSION}-amd64.exe" ../release-assets/
+          cp "dist/windows-amd64/hppet-remote-source.zip" "../release-assets/hppet-remote-source-${VERSION}.zip"
+
+      - name: Prepare Windows developer package
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf windows-dev-package
+          mkdir -p windows-dev-package
+          for file in hppdesk.exe hppet-unlock.dll hppet-remote.exe hppet-media.dll hppet-remote-source.zip; do
+            cp "go/dist/windows-amd64/$file" windows-dev-package/
+          done
+          cp go/build/windows/install-unlock-dev.ps1 windows-dev-package/
+
+      - name: Upload Windows developer package
+        uses: actions/upload-artifact@v4
+        with:
+          name: hppet-windows-dev-package
+          path: windows-dev-package/*
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Sign installer
         if: ${{ inputs.signed }}
@@ -155,7 +189,7 @@ jobs:
           set -euo pipefail
           TAG="app-v${VERSION}"
           # 平台 job 一律先创建草稿，汇总 job 在确认全部资产后再正式发布
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "hppet v${VERSION}" --generate-notes --draft || true
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "hppdesk v${VERSION}" --generate-notes --draft || true
           gh release upload "$TAG" release-assets/* --clobber
 
   linux:
@@ -258,7 +292,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="app-v${VERSION}"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "hppet v${VERSION}" --generate-notes --draft || true
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "hppdesk v${VERSION}" --generate-notes --draft || true
           gh release upload "$TAG" release-assets/* --clobber
 
   android:
@@ -299,6 +333,15 @@ jobs:
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
+      - name: Build Android TailRTC receivers
+        run: |
+          set -euo pipefail
+          if ! command -v ninja >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ninja-build
+          fi
+          python3 remote/android/build.py
+
       - name: Configure mygo.json for CI
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -337,6 +380,28 @@ jobs:
           print(json.dumps(cfg, ensure_ascii=False, indent=2))
           PY
 
+      - name: Build VPN component with the main APK signing key
+        env:
+          INPUT_SIGNED: ${{ inputs.signed }}
+          HPPET_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          HPPET_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          HPPET_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ "$INPUT_SIGNED" = "true" ]; then
+            export HPPET_ANDROID_KEYSTORE="$RUNNER_TEMP/android-signing/release.keystore"
+            export HPPET_ANDROID_KEY_PASSWORD="${HPPET_ANDROID_KEY_PASSWORD:-$HPPET_ANDROID_STORE_PASSWORD}"
+            test -n "$HPPET_ANDROID_KEY_ALIAS"
+            (cd android && bash gradlew --no-configuration-cache :vpn-service:assembleRelease)
+            variant=release
+          else
+            unset HPPET_ANDROID_STORE_PASSWORD HPPET_ANDROID_KEY_ALIAS HPPET_ANDROID_KEY_PASSWORD
+            (cd android && bash gradlew :vpn-service:assembleDebug)
+            variant=debug
+          fi
+          cp "android/vpn-service/build/outputs/apk/$variant/vpn-service-$variant.apk" \
+            go/modules/androidbridge/kotlin/src/main/assets/vpn-service.apk
+
       - name: Build APKs
         env:
           VERSION: ${{ needs.validate.outputs.version }}
@@ -349,6 +414,8 @@ jobs:
             test -n "${MYGO_ANDROID_KEYSTORE_PASSWORD:-}"
           fi
           mkdir -p release-assets
+          cp go/modules/androidbridge/kotlin/src/main/assets/hppet-remote-android-source.zip \
+            "release-assets/hppet-remote-android-source-${VERSION}.zip"
           cd go
 
           go tool mygo build -platform android/arm64
@@ -361,7 +428,7 @@ jobs:
           test -f "dist/android/hppet-${VERSION}.apk"
           cp "dist/android/hppet-${VERSION}.apk" ../release-assets/hppet-android-x86_64-release.apk
 
-      - name: Verify APK signatures
+      - name: Verify APKs, receivers, source and VPN signatures
         env:
           INPUT_SIGNED: ${{ inputs.signed }}
         run: |
@@ -373,9 +440,24 @@ jobs:
             exit 1
           fi
           echo "signed=$INPUT_SIGNED"
-          for f in release-assets/*.apk; do
+          src=go/modules/androidbridge/kotlin/src/main
+          component="$src/assets/vpn-service.apk"
+          cert() {
+            "$APKSIGNER" verify --print-certs "$1" | grep 'certificate SHA-256 digest:'
+          }
+          component_cert="$(cert "$component")"
+          expected_version="$(awk '/versionCode =/ { print $3 }' android/vpn-service/build.gradle.kts)"
+          "$SDK_ROOT/build-tools/36.0.0/aapt" dump badging "$component" | grep "versionCode='$expected_version'"
+          for arch in arm64 x86_64; do
+            f="release-assets/hppet-android-$arch-release.apk"
+            abi="$arch"
+            if [ "$arch" = arm64 ]; then abi=arm64-v8a; fi
             echo "== $f"
-            "$APKSIGNER" verify --print-certs "$f" | head -4
+            test "$(cert "$f")" = "$component_cert"
+            test "$(unzip -Z1 "$f" | grep '/libhppetremote.so$')" = "lib/$abi/libhppetremote.so"
+            unzip -p "$f" "lib/$abi/libhppetremote.so" | cmp - "$src/jniLibs/$abi/libhppetremote.so"
+            unzip -p "$f" assets/vpn-service.apk | cmp - "$component"
+            unzip -p "$f" assets/hppet-remote-android-source.zip | cmp - "$src/assets/hppet-remote-android-source.zip"
           done
 
       - name: List Android assets
@@ -401,7 +483,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="app-v${VERSION}"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "hppet v${VERSION}" --generate-notes --draft || true
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "hppdesk v${VERSION}" --generate-notes --draft || true
           gh release upload "$TAG" release-assets/* --clobber
 
   summary:
@@ -427,7 +509,7 @@ jobs:
           const version = process.env.VERSION;
           const manifest = {
             version,
-            notes: `hppet v${version}`,
+            notes: `hppdesk v${version}`,
             pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
             platforms: {
               "windows-x86_64": {
@@ -479,6 +561,7 @@ jobs:
           ## 构建完成
 
           - Windows x64：NSIS 安装包 `hppet-setup-<version>-amd64.exe`（含 minisign `.sig`）
+          - Windows 远程组件对应源码 `hppet-remote-source-<version>.zip`（AGPL-3.0）
           - Linux x64：AppImage `hppet-linux-x86_64.AppImage`（含 minisign `.sig`），另附 tar.gz + `install.sh` + `PKGBUILD`（附图标）
           - Android：arm64-v8a + x86_64 APK
 

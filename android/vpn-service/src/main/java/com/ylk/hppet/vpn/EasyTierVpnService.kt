@@ -78,8 +78,9 @@ class EasyTierVpnService : VpnService() {
             }
         }
 
+        // The viewer and receiver share the main app UID and need the EasyTier routes.
+        // Only the VPN service itself is excluded via packageName below.
         private val DISALLOWED_APPS = listOf(
-            "com.ylk.hppet",
             "com.android.phone",
             "com.android.ims",
             "com.android.captiveportallogin",

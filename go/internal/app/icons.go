@@ -14,6 +14,8 @@ func icon(inner string) *ui.SVG {
 }
 
 var (
+	iconInput       = icon(`<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 15h8"/>`)
+	iconSearch      = icon(`<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>`)
 	iconHome        = icon(`<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`)
 	iconLayers      = icon(`<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>`)
 	iconNetwork     = icon(`<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>`)
@@ -30,6 +32,15 @@ var (
 	iconRotateCcw   = icon(`<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>`)
 	iconClock       = icon(`<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>`)
 	iconDrag        = icon(`<circle cx="9" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/>`)
+	iconMouse       = icon(`<rect x="6" y="2" width="12" height="20" rx="6"/><path d="M12 2v7m-3 0h6"/>`)
+	iconMouseLeft   = icon(`<path d="M12 2H10C7.79 2 6 3.79 6 6v3h6z" fill="#2f7df6" stroke="none"/><rect x="6" y="2" width="12" height="20" rx="6"/><path d="M12 2v7m-3 0h6"/>`)
+	iconMouseRight  = icon(`<path d="M12 2h2c2.21 0 4 1.79 4 4v3h-6z" fill="#2f7df6" stroke="none"/><rect x="6" y="2" width="12" height="20" rx="6"/><path d="M12 2v7m-3 0h6"/>`)
+	iconMouseWheel  = icon(`<rect x="7" y="2" width="10" height="20" rx="5"/><rect x="10" y="5" width="4" height="6" rx="2"/>`)
+	iconRotate      = icon(`<path d="M20 11a8 8 0 0 0-14.6-4L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4L21 15"/><path d="M21 20v-5h-5"/>`)
+	iconPortrait    = icon(`<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M10 6h4"/>`)
+	iconLandscape   = icon(`<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M9 10h6"/>`)
+	iconDesktop     = icon(`<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>`)
+	iconWindowsAll  = icon(`<rect x="3" y="3" width="13" height="13" rx="2"/><path d="M8 8h13v13H8z"/>`)
 	iconEdit        = icon(`<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>`)
 	iconTrash       = icon(`<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>`)
 	iconPlus        = icon(`<path d="M5 12h14"/><path d="M12 5v14"/>`)
@@ -71,12 +82,12 @@ var (
 
 func navIcon(i int) *ui.SVG {
 	switch i {
-	case 0:
+	case overviewTab:
 		return iconHome
-	case 1:
+	case profilesTab:
 		return iconLayers
-	case 2:
-		return iconGlobe
+	case remoteTab:
+		return iconMonitor
 	default:
 		return iconSettings
 	}

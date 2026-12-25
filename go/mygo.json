@@ -1,12 +1,16 @@
 {
-  "name": "hppet",
+  "name": "hppdesk",
+  "slug": "hppet",
   "identifier": "com.ylk.hppet",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "windows": {
+    "displayName": "hppdesk",
+    "installDirName": "hppet",
     "installerInclude": "build/windows/installer.nsh"
   },
   "android": {
     "minSdk": 26,
+    "extractNativeLibs": true,
     "permissions": [
       "CHANGE_NETWORK_STATE"
     ],

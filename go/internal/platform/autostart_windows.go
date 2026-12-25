@@ -57,7 +57,7 @@ func (t loginTask) belongsToApp() bool {
 	name := filepath.Base(path)
 	args := strings.TrimSpace(t.Exec[0].Arguments)
 	return (args == "" || args == "--autostart") &&
-		(strings.EqualFold(name, "hppet.exe") || strings.EqualFold(name, "hppet-desktop.exe"))
+		(strings.EqualFold(name, "hppdesk.exe") || strings.EqualFold(name, "hppet.exe") || strings.EqualFold(name, "hppet-desktop.exe"))
 }
 
 func (t loginTask) enabled() bool {
@@ -206,7 +206,7 @@ func SetAutoStart(enable bool) error {
 		return err
 	}
 	if t.XMLName.Local != "" && !t.current(exe) && !t.belongsToApp() {
-		return fmt.Errorf("存在非 hppet 的同名计划任务，未修改")
+		return fmt.Errorf("存在非 hppdesk 的同名计划任务，未修改")
 	}
 	if enable {
 		return registerTask(exe)

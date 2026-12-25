@@ -98,7 +98,7 @@ func (a *App) connectFromOverview() {
 	profile := a.currentProfile()
 	if profile == nil {
 		a.notify("还没有配置，先去「配置」创建一个")
-		a.Tab.Set(1)
+		a.switchTab(profilesTab)
 		return
 	}
 	a.connectFromOverviewID(profile.ID)
@@ -652,7 +652,7 @@ func (a *App) peerItems() []peerItem {
 	visible := make([]core.PeerInfo, 0, len(peers))
 	counts := peerKeyCounts(peers)
 	for _, p := range peers {
-		if hidden[peerKey(p)] || hidden[p.ID] {
+		if a.isPeerHidden(p) || hidden[peerKey(p)] || hidden[p.ID] {
 			continue
 		}
 		visible = append(visible, p)
@@ -777,6 +777,7 @@ func (a *App) peerCardBody(item peerItem, interactive bool) {
 			if !a.isAndroid() {
 				visibility = s.Of(s.Opacity(0), s.GroupHover(s.Opacity(1)))
 			}
+			a.remoteShortcut(p, visibility)
 			hide := ui.ButtonBase().Style(s.Of(
 				s.Width(peerTitleHeight), s.Height(peerTitleHeight), s.NoShrink(true), s.Padding(0), s.Radius(5),
 				s.Align(s.Center), s.Justify(s.Center), visibility,
@@ -844,7 +845,7 @@ func (a *App) overviewEmptyGuide() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Text("还没有任何配置。先填写网络名称和密钥，就能开始组网。").Style(s.Of(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.Grow(1)))
 				b := btn("去创建", iconArrowRight, s.Of(btnOutlineStyle, btnSmallStyle))
-				b.OnClick(func() { a.Tab.Set(1) })
+				b.OnClick(func() { a.switchTab(profilesTab) })
 			})
 		})
 	})
