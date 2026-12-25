@@ -14,6 +14,7 @@ type touchState struct {
 	hasPoint       bool
 	startX, startY uint16
 	lastX, lastY   uint16
+	baseX, baseY   uint16
 	sx, sy, pinchY float32
 	at, lastPinch  time.Time
 	seq            uint32
@@ -132,13 +133,35 @@ func (v *phoneViewer) handlePointer(ev ui.PointerEvent, box ui.Rect, now time.Ti
 	}
 	x, y, inside := touchPoint(box, v.front.Width, v.front.Height, ev.X, ev.Y)
 	t := &v.touch
+	pointerMode := v.mouseTab.Peek() != "touch"
 	switch ev.Kind {
 	case ui.PointerPress:
 		if inside {
-			*t = touchState{pressed: true, hasPoint: true, startX: x, startY: y, lastX: x, lastY: y, sx: ev.X, sy: ev.Y, at: now, seq: t.seq}
+			state := touchState{pressed: true, startX: x, startY: y, sx: ev.X, sy: ev.Y, at: now, seq: t.seq}
+			if pointerMode {
+				state.hasPoint, state.lastX, state.lastY = t.hasPoint, t.lastX, t.lastY
+				state.baseX, state.baseY = v.pointerPosition()
+				if !state.hasPoint {
+					state.lastX, state.lastY = 32768, 32768
+				}
+			} else {
+				state.hasPoint, state.lastX, state.lastY = true, x, y
+			}
+			*t = state
 		}
 	case ui.PointerMove:
 		if !t.pressed {
+			return
+		}
+		if pointerMode {
+			if !t.drag && math.Hypot(float64(ev.X-t.sx), float64(ev.Y-t.sy)) < 6 {
+				return
+			}
+			t.drag = true
+			cx := min(65535, max(0, int(t.baseX)+int(x)-int(t.startX)))
+			cy := min(65535, max(0, int(t.baseY)+int(y)-int(t.startY)))
+			t.lastX, t.lastY, t.hasPoint = uint16(cx), uint16(cy), true
+			v.mouse(1, 0, t.lastX, t.lastY)
 			return
 		}
 		t.lastX, t.lastY, t.hasPoint = x, y, true
@@ -156,6 +179,25 @@ func (v *phoneViewer) handlePointer(ev ui.PointerEvent, box ui.Rect, now time.Ti
 		t.pressed = false
 		if ev.Kind == ui.PointerCancel || !inside {
 			v.input([]byte{0})
+			return
+		}
+		if pointerMode {
+			if t.drag {
+				cx := min(65535, max(0, int(t.baseX)+int(x)-int(t.startX)))
+				cy := min(65535, max(0, int(t.baseY)+int(y)-int(t.startY)))
+				if uint16(cx) != t.lastX || uint16(cy) != t.lastY {
+					t.lastX, t.lastY, t.hasPoint = uint16(cx), uint16(cy), true
+					v.mouse(1, 0, t.lastX, t.lastY)
+				}
+				return
+			}
+			var button byte
+			if ev.Button == 1 || now.Sub(t.at) >= 500*time.Millisecond {
+				button = 2
+			}
+			px, py := v.pointerPosition()
+			v.mouse(2, button, px, py)
+			v.mouse(3, button, px, py)
 			return
 		}
 		t.lastX, t.lastY, t.hasPoint = x, y, true

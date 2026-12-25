@@ -59,12 +59,41 @@ func TestPhoneTouch(t *testing.T) {
 			t.Fatal("tap or long press")
 		}
 	}
+	// 鼠标指针模式：滑动只移动指针，不按下鼠标键；点击在当前指针位置触发。
 	finger(ui.PointerPress, 180, 320)
 	finger(ui.PointerMove, 200, 322)
-	finger(ui.PointerCancel, 200, 322)
+	finger(ui.PointerRelease, 200, 322)
+	move := take(1)
+	if len(events) != 0 {
+		t.Fatal("鼠标指针模式滑动不应触发按键")
+	}
+	mx, my := binary.LittleEndian.Uint16(move[2:]), binary.LittleEndian.Uint16(move[4:])
+	if mx <= 32768 || my <= 32768 {
+		t.Fatal("鼠标指针模式滑动未移动指针", mx, my)
+	}
+	finger(ui.PointerPress, 180, 320)
+	finger(ui.PointerRelease, 180, 320)
+	down, up := take(2), take(3)
+	if binary.LittleEndian.Uint16(down[3:]) != mx || binary.LittleEndian.Uint16(down[5:]) != my ||
+		binary.LittleEndian.Uint16(up[3:]) != mx || binary.LittleEndian.Uint16(up[5:]) != my {
+		t.Fatal("鼠标指针模式点击未在当前指针位置触发")
+	}
+
+	// 屏幕触摸模式：点击直接在触摸位置触发，拖动保持左键按下。
+	v.mouseTab.Set("touch")
+	finger(ui.PointerPress, 90, 320)
+	finger(ui.PointerRelease, 90, 320)
+	down, up = take(2), take(3)
+	if down[2] != 0 || up[2] != 0 || binary.LittleEndian.Uint16(down[3:]) != 16384 ||
+		binary.LittleEndian.Uint16(down[5:]) != 32768 || binary.LittleEndian.Uint16(up[3:]) != 16384 {
+		t.Fatal("屏幕触摸模式点击未在触摸位置触发")
+	}
+	finger(ui.PointerPress, 180, 320)
+	finger(ui.PointerMove, 200, 322)
+	finger(ui.PointerRelease, 200, 322)
 	take(2)
 	take(1)
-	take(0)
+	take(3)
 	v.handlePinch(ui.Pinch{X: 180, Y: 320}, box, now)
 	v.handlePinch(ui.Pinch{X: 180, Y: 330}, box, now.Add(20*time.Millisecond))
 	if len(take(4)) != 15 {
