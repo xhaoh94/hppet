@@ -65,6 +65,29 @@ func TestProbeDecoderFallback(t *testing.T) {
 	}
 }
 
+func TestProbeDecodersKeepsAllLocalCandidates(t *testing.T) {
+	platform := &testPlatform{unsupported: map[int]bool{int(remote.H265): true}}
+	q := remote.Presets[0]
+	q.Codec = remote.H265
+	got, err := probeDecoders(platform, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Codec != remote.H264 || got[1].Codec != remote.AV1 {
+		t.Fatalf("候选解码顺序错误: %+v", got)
+	}
+	if len(platform.opened) != 2 || !platform.opened[0].closed || !platform.opened[1].closed {
+		t.Fatalf("探测后未关闭解码器: %+v", platform.opened)
+	}
+}
+
+func TestCodecUnavailableErrorText(t *testing.T) {
+	err := codecUnavailableError{codec: remote.H265}
+	if got := err.Error(); got != "电脑缺少 H.265 编码器，请检查 FFmpeg 或更换编码" {
+		t.Fatalf("提示文案错误: %s", got)
+	}
+}
+
 func TestSessionPermissions(t *testing.T) {
 	for _, control := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {

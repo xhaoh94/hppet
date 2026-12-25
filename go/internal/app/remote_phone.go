@@ -220,7 +220,6 @@ func (a *App) loginPhone(v *phoneViewer) {
 				return
 			}
 			v.platform = platform
-			requestedCodec := a.qualityFor(a.remote.deviceKey).Codec
 			v.message.Set("正在连接并验证密码…")
 			// 先按当前方向模式配置 Activity，连接画面出现后旋转也会触发布局重排。
 			v.setOrientation(v.orientation.Peek())
@@ -249,6 +248,7 @@ func (a *App) loginPhone(v *phoneViewer) {
 				})
 			}
 			session.Ready = func(answer remote.Message) {
+				note := session.FallbackNote
 				post(func() {
 					if !current() {
 						return
@@ -262,8 +262,8 @@ func (a *App) loginPhone(v *phoneViewer) {
 					a.setDevicePrefs(a.remote.deviceKey, session.Quality, answer.Platform)
 					a.setDevicePassword(a.remote.deviceKey, pw)
 					message := "验证通过，正在接收电脑画面…"
-					if session.Quality.Codec != requestedCodec {
-						message = "设备不支持 " + requestedCodec.String() + "，已自动使用 " + session.Quality.Codec.String() + "；正在接收电脑画面…"
+					if note != "" {
+						message = note + "；正在接收电脑画面…"
 					}
 					v.message.Set(message)
 				})

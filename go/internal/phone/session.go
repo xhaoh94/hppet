@@ -4,12 +4,14 @@ package phone
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os/exec"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/native"
@@ -46,12 +48,21 @@ type Session struct {
 	allowClip bool
 	Present   func(Frame, func())
 	Report    func(remote.VideoStats)
+	// FallbackNote 说明本次会话自动改用的编码及原因，在 Ready 之前写入。
+	FallbackNote string
 }
 
-// probeDecoder 在发出 offer 之前确认本机能启动所选编码的解码器。
-// 这样 Android 在不支持 AV1/H.265 时可以改用 H.264，再让被控端按实际
-// 编码创建发送器，而不是等收到第一帧后才失败。
-func probeDecoder(platform androidbridge.Remote, q remote.Quality) (remote.Quality, error) {
+type codecUnavailableError struct{ codec remote.Codec }
+
+func (e codecUnavailableError) Error() string {
+	return fmt.Sprintf("电脑缺少 %s 编码器，请检查 FFmpeg 或更换编码", e.codec)
+}
+
+// probeDecoders 在发出 offer 之前确认本机能启动哪些编码的解码器。
+// 返回按偏好排序的候选列表：Android 不支持 AV1/H.265 时可以改用 H.264，
+// 被控端没有对应编码器时还可以继续尝试下一个候选。
+func probeDecoders(platform androidbridge.Remote, q remote.Quality) ([]remote.Quality, error) {
+	var result []remote.Quality
 	var last error
 	for _, codec := range remote.CodecFallbacks(q.Codec) {
 		next := q
@@ -59,17 +70,30 @@ func probeDecoder(platform androidbridge.Remote, q remote.Quality) (remote.Quali
 		decoder, err := platform.OpenVideo(next.Width, next.Height, int(codec))
 		if err == nil && decoder != nil {
 			_ = decoder.Close()
-			return next, nil
+			result = append(result, next)
+			continue
 		}
 		if err == nil {
 			err = errors.New("安卓返回了空解码器")
 		}
 		last = err
 	}
-	if last == nil {
-		last = errors.New("没有可用的视频解码器")
+	if len(result) == 0 {
+		if last == nil {
+			last = errors.New("没有可用的视频解码器")
+		}
+		return nil, fmt.Errorf("设备不支持 %s，且没有可用的兼容解码器 (%w)", q.Codec, last)
 	}
-	return q, fmt.Errorf("设备不支持 %s，且没有可用的兼容解码器 (%w)", q.Codec, last)
+	return result, nil
+}
+
+// probeDecoder 返回本机最优先可用的编码。
+func probeDecoder(platform androidbridge.Remote, q remote.Quality) (remote.Quality, error) {
+	candidates, err := probeDecoders(platform, q)
+	if err != nil {
+		return q, err
+	}
+	return candidates[0], nil
 }
 
 func (s *Session) Run(parent context.Context, password []byte) error {
@@ -87,6 +111,51 @@ func (s *Session) Run(parent context.Context, password []byte) error {
 	if err != nil {
 		return err
 	}
+	requested := s.Quality
+	candidates, err := probeDecoders(s.Platform, requested)
+	if err != nil {
+		return err
+	}
+	localFallback := candidates[0].Codec != requested.Codec
+	var rejected []string
+	for _, q := range candidates {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		s.Quality = q
+		s.FallbackNote = ""
+		if q.Codec != requested.Codec {
+			var reasons []string
+			if localFallback {
+				reasons = append(reasons, "设备不支持 "+requested.Codec.String())
+			}
+			if len(rejected) > 0 {
+				reasons = append(reasons, "电脑缺少 "+strings.Join(rejected, "、")+" 编码器")
+			}
+			if len(reasons) > 0 {
+				s.FallbackNote = strings.Join(reasons, "，") + "，已自动使用 " + q.Codec.String()
+			}
+		}
+		err = s.runCodec(ctx, path, cfg, password)
+		if err == nil {
+			return nil
+		}
+		var unavailable codecUnavailableError
+		if errors.As(err, &unavailable) {
+			rejected = append(rejected, unavailable.codec.String())
+			continue
+		}
+		return err
+	}
+	if len(rejected) > 0 {
+		return fmt.Errorf("电脑缺少 %s 编码器，请检查 FFmpeg 或更换编码", strings.Join(rejected, "、"))
+	}
+	return errors.New("没有可用的视频编码器")
+}
+
+func (s *Session) runCodec(parent context.Context, path string, cfg *tls.Config, password []byte) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
 	conn, err := remote.Dial(ctx, cfg, s.Local, s.Peer)
 	if err != nil {
 		return err
@@ -99,12 +168,6 @@ func (s *Session) Run(parent context.Context, password []byte) error {
 	if err = remote.Login(conn, reader, password); err != nil {
 		return err
 	}
-	clear(password)
-	quality, err := probeDecoder(s.Platform, s.Quality)
-	if err != nil {
-		return err
-	}
-	s.Quality = quality
 
 	proc := exec.CommandContext(ctx, path, "--receive", s.Local, s.Peer, strconv.Itoa(int(s.Quality.Codec)))
 	in, err := proc.StdinPipe()
@@ -142,7 +205,7 @@ func (s *Session) Run(parent context.Context, password []byte) error {
 	}
 	answer, err := reader.Next()
 	if err == nil && answer.Type == "codec-unavailable" {
-		return fmt.Errorf("电脑缺少 %s 编码器，请检查 FFmpeg 或更换编码", s.Quality.Codec)
+		return codecUnavailableError{codec: s.Quality.Codec}
 	}
 	if err != nil || answer.Type != "answer" || answer.SDP == "" {
 		return errors.New("电脑未接受会话，请检查是否已锁屏或正在使用")

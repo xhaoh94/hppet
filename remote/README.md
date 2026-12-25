@@ -69,7 +69,7 @@ pwsh -NoProfile -File .\install-unlock-dev.ps1 -Remove
 
 - 首次连接和未单独调整的设备使用远程页的「默认画质」。设备卡片显示连接将使用的画质，点击直接连接。连接后在工具栏中调整画质，分辨率、帧率和码率立即生效，拖动码率滑块时松手提交，编码在下次连接时生效。组网设备按配置、设备名和 IP 保存，局域网设备按 IP 保存。
 - 分辨率上限可选 720p、1080p（默认）、2K（2560×1440）、4K（3840×2160）。查看器在右上角展示实际分辨率、显示帧率、媒体 RTT、码率、丢包和编解码信息。组网连接类型随 EasyTier 节点路由更新。
-- 默认使用 H.264。H.265 和 AV1 通过管道调用 `PATH` 中的 FFmpeg 软件编解码，安装包未附带 FFmpeg。被控端需要 `libx265` 或 `libaom-av1` 编码器，Windows 查看端需要 `hevc` 或 `libdav1d` 解码器。可用 `ffmpeg -encoders` 和 `ffmpeg -decoders` 检查。选用 H.265 或 AV1 前请确认双方支持相应的编解码器。
+- 默认使用 H.264。H.265 和 AV1 通过管道调用 `PATH` 中的 FFmpeg 软件编解码，安装包未附带 FFmpeg。被控端需要 `libx265` 或 `libaom-av1` 编码器，Windows 查看端需要 `hevc` 或 `libdav1d` 解码器。可用 `ffmpeg -encoders` 和 `ffmpeg -decoders` 检查。选用 H.265 或 AV1 前请确认双方支持相应的编解码器。安卓控制端连接时会探测本机解码器；若本机不支持所选编码或电脑缺少对应编码器，会自动改用可用的编码并按设备保存结果。
 - 仅允许键鼠控制且被控端明确开启剪贴板传输时，控制端可主动发送或获取文字、文件。通过认证后的 TLS 信令分块传输，每块最多 16 KiB，只在本机管道传递文件路径。接收端为每批文件生成独立缓存目录。安卓只接受文字。
 - Windows 隐私屏在本机创建黑色、不激活的置顶窗口，要求系统支持 WDA_EXCLUDEFROMCAPTURE。无法设置采集排除或注册 Ctrl+Alt+Shift+F11 紧急断开快捷键时会停止共享。断开后可按被控端设置请求 LockWorkStation。
 - Windows 与 Linux 控制端可为支持的系统保存解锁密码。仅在系统确认解锁后，使用当前用户的 DPAPI 或 Linux 本机密钥加密并绑定设备记录、已验证的 OPAQUE 注册和系统账户。Linux 被控端只把密码交给 PAM；Windows 被控端把一次性凭据写入 `CryptProtectMemory` 保护的会话映射，由受管理员安装的 `hppet-unlock.dll` Credential Provider 在 LogonUI/Winlogon 中完成验证，不模拟键盘，也不由普通远程进程调用 `LogonUser`。
