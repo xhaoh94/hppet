@@ -471,7 +471,9 @@ jobs:
             badging="$("$SDK_ROOT/build-tools/36.0.0/aapt" dump badging "$f")"
             printf '%s\n' "$badging" | grep "versionCode='$expected_app_code'"
             printf '%s\n' "$badging" | grep "application-label:'hppdesk'"
-            printf '%s\n' "$badging" | grep "launchable-activity: name='dev.cpui.CpuiActivity'"
+            manifest="$("$SDK_ROOT/build-tools/36.0.0/aapt" dump xmltree "$f" AndroidManifest.xml)"
+            printf '%s\n' "$manifest" | grep 'android:name(0x01010003)="dev.cpui.CpuiActivity"'
+            printf '%s\n' "$manifest" | grep 'android:targetActivity(0x01010202)="dev.mygo.MyGoActivity"'
             test "$(cert "$f")" = "$component_cert"
             test "$(unzip -Z1 "$f" | grep '/libhppetremote.so$')" = "lib/$abi/libhppetremote.so"
             unzip -p "$f" "lib/$abi/libhppetremote.so" | cmp - "$src/jniLibs/$abi/libhppetremote.so"

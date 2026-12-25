@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"hppet/internal/remote"
@@ -254,7 +253,7 @@ func listenHost(ctx context.Context, local string) (net.Listener, error) {
 		if err == nil {
 			return ln, nil
 		}
-		if !errors.Is(err, syscall.EADDRNOTAVAIL) && !errors.Is(err, syscall.EADDRINUSE) {
+		if !isAddrNotAvailable(err) && !isAddrInUse(err) {
 			return nil, err
 		}
 		if !time.Now().Before(deadline) {
@@ -270,9 +269,9 @@ func listenHost(ctx context.Context, local string) (net.Listener, error) {
 
 func listenError(local string, err error) error {
 	switch {
-	case errors.Is(err, syscall.EADDRINUSE):
+	case isAddrInUse(err):
 		return fmt.Errorf("无法在本机地址启用远程服务：端口 %d 已被占用，请关闭占用该端口的程序后重试 (%w)", remote.Port, err)
-	case errors.Is(err, syscall.EADDRNOTAVAIL):
+	case isAddrNotAvailable(err):
 		return fmt.Errorf("无法在本机地址启用远程服务：本机地址 %s 尚未就绪，请确认组网或网卡已连接 (%w)", local, err)
 	case isBindPermissionError(err):
 		return fmt.Errorf("无法在本机地址启用远程服务：系统拒绝监听 %s:%d，请检查防火墙或安全软件 (%w)", local, remote.Port, err)
