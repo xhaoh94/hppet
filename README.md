@@ -50,11 +50,11 @@ EasyTier 组网客户端，使用 Go + [mygo](https://github.com/egoist/mygo) �
 - **允许复制文字和文件** 需要键鼠控制权限。Windows 和 Linux 控制端在画面内使用 Ctrl+C 从远端复制，Ctrl+V 把本机剪贴板传到远端并粘贴。也可通过顶部「剪贴板」手动发送或获取。每次最多 128 KiB 文字或 32 个普通文件，文件合计不超过 256 MiB。目录、符号链接和网络路径不支持。接收文件临时保存在用户缓存目录，超过一天后在下次收件时清理。
 - **共享时开启隐私屏** 适用于 Windows 10 2004 及更高版本。共享时本机显示黑色遮罩，断开后自动移除，按 Ctrl+Alt+Shift+F11 可在本机紧急断开。遮罩不会禁用本地输入。
 - **断开后锁定本机** 在画面共享结束时请求系统锁屏。Linux 需要支持 logind 的锁屏程序。
-- **允许用系统密码解锁本机** 适用于支持远程 PAM 验证和 logind 解锁的 Linux 被控端。Windows 和 Linux 控制端先验证远程访问密码，再验证对方当前桌面的系统密码。首次解锁可选择在控制端保存，之后可点击「一键解锁系统」。点设备菜单的「忘记系统密码」可删除。系统密码与远程访问密码分开，请为两者设置不同的密码。
+- **允许用系统密码解锁本机** 适用于支持远程 PAM 验证和 logind 解锁的 Linux 被控端，以及已安装 Credential Provider 的 Windows 被控端（安装版会自动注册）。Windows 和 Linux 控制端先验证远程访问密码，再验证对方当前桌面的系统密码。首次解锁可选择在控制端保存，之后可点击「一键解锁系统」。点设备菜单的「忘记系统密码」可删除。系统密码与远程访问密码分开，请为两者设置不同的密码。
 
 默认使用 H.264。选择 H.265 或 AV1 时，电脑需能从 `PATH` 启动 FFmpeg。被控端分别需要 `libx265` 或 `libaom-av1`，桌面查看端分别需要 `hevc` 或 `libdav1d`。这些编解码器使用 CPU，帧率偏低时可调低分辨率或改用 H.264。安卓使用系统解码器，支持的编码取决于设备。
 
-仅共享主显示器的 SDR 画面。Windows 被控端必须处于已登录、已解锁的桌面。锁屏或切换到安全桌面会中断共享，无法从 hppet 解锁 Windows 控制台。不支持声音或操作管理员窗口。连接失败时请检查对方是否启用了对应访问方式，以及防火墙是否允许受信网络中的 hppet-remote.exe 使用 TCP 17444 和动态 UDP 端口。无需公网端口映射。
+仅共享主显示器的 SDR 画面。Windows 被控端在已登录、已解锁的桌面共享；锁屏或切换到安全桌面会中断当前共享，可在控制端通过已保存的系统密码解锁 Windows 后重新连接。不支持声音或操作管理员窗口。连接失败时请检查对方是否启用了对应访问方式，以及防火墙是否允许受信网络中的 hppet-remote.exe 使用 TCP 17444 和动态 UDP 端口。无需公网端口映射。
 
 ### 用安卓手机测试
 
@@ -261,3 +261,17 @@ Windows 运行安装包（`/P /UPDATE /R`，安装完成后自动重启），Lin
 本项目使用 MIT 许可证，详见 [LICENSE](LICENSE)。
 
 EasyTier 使用 LGPL-3.0 许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 相关项目与第三方组件
+
+- [EasyTier](https://github.com/EasyTier/EasyTier)：组网内核，LGPL-3.0。
+- [hppet_kernel](https://github.com/xhaoh94/hppet_kernel)：EasyTier FFI 与 Android JNI 的独立构建仓库。
+- [mygo](https://github.com/egoist/mygo)：桌面与 Android 应用框架。
+- [TailRemote](https://github.com/LewisOrton/tailremote)：远程桌面使用的 TailRTC 及 Windows 采集、输入组件来源，AGPL-3.0。
+- [Mbed TLS](https://github.com/Mbed-TLS/mbedtls)：远程组件 DTLS 使用的加密库，Apache-2.0。
+- [FFmpeg](https://ffmpeg.org/)：H.265 / AV1 软件编解码依赖。
+- [Uptime Kuma](https://github.com/louislam/uptime-kuma)：社区公共节点监控页 `info.qtet.cn/uptime` 使用的监控系统。
+- [Mihomo](https://github.com/MetaCubeX/mihomo)：`type: easytier` 代理出站兼容的参考实现。
+- [NSIS](https://nsis.sourceforge.io/)：Windows 安装包制作工具。
+
+完整第三方许可与声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -555,6 +555,14 @@ jobs:
           git commit -m "chore: publish updater manifest for v${VERSION}"
           git push
 
+      - name: Purge jsDelivr updater manifest cache
+        if: ${{ inputs.release && !inputs.draft }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://purge.jsdelivr.net/gh/xhaoh94/hppet@main/updates/latest.json"
+
       - name: Write summary
         run: |
           cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
