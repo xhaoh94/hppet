@@ -30,7 +30,7 @@ type Controls struct {
 const Breakpoint = 767
 
 // AppVersion 与 mygo.json 保持一致。
-const AppVersion = "0.3.2"
+const AppVersion = "0.3.3"
 
 // 更新阶段，与 0.2 的 UpdateStage 一致。
 const (

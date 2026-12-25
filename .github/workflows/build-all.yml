@@ -68,6 +68,16 @@ jobs:
           if os.environ.get("INPUT_RELEASE", "") == "true" and os.environ.get("INPUT_SIGNED", "") != "true":
               raise SystemExit("release=true 需要 signed=true（更新清单需要正式签名）")
 
+          parts = version.split("-", 1)[0].split("+", 1)[0].split(".")
+          if len(parts) != 3 or not all(p.isdigit() for p in parts):
+              raise SystemExit(f"版本号需为 x.y.z：{version}")
+          expected_code = int(parts[0]) * 1_000_000 + int(parts[1]) * 10_000 + int(parts[2]) * 100
+          actual_code = int((cfg.get("android") or {}).get("versionCode", 0))
+          if actual_code != expected_code:
+              raise SystemExit(
+                  f"android.versionCode 不一致：仓库为 {actual_code}，按兼容 0.2.x 的规则应为 {expected_code}"
+              )
+
           required = [
               "go/internal/core/embedded/windows_amd64/easytier-core.exe",
               "go/internal/core/embedded/windows_amd64/easytier-cli.exe",
@@ -448,11 +458,17 @@ jobs:
           component_cert="$(cert "$component")"
           expected_version="$(awk '/versionCode =/ { print $3 }' android/vpn-service/build.gradle.kts)"
           "$SDK_ROOT/build-tools/36.0.0/aapt" dump badging "$component" | grep "versionCode='$expected_version'"
+          expected_app_code="$(python3 - <<'PY'
+          import json
+          print(json.load(open("go/mygo.json", encoding="utf-8"))["android"]["versionCode"])
+          PY
+          )"
           for arch in arm64 x86_64; do
             f="release-assets/hppet-android-$arch-release.apk"
             abi="$arch"
             if [ "$arch" = arm64 ]; then abi=arm64-v8a; fi
             echo "== $f"
+            "$SDK_ROOT/build-tools/36.0.0/aapt" dump badging "$f" | grep "versionCode='$expected_app_code'"
             test "$(cert "$f")" = "$component_cert"
             test "$(unzip -Z1 "$f" | grep '/libhppetremote.so$')" = "lib/$abi/libhppetremote.so"
             unzip -p "$f" "lib/$abi/libhppetremote.so" | cmp - "$src/jniLibs/$abi/libhppetremote.so"
